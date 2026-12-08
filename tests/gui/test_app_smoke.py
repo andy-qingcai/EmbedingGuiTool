@@ -10,14 +10,20 @@ capture, switching the display format must not touch the transport.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
 import pytest
 from PyQt6.QtWidgets import QDockWidget
+from pytestqt.exceptions import TimeoutError as QtTimeoutError
 
 from egt.app import cli
 from egt.app.bootstrap import build_services
-from egt.app.demo import DEMO_GREETING, open_demo_sessions
+from egt.app.demo import DEMO_GREETING, open_demo_sessions, start_power_demo
+from egt.tools.ppk2.presentation.view import Ppk2ToolPane
 from egt.tools.serial.domain.session import SessionState
 from egt.tools.serial.infrastructure.binlog import read_binlog
 from egt.tools.serial.presentation.formatters import DisplayMode
@@ -191,22 +197,74 @@ def test_shutdown_closes_every_session_and_leaves_complete_captures(workbench, q
         assert sum(len(entry.data) for entry in entries) == final_written[sid]
 
 
-def test_the_real_main_entry_point_runs_the_demo_and_exits_cleanly(
-    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("EGT_EXIT_AFTER_MS", "1500")
-    monkeypatch.delenv("EGT_OPEN", raising=False)
-    monkeypatch.delenv("EGT_WORKSPACE", raising=False)
-    monkeypatch.setenv("EGT_CONFIG_DIR", str(tmp_path / "config"))  # never the user's real settings
+def test_the_real_entry_point_runs_the_demo_and_exits_cleanly(tmp_path: Path) -> None:
+    """``python -m egt --demo`` in a process of its own: a real exit code, real files.
 
-    assert cli.main(["--demo", "--workspace", str(tmp_path)]) == 0
+    Spawned rather than called in-process on purpose - see tests/gui/conftest.py.
+    """
+    env = {
+        **os.environ,
+        "EGT_EXIT_AFTER_MS": "1800",
+        "EGT_CONFIG_DIR": str(tmp_path / "config"),  # never the user's real settings
+        "QT_QPA_PLATFORM": "offscreen",
+    }
+    for name in ("EGT_OPEN", "EGT_WORKSPACE", "EGT_DEMO"):
+        env.pop(name, None)
+    completed = subprocess.run(
+        [sys.executable, "-m", "egt", "--demo", "--workspace", str(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr[-2000:]
+    assert "启动失败" not in completed.stderr
     assert (tmp_path / "config").is_dir()
 
     captures = list((tmp_path / "sessions").glob("serial_*/*.log"))
     assert len(captures) == 3
     assert any("T=" in path.read_text(encoding="utf-8") for path in captures)
+    # The demo's power trace was finalised by the shutdown path, not cut off.
+    traces = list((tmp_path / "sessions").glob("ppk2_*/*.npz"))
+    assert len(traces) == 1 and traces[0].stat().st_size > 1_000
 
 
+def test_power_demo_shows_a_live_trace_on_the_simulated_probe(qtbot, tmp_path: Path) -> None:
+    """PPK2 pane -> bridge -> chart on the real object graph, and a file at the end."""
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    window = services.create_main_window()
+    qtbot.addWidget(window)
+    window.show()
+    started: list[bool] = []
+    try:
+        start_power_demo(window, services, on_done=started.append)
+        try:
+            qtbot.waitUntil(lambda: started == [True], timeout=SETTLE_MS)
+        except QtTimeoutError:  # pytest-qt's own class, not the builtin one
+            raise AssertionError(
+                f"power demo did not start: started={started}, "
+                f"probe={services.ppk2_api.snapshot()}, threads={threading.enumerate()}"
+            ) from None
+
+        pane = window.findChild(Ppk2ToolPane)
+        assert pane is not None
+        assert window.active_tools() == ("ppk2",)
+        qtbot.waitUntil(lambda: pane.chart.has_data, timeout=SETTLE_MS)
+        assert pane.status_badge.text() == "● 测量中"
+        qtbot.waitUntil(
+            lambda: services.ppk2_api.snapshot().stats.n_samples >= 2000, timeout=SETTLE_MS
+        )
+    finally:
+        window.shutdown_tools()  # deactivation stops the measurement and finalises
+        services.serial_api.shutdown()
+        services.ppk2_api.shutdown()
+
+    traces = list((tmp_path / "sessions").glob("ppk2_*/*.npz"))
+    assert len(traces) == 1
+
+
+@pytest.mark.app_exec  # runs app.exec() in-process: must be last (see conftest.py)
 def test_runner_hands_the_window_over_for_a_screenshot(qtbot, tmp_path: Path) -> None:
     """``run(on_ready=...)`` is the seam the screenshot script uses."""
     from PyQt6.QtCore import QTimer
@@ -239,3 +297,36 @@ def test_states_reached_open_for_every_demo_session(workbench, qtbot) -> None:
 
     qtbot.waitUntil(all_open, timeout=SETTLE_MS)
     assert "你好" in DEMO_GREETING
+
+
+def test_quit_is_routed_through_the_window_close(qtbot, tmp_path: Path) -> None:
+    """The OS's quit must not skip the tools' last word.
+
+    The PPK2 tool asks whether to cut the DUT's power when it is closed; that
+    question can only be asked while the event loop still runs, so ``QEvent.Quit``
+    closes the window instead of ending the loop behind the tools' back.
+    """
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtWidgets import QApplication
+
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    window = services.create_main_window()
+    qtbot.addWidget(window)
+    window.show()
+    window.activate_tool("crc")
+    assert window.active_tools() == ("crc",)
+    app = QApplication.instance()
+    guard = cli.QuitThroughWindow(window)
+    app.installEventFilter(guard)
+
+    # Window open: the quit request is consumed and turned into a close.
+    assert guard.eventFilter(app, QEvent(QEvent.Type.Quit)) is True
+    qtbot.waitUntil(lambda: not window.isVisible(), timeout=SETTLE_MS)  # the window closed
+
+    assert window.active_tools() == ()  # its closeEvent shut the tools down first
+    # Closing the last window makes the app ask to quit again. That second request
+    # must pass through: swallowing it too kept `egt --demo` alive forever.
+    assert guard.eventFilter(app, QEvent(QEvent.Type.Quit)) is False
+    app.removeEventFilter(guard)
+    services.serial_api.shutdown()
+    services.ppk2_api.shutdown()

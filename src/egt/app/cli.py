@@ -9,7 +9,8 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QEvent, QObject, QTimer
+from PyQt6.QtWidgets import QWidget
 
 from egt import __version__
 from egt.app.bootstrap import (
@@ -24,7 +25,7 @@ from egt.app.bootstrap import (
     log_level_from,
     setup_logging,
 )
-from egt.app.demo import open_demo_sessions
+from egt.app.demo import open_demo_sessions, start_power_demo
 
 _LOG = logging.getLogger(__name__)
 
@@ -35,7 +36,10 @@ EXIT_STARTUP_FAILED = 2
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="egt",
-        description="EGT 嵌入式工具箱：可插拔的跨平台嵌入式 GUI 工具集（首个工具：多串口调试）。",
+        description=(
+            "EGT 嵌入式工具箱：可插拔的跨平台嵌入式 GUI 工具集"
+            "（内置：多串口调试、功耗分析 PPK2、CRC 计算）。"
+        ),
     )
     parser.add_argument("--version", action="version", version=f"egt {__version__}")
     parser.add_argument(
@@ -81,6 +85,32 @@ def exit_after_ms_from_environ(environ: Mapping[str, str] | None = None) -> int 
     return int(raw) if raw.isdigit() else None
 
 
+class QuitThroughWindow(QObject):
+    """The application's quit goes through the main window's close.
+
+    The OS's quit (Cmd+Q on macOS) and any ``QApplication.quit()`` end the event
+    loop without closing the windows first, so no ``closeEvent`` would run and
+    the tools would get no last word. One of them needs it: the PPK2 tool asks
+    whether to cut the DUT's power, and a modal question after the loop has
+    stopped would hang on exit. While the window is open, ``QEvent.Quit`` is
+    answered by closing the window instead; if it accepts, the last window
+    being closed asks to quit a second time, and that request passes through -
+    intercepting it as well would keep the app alive forever.
+    """
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self._window = window
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt naming
+        if event.type() is QEvent.Type.Quit:
+            if self._window.isVisible():
+                QTimer.singleShot(0, self._window.close)
+                return True  # handled for now: the window's closeEvent decides
+            return False  # closed (or never shown): nothing left to ask, let it quit
+        return False
+
+
 def run(
     options: AppServices,
     *,
@@ -98,7 +128,9 @@ def run(
     app.setApplicationName("EGT")
     app.setApplicationDisplayName("EGT 嵌入式工具箱")
     window = options.create_main_window()
+    app.installEventFilter(QuitThroughWindow(window))
     app.aboutToQuit.connect(options.serial_api.shutdown)
+    app.aboutToQuit.connect(options.ppk2_api.shutdown)
     window.show()
     for tool_id in open_tools:
         try:
@@ -106,6 +138,9 @@ def run(
         except Exception as exc:  # noqa: BLE001 - one missing tool must not stop the rest
             _LOG.error("无法激活工具 %s: %s", tool_id, exc)
     if demo:
+        # The PPK2 pane goes first: the serial sessions split off the newest pane
+        # in the area, so every pane ends up side by side.
+        start_power_demo(window, options)
         open_demo_sessions(window, options)
     if on_ready is not None:
         on_ready(window)

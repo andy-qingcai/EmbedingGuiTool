@@ -1,20 +1,26 @@
-"""No-hardware demo: three simulated endpoints opened side by side.
+"""No-hardware demo: three simulated endpoints side by side and a power trace.
 
 ``egt --demo`` (implies the mock backends) activates the serial tool, opens one
 session per simulated device - each in a different display format - and types a
-line into the echo device. It does only what a user could click: the serial
-tool's public module API and the ``SerialToolApi`` facade. Nothing here touches
-transports or widgets directly.
+line into the echo device; it also activates the PPK2 tool and starts a
+measurement on the simulated probe. It does only what a user could click: the
+tools' public module API and the ``SerialToolApi`` / ``Ppk2Api`` facades.
+Nothing here touches transports or widgets directly.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from egt.app.bootstrap import SERIAL_TOOL_ID, AppServices
+from egt.app.bootstrap import PPK2_TOOL_ID, SERIAL_TOOL_ID, AppServices
+from egt.tools.ppk2.application.dtos import ProbeInfo, ProbeState
+from egt.tools.ppk2.domain.model import MeasurementMode
 from egt.tools.serial.application.facade import SerialToolApi
 from egt.tools.serial.domain.config import SerialConfig
 from egt.tools.serial.domain.errors import EgtError
@@ -92,3 +98,100 @@ def open_demo_sessions(
         max(0, settle_ms), lambda: _apply_demo_options(services.serial_api, opened, greeting)
     )
     return tuple(session_id for session_id, _demo in opened)
+
+
+#: How long the demo waits for the (simulated) probe to answer before giving up.
+POWER_DEMO_TIMEOUT_MS = 8000
+POWER_DEMO_POLL_MS = 50
+
+
+class _GuiHop(QObject):
+    """Carries a helper thread's result to the GUI thread as a queued signal.
+
+    ``QTimer.singleShot`` called from a plain Python thread never fires (that
+    thread has no Qt event loop); a signal connected on the GUI thread does.
+    """
+
+    delivered = pyqtSignal(object)
+
+
+def start_power_demo(
+    window,
+    services: AppServices,
+    *,
+    mode: MeasurementMode = MeasurementMode.AMPERE,
+    timeout_ms: int = POWER_DEMO_TIMEOUT_MS,
+    on_done: Callable[[bool], None] | None = None,
+) -> None:
+    """Activate the PPK2 tool and start a measurement on the first probe found.
+
+    Discovery and the connect handshake are asynchronous, and discovery blocks
+    for as long as the probes take to answer: it runs on a helper thread and a
+    ``QTimer`` hops back to the GUI thread, so the window never freezes. The
+    demo never powers the DUT (that needs the user's confirmation); it measures
+    in AMPERE mode, which is a purely passive operation. ``on_done(ok)`` reports
+    whether a measurement was started, on the GUI thread.
+    """
+    window.activate_tool(PPK2_TOOL_ID)
+    state = {"settled": False}
+
+    def finish(ok: bool) -> None:
+        if state["settled"]:
+            return
+        state["settled"] = True
+        if not ok:
+            _LOG.warning("PPK2 演示未启动：没有可连接的模拟探针")
+        if on_done is not None:
+            on_done(ok)
+
+    def await_connected() -> None:
+        timer = QTimer(window)
+        timer.setInterval(POWER_DEMO_POLL_MS)
+        deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+
+        def tick() -> None:
+            snapshot = services.ppk2_api.snapshot()
+            if snapshot.state is ProbeState.CONNECTED:
+                timer.stop()
+                try:
+                    services.ppk2_api.set_mode(mode)
+                    services.ppk2_api.start_measurement()
+                except Exception:  # noqa: BLE001 - a demo step is never fatal
+                    _LOG.exception("PPK2 演示：启动测量失败")
+                    finish(False)
+                else:
+                    finish(True)
+            elif snapshot.state is ProbeState.ERROR or time.monotonic() > deadline:
+                timer.stop()
+                finish(False)
+
+        timer.timeout.connect(tick)
+        timer.start()
+
+    def discovered(devices: list[ProbeInfo]) -> None:
+        if state["settled"]:
+            return
+        if not devices:
+            finish(False)
+            return
+        try:
+            services.ppk2_api.connect(devices[0].device)
+        except Exception:  # noqa: BLE001 - a demo step is never fatal
+            _LOG.exception("PPK2 演示：连接失败")
+            finish(False)
+            return
+        await_connected()
+
+    hop = _GuiHop(window)
+    hop.delivered.connect(discovered)  # created and connected on the GUI thread
+
+    def work() -> None:
+        try:
+            devices = services.ppk2_api.list_devices()
+        except Exception:  # noqa: BLE001 - reported through the same hop
+            _LOG.exception("PPK2 演示：枚举探针失败")
+            devices = []
+        hop.delivered.emit(devices)
+
+    threading.Thread(target=work, daemon=True, name="egt-demo-ppk2").start()
+

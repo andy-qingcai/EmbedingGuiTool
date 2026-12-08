@@ -43,6 +43,7 @@ addopts = "-ra --strict-markers"
 markers = [
     "gui: Qt widget tests, run with the offscreen platform",
     "posix_only: needs a POSIX host (pty, /dev devices)",
+    "app_exec: runs QApplication.exec() in-process; ordered last by tests/gui/conftest.py",
 ]
 
 [tool.ruff]

@@ -2,14 +2,15 @@
 
 Nothing imports ``egt.app``; it imports everything (enforced by
 ``tests/architecture``). Building the object graph here keeps every layer free
-of construction concerns, and makes the mock backend a pure wiring decision:
+of construction concerns, and makes the mock backend a pure wiring decision
+(``EGT_MOCK`` / ``--mock`` / ``--demo``) - everything on top of the swapped
+backends is the same code a real device runs:
 
-===========  =====================  ===========================  =====================
-mode         port scanner           transports                   capture
-===========  =====================  ===========================  =====================
-production   hardware + virtual     sim, pair, pyserial devices  on disk (default on)
-``EGT_MOCK``  virtual only           sim, pair, loop, pyserial    on disk (default on)
-===========  =====================  ===========================  =====================
+* serial - production: hardware + virtual port scanner, pyserial transports;
+  mock: virtual endpoints only. Capture on disk either way (default on).
+* PPK2 - production: ``Ppk2Gateway(PySerialPortFactory())``; mock: the same
+  gateway on ``MockPortFactory.default_pair()``. Every measurement is captured
+  to npz under ``<workspace>/sessions/ppk2_<timestamp>/``.
 """
 
 from __future__ import annotations
@@ -31,6 +32,15 @@ from egt.shared.clock import SystemClock
 from egt.shared.events import EventBus
 from egt.shared.logging_setup import setup_logging
 from egt.shared.paths import resolve_workspace_dir, user_config_dir
+from egt.tools.ppk2.application.facade import SERVICE_KEY as PPK2_SERVICE_KEY
+from egt.tools.ppk2.application.facade import Ppk2Api
+from egt.tools.ppk2.application.ports import ProbeGateway
+from egt.tools.ppk2.application.service import Ppk2Service
+from egt.tools.ppk2.infrastructure.gateway import Ppk2Gateway
+from egt.tools.ppk2.infrastructure.mock_device import MockPortFactory, mock_candidate_ports
+from egt.tools.ppk2.infrastructure.npz_capture import NpzCaptureRepository
+from egt.tools.ppk2.infrastructure.pyserial_ports import PySerialPortFactory
+from egt.tools.ppk2.presentation.module import Ppk2ToolModule
 from egt.tools.serial.application.dtos import PortInfo
 from egt.tools.serial.application.facade import SERVICE_KEY, SerialToolApi
 from egt.tools.serial.application.ports import PortScanError, PortScanner
@@ -56,6 +66,7 @@ ENV_DEMO = "EGT_DEMO"
 ENV_EXIT_AFTER_MS = "EGT_EXIT_AFTER_MS"
 ENTRY_POINT_GROUP = "egt.tools"
 SERIAL_TOOL_ID = "serial"
+PPK2_TOOL_ID = "ppk2"
 
 #: Settings every install starts with (stored user values override).
 DEFAULT_SETTINGS: Mapping[str, object] = {
@@ -101,6 +112,7 @@ class AppServices:
     settings: SettingsService
     event_bus: EventBus
     serial_api: SerialToolApi
+    ppk2_api: Ppk2Api
     workspace_dir: Path
     config_dir: Path
     services: Mapping[str, object]
@@ -168,8 +180,22 @@ def build_services(
         port_scanner=port_scanner,
     )
 
+    ppk2_gateway: ProbeGateway
+    if mock:
+        ppk2_gateway = Ppk2Gateway(
+            MockPortFactory.default_pair(), candidates=mock_candidate_ports
+        )
+    else:
+        ppk2_gateway = Ppk2Gateway(PySerialPortFactory())
+    ppk2_api: Ppk2Api = Ppk2Service(
+        ppk2_gateway, NpzCaptureRepository(workspace / "sessions", clock=clock), clock
+    )
+
     registry = ToolRegistry()
+    # Both tools need a service injected, so the composition root registers them
+    # itself instead of leaving them to entry-point discovery.
     registry.register(SerialToolModule(serial_api))
+    registry.register(Ppk2ToolModule(ppk2_api))
     discovery = EntryPointDiscovery(ENTRY_POINT_GROUP).discover()
     for module in discovery.modules:
         registry.register(module)
@@ -181,9 +207,10 @@ def build_services(
         settings=settings,
         event_bus=event_bus,
         serial_api=serial_api,
+        ppk2_api=ppk2_api,
         workspace_dir=workspace,
         config_dir=config_root,
-        services={SERVICE_KEY: serial_api},
+        services={SERVICE_KEY: serial_api, PPK2_SERVICE_KEY: ppk2_api},
         discovery_issues=discovery.issues,
         mock=mock,
     )
@@ -203,6 +230,7 @@ __all__ = [
     "ENV_MOCK",
     "ENV_OPEN",
     "ENTRY_POINT_GROUP",
+    "PPK2_TOOL_ID",
     "SERIAL_TOOL_ID",
     "AppServices",
     "build_services",
