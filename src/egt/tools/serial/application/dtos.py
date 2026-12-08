@@ -68,7 +68,7 @@ class CaptureInfo:
     raw_path: Path  # lossless framed byte log (.bin)
     text_path: Path  # human-readable lines (.log)
     started_at_ns: int
-    bytes_written: int = 0
+    bytes_written: int = 0  # payload bytes in the raw log; file/entry framing excluded
 
 
 @dataclass(frozen=True, slots=True)
