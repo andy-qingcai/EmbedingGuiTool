@@ -11,6 +11,8 @@ requires-python = ">=3.10"
 dependencies = [
     "PyQt6>=6.6",
     "pyserial>=3.5",
+    # PPK2 tool: writes the npz capture format shared with the ppk2_mcp project.
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]

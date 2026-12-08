@@ -171,7 +171,7 @@ def import_allowed(importer: Location, imp: Import) -> bool:
         if root == "PyQt6":
             return importer.layer == "presentation" or importer.kind == "app"
         if root == "serial":
-            return importer == Location("tool", "serial", "infrastructure")
+            return importer.kind == "tool" and importer.layer == "infrastructure"
         if _is_stdlib(imp.target):
             return True
         # Other third-party libraries belong to the outward layers only.
@@ -235,10 +235,12 @@ def test_qt_lives_only_in_presentation_layers(index: Index) -> None:
     _assert_clean(violations, "Qt (PyQt6) may only be imported by presentation layers")
 
 
-def test_pyserial_lives_only_in_serial_infrastructure(index: Index) -> None:
+def test_pyserial_lives_only_in_tool_infrastructure_layers(index: Index) -> None:
     violations = _violations(index, lambda loc, imp: _root(imp) == "serial")
     _assert_clean(
-        violations, "pyserial may only be imported by egt.tools.serial.infrastructure"
+        violations,
+        "pyserial may only be imported by the infrastructure layer of a tool that "
+        "owns a serial port (serial, ppk2)",
     )
 
 
@@ -340,6 +342,12 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         ("egt.tools.serial.application.ports", "serial.Serial", False),
         # serial infrastructure: the only place pyserial is allowed
         ("egt.tools.serial.infrastructure.virtual", "serial.Serial", True),
+        ("egt.tools.ppk2.infrastructure.gateway", "serial.Serial", True),
+        ("egt.tools.ppk2.infrastructure.npz_capture", "numpy", True),
+        ("egt.tools.ppk2.domain.model", "numpy", False),
+        ("egt.tools.ppk2.application.pipeline", "numpy", False),
+        ("egt.tools.ppk2.presentation.chart", "numpy", True),
+        ("egt.tools.ppk2.application.ports", "serial.Serial", False),
         ("egt.tools.serial.infrastructure.virtual", "egt.tools.serial.presentation.x", False),
         ("egt.tools.serial.infrastructure.virtual", "PyQt6.QtCore", False),
         # serial display: facade/dtos/ports only, plus Qt, the plugin contract, its domain
