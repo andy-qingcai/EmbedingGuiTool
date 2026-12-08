@@ -181,7 +181,7 @@ def check_real_discovery(report: Report, gateway: Ppk2Gateway) -> list[str]:
 
 
 def connect_and_report(report: Report, gateway: Ppk2Gateway, port: str) -> None:
-    """连接并打印元数据（仍无破坏性）。"""
+    """连接并读取元数据：打开的是用户点名的端口，不发任何改变设备状态的命令。"""
     try:
         gateway.open(port)
     except GatewayError as exc:

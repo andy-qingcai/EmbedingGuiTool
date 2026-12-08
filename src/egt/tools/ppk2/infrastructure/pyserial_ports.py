@@ -135,16 +135,23 @@ def _usb_vid(info: Any) -> int | None:
 
 
 def is_ppk2_candidate(info: Any) -> bool:
-    """Do the USB descriptors of ``info`` identify a PPK2 that may be probed?
+    """Do the USB descriptors of ``info`` identify a Nordic device that may be probed?
 
     Deliberately narrower than "any usbmodem port" (which is what the
     reference implementation accepted): discovery *opens* every candidate to
     send it 0x19, and opening a port toggles DTR - which resets unrelated dev
     boards (Arduino/ESP32-style auto-reset) that may well be sitting on the
-    bench next to the PPK2. So only devices that announce themselves are
-    touched: a product/description naming the PPK2, a Nordic manufacturer
-    string, or Nordic's vendor id. Anything else is never opened by a scan;
-    :func:`other_usb_serial_ports` lists it for the user to pick by hand.
+    bench next to the PPK2. So only devices that announce themselves as
+    Nordic hardware are touched: a product/description naming the PPK2, a
+    Nordic manufacturer string, or Nordic's vendor id. Anything else is never
+    opened by a scan; :func:`other_usb_serial_ports` lists it for the user to
+    pick by hand.
+
+    The price of matching "Nordic" rather than "PPK2": other Nordic boards
+    (nRF52 DKs, dongles) share the vendor id, so a scan opens their ports
+    too. The rule was not narrowed further (say, by product id) because no
+    real device was at hand to confirm the PPK2's descriptors on every
+    platform; narrow it once that has been checked on hardware.
     """
     product = str(getattr(info, "product", None) or "")
     description = str(getattr(info, "description", None) or "")
