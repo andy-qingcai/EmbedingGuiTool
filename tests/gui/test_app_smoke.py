@@ -1,0 +1,241 @@
+"""End-to-end GUI tests on the real object graph: mock backends, offscreen.
+
+This is the proof of the whole chain on the display side::
+
+    sim transport -> session worker (pipeline) -> SessionBridge -> ReceiveView
+
+and of the decoupling claims: pausing the display must not stop ingestion or
+capture, switching the display format must not touch the transport.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from PyQt6.QtWidgets import QDockWidget
+
+from egt.app import cli
+from egt.app.bootstrap import build_services
+from egt.app.demo import DEMO_GREETING, open_demo_sessions
+from egt.tools.serial.domain.session import SessionState
+from egt.tools.serial.infrastructure.binlog import read_binlog
+from egt.tools.serial.presentation.formatters import DisplayMode
+from egt.tools.serial.presentation.session_view import SessionView
+
+pytestmark = pytest.mark.gui
+
+SETTLE_MS = 4000
+
+
+def receive_text(window, session_id: str) -> str:
+    for view in window.findChildren(SessionView):
+        if view.session_id == session_id:
+            return view.receive_view.toPlainText()
+    raise AssertionError(f"no SessionView for {session_id}")
+
+
+def line_count(path: Path) -> int:
+    return path.read_text(encoding="utf-8").count("\n")
+
+
+def view_of(window, session_id: str) -> SessionView:
+    for view in window.findChildren(SessionView):
+        if view.session_id == session_id:
+            return view
+    raise AssertionError(f"no SessionView for {session_id}")
+
+
+@pytest.fixture()
+def workbench(qtbot, tmp_path: Path):
+    """The real app in mock mode with the three demo sessions opened at once."""
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    window = services.create_main_window()
+    qtbot.addWidget(window)
+    window.show()
+    ids = open_demo_sessions(window, services, settle_ms=0)
+    yield services, window, ids, tmp_path
+    window.shutdown_tools()
+    services.serial_api.shutdown()
+
+
+def test_demo_opens_three_sessions_as_dock_panes(workbench) -> None:
+    _services, window, ids, _tmp = workbench
+    assert len(ids) == 3
+    assert window.active_tools() == ("serial",)
+    # workbench pane + one pane per session
+    assert window.pane_count() == 4
+    assert all(window.findChild(QDockWidget, f"serial.session.{sid}") is not None for sid in ids)
+    assert len(window.findChildren(SessionView)) == 3
+
+
+def test_records_flow_from_transport_to_screen(workbench, qtbot) -> None:
+    _services, window, (sensor, binary, echo), _tmp = workbench
+    qtbot.waitUntil(lambda: "T=" in receive_text(window, sensor), timeout=SETTLE_MS)
+    # binary frames are shown as hex, so the sync bytes appear as text
+    qtbot.waitUntil(lambda: "AA 55" in receive_text(window, binary), timeout=SETTLE_MS)
+    # the echo device greets on open, and the demo typed a line into it
+    qtbot.waitUntil(lambda: "ready" in receive_text(window, echo), timeout=SETTLE_MS)
+
+
+def test_typed_line_is_sent_and_echoed_back_onto_the_screen(workbench, qtbot) -> None:
+    services, window, (_sensor, _binary, echo), _tmp = workbench
+    qtbot.waitUntil(
+        lambda: services.serial_api.session(echo).state is SessionState.OPEN, timeout=SETTLE_MS
+    )
+    # Short enough to sit inside one 16-byte row, so the MIXED view's ASCII column
+    # shows it whole (a longer line is legitimately split across rows).
+    line = "ping42\r\n"
+    view = view_of(window, echo)
+    view.send_panel.send_requested.emit(line.encode("utf-8"))  # what the Send button emits
+
+    def both_directions_on_screen() -> bool:
+        text = receive_text(window, echo)
+        return text.count("ping42") >= 2  # our TX line and the device's echo
+
+    qtbot.waitUntil(both_directions_on_screen, timeout=SETTLE_MS)
+    qtbot.waitUntil(
+        lambda: services.serial_api.session(echo).stats.tx_bytes >= len(line.encode()),
+        timeout=SETTLE_MS,
+    )
+
+
+def test_switching_display_format_rerenders_what_is_already_there(workbench, qtbot) -> None:
+    """Display-only change: existing records are re-rendered; no new data is needed."""
+    _services, window, (sensor, _binary, _echo), _tmp = workbench
+    qtbot.waitUntil(lambda: "T=" in receive_text(window, sensor), timeout=SETTLE_MS)
+    view = view_of(window, sensor)
+
+    view.display_combo.setCurrentIndex(view.display_combo.findData(DisplayMode.HEX))
+
+    text = receive_text(window, sensor)
+    assert "54 3D" in text  # "T=" in hex: the same records, formatted differently
+    assert "T=" not in text
+
+
+def test_paused_display_freezes_while_capture_keeps_recording(workbench, qtbot) -> None:
+    """The decoupling evidence: display paused, ingest and capture unaffected."""
+    services, window, (sensor, _binary, _echo), _tmp = workbench
+    qtbot.waitUntil(lambda: "T=" in receive_text(window, sensor), timeout=SETTLE_MS)
+    view = view_of(window, sensor)
+    capture = services.serial_api.session(sensor).capture
+    assert capture is not None
+
+    view.pause_checkbox.setChecked(True)
+    frozen_screen = receive_text(window, sensor)
+    frozen_lines = line_count(capture.text_path)
+
+    # the simulated sensor emits a line every 200 ms: wait until three more landed on disk
+    qtbot.waitUntil(lambda: line_count(capture.text_path) >= frozen_lines + 3, timeout=SETTLE_MS)
+    assert receive_text(window, sensor) == frozen_screen  # nothing was rendered meanwhile
+    assert view.receive_view.buffer.total_appended > 0
+
+    view.pause_checkbox.setChecked(False)
+    resumed = receive_text(window, sensor)
+    assert resumed.startswith(frozen_screen)  # older lines kept, newer lines caught up
+    assert len(resumed) > len(frozen_screen)
+
+
+def test_closing_a_session_pane_closes_the_session(workbench, qtbot) -> None:
+    services, window, (sensor, _binary, _echo), _tmp = workbench
+    window.uninstall_pane(f"serial.session.{sensor}")  # what the pane's X button does
+    qtbot.waitUntil(lambda: services.serial_api.session(sensor) is None, timeout=SETTLE_MS)
+    assert window.pane_count() == 3
+    assert len(services.serial_api.sessions()) == 2
+
+
+def test_shutdown_closes_every_session_and_leaves_complete_captures(workbench, qtbot) -> None:
+    services, window, ids, _tmp = workbench
+    qtbot.waitUntil(lambda: "T=" in receive_text(window, ids[0]), timeout=SETTLE_MS)
+    # Let every session receive something first: a capture opened on a session that
+    # never got data is legitimately empty (header only, zero entries).
+    qtbot.waitUntil(
+        lambda: all(
+            (snap := services.serial_api.session(sid)) is not None
+            and snap.capture is not None
+            and snap.capture.bytes_written > 0
+            for sid in ids
+        ),
+        timeout=SETTLE_MS,
+    )
+    captures = [services.serial_api.session(sid).capture for sid in ids]
+    assert all(capture is not None for capture in captures)
+
+    # The counter as of the last snapshot that still carried the capture (CLOSING):
+    # the sink is closed right after that, before CLOSED is published.
+    final_written: dict[str, int] = {}
+
+    class _Totals:
+        def on_records(self, session_id: str, records) -> None:
+            pass
+
+        def on_session_changed(self, snapshot) -> None:
+            if snapshot.capture is not None:
+                final_written[snapshot.session_id] = snapshot.capture.bytes_written
+
+        def on_stats(self, snapshot) -> None:
+            pass
+
+    unsubscribe = services.serial_api.subscribe(_Totals())
+    window.shutdown_tools()
+    qtbot.waitUntil(lambda: services.serial_api.sessions() == [], timeout=SETTLE_MS)
+    unsubscribe()
+
+    # CLOSED is published only after the sink is closed, so each file is final now
+    # and holds exactly the bytes the counter promised - not one less.
+    for sid, capture in zip(ids, captures, strict=True):
+        with read_binlog(capture.raw_path) as reader:
+            entries = list(reader)
+            assert not reader.truncated
+        assert entries
+        assert sum(len(entry.data) for entry in entries) == final_written[sid]
+
+
+def test_the_real_main_entry_point_runs_the_demo_and_exits_cleanly(
+    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EGT_EXIT_AFTER_MS", "1500")
+    monkeypatch.delenv("EGT_OPEN", raising=False)
+    monkeypatch.delenv("EGT_WORKSPACE", raising=False)
+    monkeypatch.setenv("EGT_CONFIG_DIR", str(tmp_path / "config"))  # never the user's real settings
+
+    assert cli.main(["--demo", "--workspace", str(tmp_path)]) == 0
+    assert (tmp_path / "config").is_dir()
+
+    captures = list((tmp_path / "sessions").glob("serial_*/*.log"))
+    assert len(captures) == 3
+    assert any("T=" in path.read_text(encoding="utf-8") for path in captures)
+
+
+def test_runner_hands_the_window_over_for_a_screenshot(qtbot, tmp_path: Path) -> None:
+    """``run(on_ready=...)`` is the seam the screenshot script uses."""
+    from PyQt6.QtCore import QTimer
+
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    shots: list[Path] = []
+
+    def grab(window) -> None:
+        target = tmp_path / "workbench.png"
+        QTimer.singleShot(1200, lambda: shots.append(_save_grab(window, target)))
+
+    assert cli.run(services, demo=True, exit_after_ms=2000, on_ready=grab) == 0
+    assert len(shots) == 1 and shots[0].stat().st_size > 10_000
+    assert services.serial_api.sessions() == []  # aboutToQuit shut the service down
+
+
+def _save_grab(window, path: Path) -> Path:
+    pixmap = window.grab()
+    assert not pixmap.isNull()
+    assert pixmap.save(str(path))
+    return path
+
+
+def test_states_reached_open_for_every_demo_session(workbench, qtbot) -> None:
+    services, _window, ids, _tmp = workbench
+
+    def all_open() -> bool:
+        snapshots = [services.serial_api.session(sid) for sid in ids]
+        return all(snap is not None and snap.state is SessionState.OPEN for snap in snapshots)
+
+    qtbot.waitUntil(all_open, timeout=SETTLE_MS)
+    assert "你好" in DEMO_GREETING
