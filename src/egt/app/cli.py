@@ -50,7 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--demo",
         action="store_true",
-        help="启动后自动打开三个模拟串口会话（隐含 --mock），用于无硬件演示",
+        help=(
+            "启动后自动打开三个模拟串口会话并开始一段模拟功耗测量"
+            "（隐含 --mock），用于无硬件演示"
+        ),
     )
     parser.add_argument(
         "--open",
@@ -83,6 +86,21 @@ def exit_after_ms_from_environ(environ: Mapping[str, str] | None = None) -> int 
     source = os.environ if environ is None else environ
     raw = source.get(ENV_EXIT_AFTER_MS, "").strip()
     return int(raw) if raw.isdigit() else None
+
+
+def resolve_modes(
+    args: argparse.Namespace, environ: Mapping[str, str] | None = None
+) -> tuple[bool, bool]:
+    """``(mock, demo)`` of one launch; a flag and its environment variable mean the same.
+
+    A demo always runs on the mock backends whichever way it was asked for
+    (``--demo`` or ``EGT_DEMO=1``): on the production backends it would connect
+    to a real PPK2 that happens to be attached and start measuring on it.
+    """
+    source = os.environ if environ is None else environ
+    demo = bool(args.demo) or source.get(ENV_DEMO, "") == "1"
+    mock = bool(args.mock) or demo or source.get(ENV_MOCK, "") == "1"
+    return mock, demo
 
 
 class QuitThroughWindow(QObject):
@@ -152,13 +170,13 @@ def run(
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     setup_logging(log_level_from(args.log_level or os.environ.get(ENV_LOG_LEVEL)))
-    mock = args.mock or args.demo or os.environ.get(ENV_MOCK, "") == "1"
+    mock, demo = resolve_modes(args)
     try:
         services = build_services(mock=mock, workspace_dir=args.workspace)
         return run(
             services,
             open_tools=split_tool_ids(args.open or os.environ.get(ENV_OPEN, "")),
-            demo=args.demo or os.environ.get(ENV_DEMO, "") == "1",
+            demo=demo,
             exit_after_ms=exit_after_ms_from_environ(),
         )
     except Exception as exc:  # noqa: BLE001 - report the failure, never fake success

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+
 import pytest
 
 from egt.app import cli
@@ -56,14 +58,63 @@ class TestStartupFailure:
         assert cli.main(["--mock"]) == cli.EXIT_STARTUP_FAILED
         assert "EGT 启动失败" in capsys.readouterr().err
 
-    def test_demo_implies_mock(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(
+        ("argv", "environ"),
+        [
+            (["--demo"], {}),
+            ([], {"EGT_DEMO": "1"}),  # the environment form must mean what the flag means
+            (["--mock"], {"EGT_DEMO": "1"}),
+        ],
+    )
+    def test_a_demo_always_runs_on_the_mock_backends(
+        self, monkeypatch: pytest.MonkeyPatch, argv: list[str], environ: dict[str, str]
+    ) -> None:
         seen: dict[str, object] = {}
 
-        def record(**kwargs: object) -> None:
-            seen.update(kwargs)
-            raise RuntimeError("stop before Qt starts")
+        def build(**kwargs: object) -> object:
+            seen["build"] = kwargs
+            return object()
 
-        monkeypatch.setenv("EGT_MOCK", "")
-        monkeypatch.setattr(cli, "build_services", record)
-        cli.main(["--demo"])
-        assert seen["mock"] is True
+        def run(services: object, **kwargs: object) -> int:
+            seen["run"] = kwargs
+            return 0
+
+        for name in ("EGT_MOCK", "EGT_DEMO"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in environ.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setattr(cli, "build_services", build)
+        monkeypatch.setattr(cli, "run", run)
+        assert cli.main(argv) == 0
+        assert seen["build"] == {"mock": True, "workspace_dir": None}
+        assert seen["run"]["demo"] is True
+
+
+class TestModes:
+    """Flags and environment variables are two spellings of the same switch."""
+
+    @staticmethod
+    def _parse(argv: list[str]) -> argparse.Namespace:
+        return cli.build_parser().parse_args(argv)
+
+    def test_nothing_asked_is_production(self) -> None:
+        assert cli.resolve_modes(self._parse([]), {}) == (False, False)
+
+    def test_mock_flag_and_variable_match(self) -> None:
+        assert cli.resolve_modes(self._parse(["--mock"]), {}) == (True, False)
+        assert cli.resolve_modes(self._parse([]), {"EGT_MOCK": "1"}) == (True, False)
+
+    def test_demo_flag_and_variable_match(self) -> None:
+        assert cli.resolve_modes(self._parse(["--demo"]), {}) == (True, True)
+        assert cli.resolve_modes(self._parse([]), {"EGT_DEMO": "1"}) == (True, True)
+
+    def test_mock_without_demo_stays_a_plain_mock(self) -> None:
+        assert cli.resolve_modes(self._parse(["--mock"]), {"EGT_MOCK": "1"}) == (True, False)
+
+    def test_only_a_literary_one_turns_a_mode_on(self) -> None:
+        environ = {"EGT_MOCK": "true", "EGT_DEMO": "yes"}
+        assert cli.resolve_modes(self._parse([]), environ) == (False, False)
+        assert cli.resolve_modes(self._parse([]), {"EGT_MOCK": "0", "EGT_DEMO": "0"}) == (
+            False,
+            False,
+        )
