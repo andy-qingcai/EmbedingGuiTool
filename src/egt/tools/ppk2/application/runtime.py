@@ -605,7 +605,14 @@ class ProbeRunner:
                 hw_code=self._identity.hw_code if self._identity else None,
             )
         except Exception:
+            # The facts could not be handed over. Finalising anyway would write
+            # an npz whose sample_rate and missed_samples are still the start
+            # placeholders - metadata known to be wrong, in a file other tools
+            # read as true. The spool stays: the samples themselves are intact.
             _LOG.exception("ppk2 probe: capture update_meta failed")
+            self._abort_writer_quietly(writer)
+            self._record_capture_error(capture_failed(internal_error("写入采集元数据失败")))
+            return None
         try:
             return writer.finalize()
         except CaptureError as exc:

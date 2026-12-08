@@ -603,6 +603,29 @@ class TestFailures:
         assert writer.finalize_calls == 0  # capture was abandoned, honestly
         assert env.service.snapshot().capture_path is None
 
+    def test_a_capture_whose_metadata_cannot_be_handed_over_is_not_finalised(self) -> None:
+        """Finalising without the measured facts would write an npz whose
+        sample_rate is 0 and missed_samples is 0 - placeholders, in a file other
+        tools read as true - and the pane would say "已保存"."""
+        env = make_env(fail_on_capture="update_meta")
+        wait_connected(env)
+        env.service.set_mode(MeasurementMode.AMPERE)
+        wait_snapshot(lambda s: s.mode is MeasurementMode.AMPERE, env)
+        env.gateway.script_stream(encode_stream(range(20)))
+        env.service.start_measurement()
+        env.listener.wait_for_state(ProbeState.STREAMING, 2.0)
+        wait_snapshot(lambda s: s.stats.n_samples == 20, env)
+        env.service.stop_measurement()
+        env.listener.wait_for_state(ProbeState.CONNECTED, 2.0)
+        writer = env.repo.last_writer
+        assert writer is not None
+        assert writer.finalize_calls == 0  # no npz carrying known-wrong metadata
+        assert writer.abort_calls == 1  # the spool stays: the 20 samples are recoverable
+        snapshot = env.service.snapshot()
+        assert snapshot.capture_path is None  # nothing claims the capture was saved
+        assert snapshot.error is not None and snapshot.error.kind == "capture_failed"
+        assert "元数据" in snapshot.error.message
+
     def test_read_failure_while_streaming_goes_to_error(self) -> None:
         env = make_env()
         wait_connected(env)
