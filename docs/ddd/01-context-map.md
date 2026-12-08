@@ -12,6 +12,7 @@
 | "串口会话、分帧、落盘"是否依赖 Qt 和 pyserial？ | 不依赖 | **串口工具**（domain + application 是核心） |
 | 多个上下文都要用的"时间、事件、编解码"属于谁？ | 不属于任何一个 | **共享内核** |
 | "CRC 算法"和"串口"有业务关系吗？ | 没有 | **独立的插件上下文** |
+| "功耗采样流的解析、换算、落盘"依赖串口会话与分帧吗？ | 不依赖（只有“字节从哪来”相同） | **PPK2 工具**（与串口工具是兄弟上下文，互不 import） |
 
 同一个词在不同上下文里含义不同，必须区分：**"会话（Session）"** 在串口上下文指一个打开的端点及其状态机，
 在平台上下文里不存在这个概念；**"面板（Pane）"** 是平台概念，串口工具只是"用它来显示一个会话"。
@@ -23,15 +24,18 @@ flowchart TB
     SK["共享内核<br/>egt.shared"]
     PL["平台<br/>egt.platform"]
     SE["串口工具<br/>egt.tools.serial"]
+    PK["PPK2 工具<br/>egt.tools.ppk2"]
     CR["CRC 插件<br/>egt.plugins.crc"]
     APP["组合根<br/>egt.app"]
     SK -. "Shared Kernel" .- PL
     SK -. "Shared Kernel" .- SE
     SK -. "Shared Kernel" .- CR
+    SK -. "Shared Kernel" .- PK
+    PL -->|"Customer–Supplier"| PK
     PL -->|"Customer–Supplier<br/>平台定义契约，工具消费"| SE
     PL -->|"Customer–Supplier"| CR
     CR -. "Open Host Service<br/>经 egt.serial.api 取用发布语言" .-> SE
-    APP ==>|"装配：唯一知道所有具体类"| PL & SE & CR
+    APP ==>|"装配：唯一知道所有具体类"| PL & SE & CR & PK
 ```
 
 | 关系 | 上游（供应方） | 下游（消费方） | 契约 | 演进规则 |
@@ -49,7 +53,8 @@ flowchart TB
 2. 平台不 import `egt.tools.*`、`egt.plugins.*`、`egt.app.*`。
 3. 工具/插件要访问另一个上下文，只能到达对方的 `domain` 或 `application`（发布语言），永不到达 `infrastructure` / `presentation`。
 4. 内置工具（`egt.tools.*`）不依赖插件（`egt.plugins.*`）；插件可以依赖内置工具的发布语言。
-5. Qt 只出现在各上下文的 `presentation` 与组合根；pyserial 只出现在串口的 `infrastructure`。
+5. Qt 只出现在各上下文的 `presentation` 与组合根；pyserial 只出现在工具（串口、PPK2）的
+   `infrastructure`；numpy 只出现在 PPK2 的 `infrastructure`。
 
 ## 4. 发布语言清单
 

@@ -87,6 +87,9 @@ ERROR 状态下 transport 已关闭；会话保留在会话表中供用户查看
   且不建会话），然后发布 OPENING 快照并启动线程，立即返回 `session_id`。
 * 命令经 `queue.Queue` 进入：send / set_framing / set_encoding / set_capture /
   close。结果经服务注入的回调（`RunnerHooks`）流出；runner 不认识监听器。
+* **send 校验两次**：服务在锁内看一眼状态并返回"已接受 N 字节"，worker 轮到它时再看一次。
+  两次之间会话离开 OPEN（设备出错、被关闭）→ 这批字节不写出，并以 NOTICE
+  「发送已取消：N 字节未写出」进入记录流与落盘——调用方已被告知"已接受"，丢弃就必须说出来。
 * OPEN 状态：短超时轮询读（`transport.read(timeout, max_bytes)`，`b""` = 无数据）；
   行分帧下距上次 RX 超过 `idle_flush_s` 且有残余 → `pipeline.flush()`；
   有数据流动时按 `stats_interval_s` 节流发布 `on_stats`。
@@ -96,8 +99,10 @@ ERROR 状态下 transport 已关闭；会话保留在会话表中供用户查看
 * 所有异常在 runner 内捕获并转成会话事件；线程绝不静默死亡。
   transport 异常 → ERROR；读循环之外的意外 bug → 标记 INTERNAL 并"停机等待命令"
   （`_parked`），命令处理异常 → NOTICE，不改变会话状态。
-* 服务锁只保护"会话表 + 快照缓存 + 监听器表"，锁内不做 I/O；
-  监听器回调一律在锁外、在工作线程上调用，单个监听器抛异常只记日志。
+* 服务锁只保护"会话表 + 快照缓存 + 监听器表"。锁内唯一的 I/O 是 `open_session` 为**新会话**
+  创建落盘文件（有界：两个文件加文件头）——它留在锁内是为了让打开失败时不留下半登记的会话；
+  给已有会话开落盘（`set_capture`）在锁外建文件，建完再锁内确认会话还在。监听器回调一律在
+  锁外、在工作线程上调用，单个监听器抛异常只记日志。
 
 构造函数（统筹者按此接线）：
 

@@ -13,3 +13,4 @@
 | [0007](0007-pyserial-behind-transport-port.md) | pyserial 藏在端口之后 + 虚拟后端 | `EGT_MOCK=1` 无硬件全功能 |
 | [0008](0008-architecture-tests-enforce-layering.md) | 可执行的架构测试 | 走捷径会让测试变红 |
 | [0009](0009-short-polling-reads-not-cross-thread-cancel.md) | 短超时轮询读 | 不做跨线程取消 |
+| [0010](0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md) | PPK2：自研协议栈（从 ppk2_mcp 移植），numpy 只在基础设施层，供电操作必须确认 | 唯一会动硬件的工具，多说“不知道” |

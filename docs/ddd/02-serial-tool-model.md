@@ -85,7 +85,7 @@ stateDiagram-v2
 |---|---|---|---|---|
 | `list_ports()` | —— | 返回端点列表 | `PortScanError` | —— |
 | `open_session(config, capture=)` | 配置合法；端点未被占用 | 会话 `OPENING`，返回 id；之后经事件到达 `OPEN` 或 `ERROR` | `ConfigError`、`PortInUseError`、`CaptureError`（此时**不创建会话**） | 打开失败 → `ERROR` + NOTICE |
-| `send(session_id, payload)` | 会话存在且 `OPEN`；载荷 ≤ 1 MiB | 字节入命令队列；稍后写出并产生 TX 记录 | `SessionNotFoundError`、`SessionNotOpenError`、`ConfigError` | 写失败 → `ERROR` + NOTICE |
+| `send(session_id, payload)` | 会话存在且 `OPEN`；载荷 ≤ 1 MiB | 字节入命令队列；稍后写出并产生 TX 记录 | `SessionNotFoundError`、`SessionNotOpenError`、`ConfigError` | 写失败 → `ERROR` + NOTICE；轮到它时会话已离开 `OPEN` → 不写出 + NOTICE「发送已取消：N 字节未写出」 |
 | `close_session(id)` / `close_all()` | 会话存在 | `CLOSING` → `CLOSED` → 从会话表移除 | `SessionNotFoundError` | —— |
 | `set_framing(id, mode)` | 会话存在 | 切换前先冲刷旧分帧器的残余；发布新快照 + NOTICE | `SessionNotFoundError` | —— |
 | `set_encoding(id, encoding)` | 会话存在；编码已知 | 后续记录按新编码解码；发布新快照 | `SessionNotFoundError`、`ConfigError` | —— |

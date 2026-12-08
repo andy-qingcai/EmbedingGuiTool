@@ -1,12 +1,12 @@
 # EGT 架构总览
 
 > 本文是架构的**唯一权威入口**。细节文档都从这里链出去；本文与代码不一致时以代码为准，并应立即修正本文。
-> 相关：[限界上下文地图](ddd/01-context-map.md) · [串口工具领域模型](ddd/02-serial-tool-model.md) · [架构决策记录](adr/) · [串口工具核心](serial-core.md) · [串口基础设施](serial-infrastructure.md) · [串口工具使用说明](serial-tool.md) · [平台](platform.md) · [插件开发指南](plugins.md)
+> 相关：[限界上下文地图](ddd/01-context-map.md) · [串口工具领域模型](ddd/02-serial-tool-model.md) · [架构决策记录](adr/) · [串口工具核心](serial-core.md) · [串口基础设施](serial-infrastructure.md) · [串口工具使用说明](serial-tool.md) · [PPK2 核心](ppk2-core.md) · [PPK2 基础设施](ppk2-infrastructure.md) · [PPK2 使用说明](ppk2-tool.md) · [平台](platform.md) · [插件开发指南](plugins.md)
 
 ## 1. 目标与铁律
 
 EGT（Embedded GUI Toolbench）是一个**跨平台、可插拔**的嵌入式 GUI 工具箱：一个工作台外壳 + N 个工具。
-首个工具是多串口同时调试。
+内置工具：**多串口调试**、**功耗分析（PPK2）**、**CRC 计算**（示例插件）。
 
 全项目只有一条铁律，其它一切都为它让路：
 
@@ -37,6 +37,9 @@ flowchart LR
     subgraph T1["串口工具 egt.tools.serial"]
         S["多串口调试"]
     end
+    subgraph T3["PPK2 工具 egt.tools.ppk2"]
+        P["功耗分析<br/>采样流 → 电流 → 曲线 + npz"]
+    end
     subgraph T2["插件 egt.plugins.*"]
         CRC["CRC 计算"]
         More["…未来工具"]
@@ -47,10 +50,12 @@ flowchart LR
     SK --> T2
     Shell -. "插件契约 ToolModule / ToolHost<br/>（唯一的依赖方向）" .-> T1
     Shell -.-> T2
+    Shell -.-> T3
     T2 -. "发布语言：domain / application" .-> T1
     App ==> PL
     App ==> T1
     App ==> T2
+    App ==> T3
 ```
 
 | 上下文 | 职责 | 它**不知道**的事 |
@@ -76,7 +81,7 @@ flowchart LR
 
 两条更细的规则，专门保护"显示"这一段：
 
-- **串口显示层只能 import 应用层的 `facade` / `dtos` / `ports` 三个模块**——它认识门面接口 `SerialToolApi`，不认识其背后的运行时。
+- **串口显示层只能 import 应用层的 `facade` / `dtos` / `ports` 三个模块**——它认识门面接口 `SerialToolApi`，不认识其背后的运行时。PPK2 的显示层同理，只认识 `Ppk2Api`（[ADR-0010](adr/0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md)）。
 - 表示层通过**注入**拿到 `SerialToolApi` 的实现（生产是 `SerialSessionService`，GUI 测试是 Fake），自己从不构造它。
 
 ## 4. 载入 → 处理 → 显示：三段契约
@@ -112,15 +117,29 @@ sequenceDiagram
 
 - [ADR-0002](adr/0002-ingest-process-display-one-way-pipeline.md)：三段为什么是三个类型、三条模块边界。
 - [ADR-0003](adr/0003-single-owner-worker-thread-per-session.md)：为什么每个会话一个独占的工作线程。
-- [ADR-0004](adr/0004-bridge-between-worker-and-gui.md)：为什么是"有界队列 + 定时器攒批"而不是直接发信号。
+- [ADR-0004](adr/0004-bridge-between-worker-and-gui.md)：为什么是"有界队列 + 定时器攒批"而不是直接发信号
+  （2026-12-09 修订：逐出次序与溢出后的重同步）。
 - [ADR-0006](adr/0006-sampling-data-always-lands-on-disk.md)：为什么落盘挂在处理段而不是显示段。
 
 **解耦的可观察后果**（都有测试）：
 
 - 点"暂停显示"：控件不再渲染，但载入、处理、落盘照常进行；恢复后全量重渲染，内容齐全。
-- 显示跟不上时：桥接队列丢最旧的记录并显式补一条"已丢弃 N 条"提示；**载入与落盘不受影响**。
+- 显示跟不上时：桥接队列先丢最旧的记录批并显式补一条"已丢弃 N 条"提示（状态变更最后才丢，
+  且丢弃过的那一轮排空后会重读门面的会话表）；**载入与落盘不受影响**。
 - 换显示模式 / 编码 / 分帧：只改处理参数或格式化器，transport 完全无感。
 - 同一个 `SerialSessionService` 可以在没有 Qt 的情况下被脚本 `scripts/probe_device.py` 直接驱动。
+
+PPK2 工具服从同一条铁律，只是三个类型不同（详见 [PPK2 核心](ppk2-core.md) §1）：
+
+| 阶段 | 产物类型 | 归属模块 | 它**绝不**做 |
+|---|---|---|---|
+| **载入** | `bytes` | `infrastructure/gateway.py`（`ProbeGateway.read_stream`） | 懂采样语义 |
+| **处理** | `SampleBatch`（`array('f')` 电流 µA + 逻辑字节 + 严格递增的 `start_index`） | `domain/protocol.py` + `domain/converter.py`，由 `application/pipeline.py` 串起 | 认识控件 |
+| **显示** | 曲线 / 文本 | `presentation/envelope.py`（无 Qt 的包络抽取）→ `bridge.py` → `chart.py` | 碰串口、解析协议 |
+
+* **处理阶段不碰 numpy**：`SampleBatch` 用标准库 `array`，numpy 只出现在落盘适配器
+`infrastructure/npz_capture.py`（[ADR-0010](adr/0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md)；
+`tests/architecture/test_layering.py` 对 numpy 有一条专属规则与一个具名守卫测试）。
 
 ## 5. 线程与属主模型
 
@@ -128,28 +147,36 @@ sequenceDiagram
 |---|---|---|---|
 | **GUI 线程** | 1 | 所有 Qt 对象、`ToolHost`、设置 | 经门面发**请求**（`open_session` / `send` / `set_*` / `close_session`），读快照 |
 | **会话工作线程** | 每会话 1 | transport、聚合根、分帧器、落盘 sink | 独占访问以上对象；调用 listener |
+| **PPK2 探针线程** `ppk2-probe` | 全应用 1（`Ppk2Service` 构造即启动） | 网关、流水线、换算器、统计、npz sink | 独占访问以上对象；调用 `ProbeListener` |
 | 端口枚举线程 | 临时 | —— | 只做 `list_ports()`，结果经 Qt 信号回 GUI 线程 |
 
 **唯一属主原则**：一个会话的 transport、聚合根、分帧器、落盘 sink 自始至终只被它自己的工作线程访问，
 所以这些对象**不需要锁**。跨线程只通过两样东西：
 
 1. **命令队列**（进）：GUI 线程把"发送 / 改分帧 / 关闭"放进 `queue.Queue`，工作线程串行处理。
-2. **回调 + 快照**（出）：工作线程调用 `SessionListener`；会话表与快照字典由一把小锁保护，锁内不做 I/O。
+2. **回调 + 快照**（出）：工作线程调用 `SessionListener`；会话表与快照字典由一把小锁保护。
+   锁内唯一的 I/O 是 `open_session` 为新会话创建落盘文件（有界，且留在锁内才能让打开失败时
+   不留半登记的会话）；给已有会话开落盘在锁外建文件。
 
 门面 `SerialToolApi` 的方法因此分两类：**异步请求**（立即返回，结果经 listener 到达）和**短阻塞查询**
 （`sessions()` / `session()` / `list_ports()` / `set_capture(True)` / `shutdown()`）。详见
 [`facade.py`](../src/egt/tools/serial/application/facade.py) 的 docstring——它是显示层的完整规格。
 
+PPK2 是同一个模型少一个"每会话"：一台电脑通常只接一个探针，所以全应用只有一条 `ppk2-probe`
+线程；设备发现也要经过网关，而网关必须单属主，所以 `list_devices()` 同样是投给这条线程的命令。
+它的门面 `Ppk2Api` 同样只暴露异步请求 + 短阻塞查询，规格见
+[`ppk2/application/facade.py`](../src/egt/tools/ppk2/application/facade.py)。
+
 ## 6. 扩展点
 
 | 想扩展什么 | 实现哪个接口 | 放在哪 | 内置实现 |
 |---|---|---|---|
-| 一个新工具 | `ToolModule`（`activate(host)` 里 `host.add_pane(...)`） | `egt.tools.<x>` 或 `egt.plugins.<x>` | 串口调试、CRC 计算 |
+| 一个新工具 | `ToolModule`（`activate(host)` 里 `host.add_pane(...)`） | `egt.tools.<x>` 或 `egt.plugins.<x>` | 串口调试、PPK2、CRC 计算 |
 | 新的注册方式 | entry point 组 `egt.tools`（类或无参工厂） | 第三方包的 `pyproject.toml` | `crc` |
 | 新的字节来源 | `Transport` / `TransportFactory` | `serial/infrastructure` | pyserial 设备与 URL、`pair://`、`sim://` |
 | 新的切包规则 | `Framer`（`create_framer` 工厂） | `serial/domain/framing.py` | `ChunkFramer`、`LineFramer` |
 | 新的显示格式 | `RecordFormatter` | `serial/presentation/formatters.py` | 文本、HEX、混合 |
-| 工具间互通 | `ToolHost.get_service(key)` + 对方的 application 门面 | —— | `egt.serial.api` |
+| 工具间互通 | `ToolHost.get_service(key)` + 对方的 application 门面 | —— | `egt.serial.api`、`egt.ppk2.api` |
 
 ## 7. 目录结构
 
@@ -166,6 +193,11 @@ src/egt/
 │   ├── application/     ports · dtos · facade · pipeline · runtime · session_service · messages
 │   ├── infrastructure/  pyserial_transport · port_scanner · virtual · binlog · capture_store
 │   └── presentation/    formatters · record_buffer · bridge · receive_view · send_panel · …
+├── tools/ppk2/        PPK2 功耗分析上下文（与串口工具互不 import）
+│   ├── domain/          model（值对象 · CaptureMeta · PowerStats）· protocol（命令帧 · 流解析）· converter
+│   ├── application/     ports · dtos · facade · pipeline · runtime · service · stats · messages
+│   ├── infrastructure/  pyserial_ports · gateway · mock_device · npz_capture（唯一出现 numpy 的地方）
+│   └── presentation/    envelope · chart · bridge · view · module
 ├── plugins/crc/       内置示例插件（同样的四层）
 └── app/               组合根：bootstrap（装配）· cli（入口）· demo（无硬件演示）
 tests/
@@ -192,10 +224,16 @@ scripts/probe_device.py 真机自检（PASS / SKIP / FAIL / WARN）
 | 行分帧的半行缓冲 | 4096 字节 | 强制切出一条记录，不丢字节 |
 | 单次发送载荷 | 1 MiB | 拒绝（`ConfigError`） |
 | `pair://` 每方向缓冲 | 1 MiB | 丢最旧字节并计数 |
-| 桥接队列（工作线程 → GUI） | ≈20000 条记录 | 丢最旧并补发"已丢弃 N 条"NOTICE |
+| 桥接队列（工作线程 → GUI） | ≈20000 条记录 | 先丢最旧的记录批、再丢过期统计，状态变更最后才丢；补发"已丢弃 N 条"NOTICE，丢弃过的那一轮排空后重读会话表 |
 | 显示缓冲 `ReceiveBuffer` | 20000 条 / 4 MiB | 裁剪最旧并计数 |
 | 接收控件文档块 | `setMaximumBlockCount` | Qt 自动丢弃最旧块 |
 | 发送历史 / 定时重发 | 50 条 / 间隔 ≥ 20 ms | 拒绝或截断 |
+| PPK2 流解析器残量 | ≤ 3 字节 | 不足一个采样字的跨批残留，不增长 |
+| PPK2 丢样占位 | 单缺口 65536 个 NaN | 防病态状态（真实单缺口 ≤ 63，封顶不触发） |
+| PPK2 桥接队列（探针线程 → GUI） | 20000 个事件 | 优先丢最旧的采样批并补发 `overflow_notice`；**测量与落盘不受影响** |
+| PPK2 显示包络 `EnvelopeBuffer` | 200000 桶（约 100 s） | 丢最旧桶并计数；npz 落盘仍是全量 |
+| PPK2 曲线绘制 | ≤ 2000 像素列 | 聚合而非丢弃 |
+| 平台日志面板 | 2000 块 | Qt 自动丢弃最旧块 |
 
 ## 9. 测试策略
 
@@ -205,8 +243,11 @@ scripts/probe_device.py 真机自检（PASS / SKIP / FAIL / WARN）
 | `unit` | 领域算法、聚合不变量、流水线、服务 | `FakeTransport`、`ManualClock` | 处理与载入逻辑正确，且不依赖 Qt |
 | `unit`（表示层的纯部分） | 格式化器、记录缓冲 | —— | 显示段的文本逻辑正确，且不依赖 Qt |
 | `integration` | 真实 pyserial `loop://`、`pair://`、PTY、落盘文件往返 | 无（真实适配器） | 适配器在真平台上成立 |
-| `gui` | 控件行为、桥接线程切换、面板生命周期 | `FakeSerialApi`、`FakeToolHost` | 显示段只依赖门面；工作线程数据安全到达 GUI 线程 |
-| `scripts/probe_device.py` | 真机环境 | 真实端口（需显式指定） | 部署环境可用 |
+| `integration`（PPK2） | 网关跑在**字节级 mock 设备**上；npz 落盘往返 | `MockPortFactory` | 载入 → 处理 → 落盘整条链成立；npz 键与 dtype 与 `ppk2_mcp` 一致 |
+| `integration`（自检脚本） | 两个真机自检脚本"默认不打开任何真实端口" | 记录每个被请求端口的工厂替身，物理端口一律给假传输 | 只有 `--port` / `--discover` 点名的端口会被打开 |
+| `integration`（组合根） | `build_services` 装配出的真实对象图 | mock 后端 | 两个工具真的被注册、真的能被界面驱动（替身与真身的对照点） |
+| `gui` | 控件行为、桥接线程切换、面板生命周期 | `FakeSerialApi`、`FakePpk2Api`、`FakeToolHost` | 显示段只依赖门面；工作线程数据安全到达 GUI 线程 |
+| `scripts/probe_device.py`、`scripts/probe_ppk2.py` | 真机环境 | 真实端口，但**默认都不打开**：串口要显式 `--port`，PPK2 的候选口探测要显式 `--discover`（承诺由 `tests/integration/test_probe_scripts.py` 钉住） | 部署环境可用 |
 
 约定：全部离线可跑（`.venv/bin/python -m pytest -q`），Qt 测试用 `offscreen`，GUI 测试**从不**打开真实串口。
 无硬件也能全功能演示：`EGT_MOCK=1`（见 [ADR-0007](adr/0007-pyserial-behind-transport-port.md)）。
@@ -215,19 +256,32 @@ scripts/probe_device.py 真机自检（PASS / SKIP / FAIL / WARN）
 
 | 公约条目 | 本仓库的落点 |
 |---|---|
-| 采样数据一律落盘到 `./sessions/<工具>_<时间戳>/` | `FileCaptureStore` → `<workspace>/sessions/serial_<时间戳>/*.bin|.log`，默认开启 |
-| mock 后端全功能可跑 | `EGT_MOCK=1`：只列模拟设备，`sim://` 传输 |
-| 真机自检四态协议、无硬件 SKIP 不报错 | `scripts/probe_device.py` |
+| 采样数据一律落盘到 `./sessions/<工具>_<时间戳>/` | 串口：`FileCaptureStore` → `<workspace>/sessions/serial_<时间戳>/*.bin|.log`，默认开启；PPK2：`NpzCaptureRepository` → `<workspace>/sessions/ppk2_<时间戳>/*.npz`，每次测量必落盘（与 `ppk2_mcp` 的 npz 互通） |
+| mock 后端全功能可跑 | `EGT_MOCK=1`：串口只列模拟设备（`sim://` 传输）；PPK2 的同一个网关跑在字节级 mock 设备上 |
+| 真机自检四态协议、无硬件 SKIP 不报错 | `scripts/probe_device.py`、`scripts/probe_ppk2.py` |
 | 绝不假成功、超时显式 | 写超时 `write_timeout`；错误显式分类；失败不吞 |
 | 病态输入有界处理 | §8 的表 |
 | 网络只绑 127.0.0.1 | 本原型不含任何监听服务（`socket://` 仅作为客户端连接） |
-| 破坏性操作守卫 | MVP 不提供 DTR/RTS 手动控制等可能复位/影响硬件的操作（见 [NOTES](NOTES.md)） |
+| 破坏性操作守卫 | 串口工具不提供 DTR/RTS 手动控制；PPK2：DUT 上电与带电调压必须先确认（服务层 + 界面双层），不提供设备 RESET，自动发现只在用户点「刷新」时执行、只打开 USB 描述符表明是 Nordic 设备的端口（[ADR-0010](adr/0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md)）；两个真机自检脚本默认不打开任何真实端口 |
 
 ## 11. 原型阶段的已知边界
 
 诚实地列出这个原型**没有**做的事：
 
-- 只在 macOS（arm64）上做过实机验证；Windows / Linux 的代码路径按跨平台写但未实测。
+- 只在 macOS（arm64）上跑过全量测试与界面截图；Windows / Linux 的代码路径按跨平台写但未实测。
+- **PPK2 没有上过真机**：协议、换算、npz 布局是连同真机验证过的测试一起从 `ppk2_mcp` 移植的，
+  但本仓库里的 pyserial 网关、候选口识别规则（产品名 / 厂商 / `vid == 0x1915`）、DUT 供电状态模型
+  都只在字节级 mock 上验证过。识别不出设备时的退路：在端口下拉框手动输入端口再连接。
+- **候选口判据认的是"Nordic 设备"，不是"PPK2"**：Nordic 自家的开发板（nRF52 DK、Dongle 等，
+  同属 `vid == 0x1915`）也在扫描范围内——点「刷新」会打开它们的串口一次（翻转 DTR、清输入
+  缓冲、一个 `0x19` 字节）。没有真机可核实 PPK2 的产品字符串与 PID，所以没有收得更窄；
+  真机验证之后应收窄。
+- 串口工具也没有在真实 USB 转串口设备上做过本仓库内的实机验证（`loop://`、`pair://`、PTY 已验证）。
+- **写 npz 的耗时是在本机用不重复的仿真电流数据实测的**（约每采集 1 秒 10 ms），退出时为它
+  留的等待预算（`finalize_timeout_s`，默认 600 s）只在这个量级下有意义；真实数据的压缩比、
+  慢盘或网络盘上的写出时间未测。
+- 测量进行中直接关闭窗口是安全的（先停测量、写完 npz），但窗口一消失进程可能还会停留几秒
+  ——界面在这几秒里没有任何"正在保存"的提示。
 - 布局持久化只覆盖窗口与壳层面板；串口会话面板是动态创建的，不记忆。
 - 没有 DTR/RTS 手动控制、没有文件回放（`FileReplayTransport`）、没有协议解码器。
 - 用户可见文案是硬编码简体中文，尚未做 i18n（文案已集中在 `messages.py`）。

@@ -2,7 +2,8 @@
 
 PPK2 工具的"搬字节与写文件"层：USB CDC 网关、字节级模拟设备、npz 采集落盘。
 移植自已真机验证的 `ppk2_mcp` 项目（协议证据见其 `docs/NOTES.md`），本层**不解释采样字**——
-解码与换算（ingest → process）属于应用层；pyserial 与 numpy 只在本层出现（架构测试强制）。
+解码与换算（ingest → process）属于应用层；pyserial 与 numpy 只在工具的 infrastructure 层出现
+（`tests/architecture/test_layering.py` 对两者各有一条专属规则与一个具名守卫测试）。
 
 ## 1. 适配器清单
 
@@ -30,13 +31,20 @@ Ppk2Gateway(factory=MockPortFactory.default_pair(), candidates=mock_candidate_po
   隔壁的目标板就重启了。
 * 工作台天然接着别的设备（串口工具可能正开着它们）。
 
-所以只有"自我声明"的设备才会被探测，三条判据任一命中即可：
+所以只有"自我声明为 Nordic 设备"的端口才会被探测，三条判据任一命中即可：
 
 | 判据 | 来源 | 覆盖 |
 | --- | --- | --- |
 | 产品名/描述含 `PPK2` | `info.product` / `info.description` | Windows 友好名 |
 | 厂商字符串含 `Nordic` | `info.manufacturer` | macOS/Linux 的 USB Vendor Name |
 | `vid == 0x1915` | `info.vid`（IOKit `idVendor` / sysfs / Windows 硬件 ID） | 三平台的数值字段，与口名无关 |
+
+**这条规则认的是"Nordic 设备"，不是"PPK2"。** 后两条判据对 Nordic 自家的开发板同样成立
+（nRF52 / nRF53 DK、Dongle 等同属 `vid == 0x1915`），它们的虚拟串口也在候选口之内：用户点
+「刷新」时，这些端口同样会被打开一次——翻转 DTR、清输入缓冲、收到一个 `0x19` 字节（若该口是
+直通目标板的 VCOM，这个字节会进入目标固件的串口接收）。没有收得更窄（例如再加 PID）是因为
+本仓库没有真机，无法核实 PPK2 在各平台的产品字符串与 PID：判据写窄了设备会找不到，而"多探
+一个 Nordic 口"是可见、有限、不改任何配置的副作用。**真机验证之后应收窄这条规则。**
 
 跨平台靠的是**描述符字段**而不是口名：Linux 上 PPK2 是 `/dev/ttyACM*`，名字里
 没有 `usbmodem`，按名字的规则本来就漏。无 USB 描述符的系统口
@@ -51,7 +59,10 @@ Ppk2Gateway(factory=MockPortFactory.default_pair(), candidates=mock_candidate_po
 1. **发现 `discover()`**：逐候选口以 0.3 s 读超时打开 → 清输入缓冲 → 写 `0x19`（GET_METADATA）
    → 0.6 s 预算内读到含 `END` 的 ASCII 即命令口。打不开 / 静默的口跳过并记日志
    （真机两个 usbmodem 口只有一个应答，跳过静默口是正常路径）。候选口提供器本身抛错 →
-   `GatewayError(IO)`。
+   `GatewayError(IO)`。**当前会话已连接的端口不探测**，直接列入结果：探测 = 打开 + 清缓冲 +
+   写命令，对一条开着的会话做这些，等于往采样流里塞命令；允许二次打开的平台会把流搞乱，
+   不允许的平台（以及本仓库的 mock：两次"打开"拿到的是同一个端口对象）则直接把会话拆掉。
+   应用层另有一道闸：测量进行中根本不执行发现（见 [ppk2-core.md](ppk2-core.md) §2）。
 2. **连接 `open(port)`**：以 `port_timeout` 打开 → 清缓冲 → 写 `0x19` → 限时
    `metadata_timeout`（默认 3 s）累积读到 `END` → `parse_metadata` 产出
    `DeviceIdentity` + `CalibrationTable`。打开失败 → `OPEN_FAILED`；元数据等不到 `END`
@@ -135,7 +146,11 @@ pyserial 断连文案（"device disconnected" / "multiple access"）：
   是**标称**样本轴时长（丢样在轴上是 NaN 占位），与 ppk2_mcp 同义，**实测**采样率单独放在
   `sample_rate`。`missed_samples`、`mode`、`vdd_mv` 等由应用层在 finalize 前传入。
 * `finalize()`：spool → npz 经临时文件 + `os.link` 无覆盖晋升（目标已存在 → `CaptureError`，
-  spool 保留）；成功后删除 spool。`abort()` 关闭句柄但保留 spool（可恢复）。
+  spool 保留）；成功后删除 spool。`abort()` 关闭句柄但保留 spool（样本仍在里面，按上面的
+  定长记录可读出；原型没有提供恢复命令）。
+  **耗时与采集时长成正比**（本机实测，不重复的仿真电流数据）：压缩写出约 **每采集 1 秒 10 ms**
+  ——1 分钟 0.6 s、5 分钟 3.0 s、10 分钟 6.0 s、30 分钟 18 s。应用的退出路径因此为"写 npz"
+  单独留了等待预算（见 [ppk2-core.md](ppk2-core.md) §2 的 `shutdown`）。
 * `capture_id` 校验与 MCP 相同：`^[A-Za-z0-9_][A-Za-z0-9._-]*$` 且不含 `..`；任何情况下
   **绝不覆盖已有文件**（spool 用 `xb` 独占创建）。
 * `read_capture(path)`：校验键集合恰为三键、dtype 正确、meta JSON 完整，供往返测试与回放。
@@ -160,8 +175,12 @@ pyserial 断连文案（"device disconnected" / "multiple access"）：
   启停流 → 读到 ≥40 kB）。
 * `npz 往返`：写入 `sessions/ppk2_<ts>/` → `read_capture` 逐元素比对（NaN 感知）→
   以 ppk2_mcp 读法（`np.load` + JSON）复核键集合。
-* `真实设备发现`：**只发 0x19 探测**，且只对 USB 描述符识别为 PPK2 的端口；无硬件 →
-  SKIP（不报错、退出码 0）。系统口（Bluetooth/debug-console 等）与其它 USB 串口都不会被
-  打开；后者会打印成"其它 USB 串口"，供确认后用 `--port` 手动指定。
-* 可选 `--connect`（连接并打印元数据）、`--port`（显式指定口）、`--measure N`（仅 AMPERE
-  模式读 N 秒、统计字节数/速率；**不上电 DUT、不设输出电压、不发 RESET**）。
+* `真实设备发现`：**只在带 `--discover` 时执行**——逐个打开候选口（见上文「候选口规则」）、
+  只发 0x19 探测；无硬件 → SKIP（不报错、退出码 0）。既不带 `--discover` 也不带 `--port` 时，
+  脚本**不打开任何真实端口**：`open` 会翻转 DTR，打开哪个端口必须是用户点名要的。系统口
+  （Bluetooth / debug-console 等）与其它 USB 串口任何时候都不会被脚本自己打开；后者打印成
+  "其它 USB 串口"，供确认后用 `--port` 手动指定。
+* 可选 `--port`（显式指定命令口，不必先发现）、`--connect`（连接并打印元数据）、`--measure N`
+  （仅 AMPERE 模式读 N 秒、统计字节数/速率；**不上电 DUT、不设输出电压、不发 RESET**）。
+* "默认不打开任何真实端口"不是自述而是测试：`tests/integration/test_probe_scripts.py` 把两个
+  自检脚本的这条承诺各自钉住（经变异验证——拆掉守卫即变红）。

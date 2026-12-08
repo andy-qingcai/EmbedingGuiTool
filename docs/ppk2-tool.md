@@ -24,15 +24,22 @@ bytes（载入） → SampleBatch（处理） → 曲线 / 文本（显示）
 2. 点「刷新」：工具在**后台线程**枚举串口（枚举期间按钮禁用、下拉框显示
    "枚举中…"），结果回到 GUI 线程后填充设备下拉框。找不到设备时显示
    "未找到 PPK2 设备"。
-   **扫描只会打开自我声明为 PPK2 的端口**（USB 产品名含 PPK2 / 厂商为
-   Nordic / 厂商 ID 0x1915）。打开串口会翻转 DTR，会让 Arduino、ESP32 这类
-   板子自动复位，所以其它 USB 串口一律不碰——哪怕它们的名字也叫 usbmodem。
+   **扫描只会打开 USB 描述符表明它是 Nordic 设备的端口**（USB 产品名含 PPK2 / 厂商为
+   Nordic / 厂商 ID 0x1915）。打开串口会翻转 DTR，会让 Arduino、ESP32 这类板子自动复位，
+   所以其它厂商的 USB 串口一律不碰——哪怕它们的名字也叫 usbmodem。
+   **注意**：Nordic 自家的开发板（nRF52 DK、Dongle 等）同属厂商 ID 0x1915，也在扫描范围内，
+   点「刷新」会打开它们的串口一次（翻转 DTR、清输入缓冲、一个 `0x19` 字节）。这些板子正被
+   别的程序使用、或不想让目标板收到多余字节时，**不要点「刷新」**：直接在下拉框输入 PPK2
+   的端口再点「连接」。
 3. 选中设备，点「连接」。状态徽标依次变为 连接中… → 已连接。连接失败
    （端口被占用、无应答等）时错误以**红色内联文字**显示在面板底部，
    不弹模态框。
    设备没被列出来时（识别规则尚未在真机上验证），**下拉框可以直接输入端口**
    （如 `/dev/cu.usbmodemF4B3E4998B0F2`、`/dev/ttyACM0`、`COM7`）再点「连接」：
    打开你亲手指定的端口即是你的决定。刷新不会冲掉手动输入的端口。
+4. **测量进行中「刷新」不可用**（连接中也不可用）：设备发现与采样读在同一条线程上串行
+   执行，测量中去探测会让读流停顿、设备缓冲溢出丢样。已连接的端口在刷新时不会被重新
+   探测（探测会往开着的会话里写命令），它直接留在列表里。
 
 ### 测量模式
 
@@ -64,6 +71,12 @@ bytes（载入） → SampleBatch（处理） → 曲线 / 文本（显示）
   再点「DUT 上电」，上电瞬间的波形就落在曲线里。
 - 若连接在 DUT 带电时结束，面板会常驻一行红色提示"无法确认被测设备已断电"：断开串口
   并不会让 PPK2 停止供电。重新连接并断电后提示才会消失。
+  **带着这行提示关闭工具（或退出工作台）时，会再提示一次**（模态通知 + 工作台日志留一行）：
+  没有连接就发不出断电命令，只能告诉你"可能仍带电，以及该怎么做"（重新连接后点
+  「DUT 断电」）。供电确知已断时关闭工具不出任何提示。
+- **测量中直接关闭窗口是安全的**：退出前会先停止测量并把 npz 写完（这是 `shutdown` 的职责）。
+  写 npz 的耗时与采集时长成正比（约每采集 1 秒 10 ms），所以关掉窗口之后进程可能还会
+  停留几秒再退出——那是在落盘，不是卡死。
 - 时间轴相对测量起点（`start_index / 100 kSa/s`），重新开始测量会自动
   清空曲线缓冲。
 
@@ -78,6 +91,11 @@ bytes（载入） → SampleBatch（处理） → 曲线 / 文本（显示）
 
 样本数、时长、均值 / 最小 / 最大电流（nA–A 自适应单位）、电量 µC、
 能量 µJ、丢样数与比例、实测采样率。
+
+- **一个有效样本都没有时**（刚开始，或样本全部丢失），均值 / 最小 / 最大 / 电量 / 能量
+  一律显示"–"：累加器是 0 是因为什么都没加，"0 nA"会被读成测到了零电流。丢样数与比例
+  照常显示（全部丢失即 `100.0%`）。
+- 丢样比例 = 丢样数 / 样本总数（样本总数含代表丢样的 NaN 占位），与 `ppk2_mcp` 同一口径。
 
 ### 未校准提示
 
@@ -118,8 +136,10 @@ NaN（设备计数器报告的丢样）忽略不计；整桶皆 NaN 标记为缺
 `ProbeBridge(QObject)` 实现 `ProbeListener`。三个回调只把事件放进
 **有界**（默认 20 000 条）加锁双端队列立即返回——它们在探针工作线程被
 调用，绝不碰控件；40 ms 的 `QTimer` 在 GUI 线程取空队列并按序发信号。
-溢出丢最旧并计数，排空后发 `overflow_notice(int)`，面板显示"显示跟
-不上，已丢弃 N 条显示事件；测量与落盘不受影响"。
+溢出时**优先丢最旧的采样批**（显示允许有损，但必须说出来），只剩状态类事件时才丢最旧
+的一个并计数；排空后发 `overflow_notice(int)`，面板先重读一次门面快照
+（`api.snapshot()`，丢弃过状态的那些轮次以服务端为准），再显示"显示跟不上，已丢弃 N 条
+显示事件；测量与落盘不受影响"。
 
 ```mermaid
 sequenceDiagram
@@ -129,13 +149,13 @@ sequenceDiagram
     participant T as QTimer 40 ms
     participant P as Ppk2ToolPane (GUI 线程)
     W->>B: on_samples(batch) / on_snapshot / on_stats
-    B->>Q: enqueue（溢出丢最旧 +1 dropped）
+    B->>Q: enqueue（满则优先逐出最旧的采样批，dropped +1）
     Note over W: 立即返回，绝不碰控件
     T->>Q: 每 40 ms 取空（GUI 线程）
     Q-->>B: 按序事件
     B->>P: samples_ready / snapshot_changed / stats_updated
     B->>P: overflow_notice(dropped)（仅当本轮丢弃过）
-    P->>P: envelope.append + chart.refresh / 控件与统计刷新
+    P->>P: 重读 api.snapshot() → envelope.append + chart.refresh / 控件与统计刷新
 ```
 
 ### 3. `chart.py` —— 纯 Qt 曲线控件
@@ -151,13 +171,16 @@ Y 轴自动量程、线性/对数可切换；网格与刻度标签 nA/µA/mA/A �
 
 `Ppk2ToolPane(api, *, confirmer=None, parent=None)`：控制条、图表、
 统计面板；控件可用性随 `ProbeSnapshot` 状态机变化
-（CONNECTED 才能配置、STREAMING 才能停止）。`confirmer` 是硬件安全
-确认的注入点（默认 `QMessageBox.question`，测试注入桩函数）。
+（CONNECTED 才能配置、STREAMING 才能停止、CONNECTING / STREAMING 不能刷新）。
+`confirmer` 是硬件安全确认的注入点（默认 `QMessageBox.question`，测试注入桩函数）。
 
-`Ppk2ToolModule(api, *, confirmer=None)`：activate 时建桥接并 start、
+`Ppk2ToolModule(api, *, confirmer=None, notifier=None)`：activate 时建桥接并 start、
 `api.subscribe`、`host.add_pane(PaneSpec(..., pane_id="ppk2.main",
 area=RIGHT))` 并把桥接信号分发到面板；deactivate 退订、停桥接、
 `api.disconnect()`（**不调 `api.shutdown()`**，由组合根负责），幂等。
+离开探针时的规则：DUT 正带电 → 问"是否先断电"；没有连接但 `dut_power_may_persist`
+→ 用 `notifier`（默认 `QMessageBox.warning`）提示一次，并在工作台日志留一行；
+供电确知已断 → 什么都不说。
 
 ### 有界策略一览
 
@@ -182,10 +205,15 @@ offscreen 平台、900×420 控件，一次喂入 1 s 数据（100 000 样本 �
 
 ### 测试
 
-- `tests/unit/ppk2/test_envelope.py`：桶压缩、NaN 缺口、环形裁剪、窗口切片、非单调防护（20 例）。
-- `tests/gui/ppk2/test_bridge.py`：工作线程 → GUI 线程、溢出提示、stop 语义（9 例）。
-- `tests/gui/ppk2/test_chart.py`：渲染像素对比、窗口/对数切换、缺口、悬停、性能冒烟（13 例）。
-- `tests/gui/ppk2/test_view.py`：安全守卫（拒确认不调用 / 确认后带 `confirmed=True`、带电改压、断电免确认）、状态徽标与控件可用性、统计数值、未校准提示、api 抛错（35 例）。
-- `tests/gui/ppk2/test_module.py`：activate/分发/退订/disconnect/幂等/面板关闭（16 例）。
-
 全部离线：Qt 走 `offscreen` 平台，测试门面是 `tests/gui/ppk2/fake_api.py`。
+
+- `tests/unit/ppk2/test_envelope.py`：桶压缩、NaN 缺口、环形裁剪、窗口切片、非单调防护。
+- `tests/gui/ppk2/test_bridge.py`：工作线程 → GUI 线程、溢出提示与逐出次序、stop 语义。
+- `tests/gui/ppk2/test_chart.py`：渲染像素对比、窗口/对数切换、缺口、悬停、性能冒烟。
+- `tests/gui/ppk2/test_view.py`：安全守卫（拒确认不调用 / 确认后带 `confirmed=True`、带电改压、
+  断电免确认）、状态徽标与控件可用性、刷新按钮随状态、统计数值与"–"、未校准提示、api 抛错。
+- `tests/gui/ppk2/test_module.py`：activate/分发/退订/disconnect/幂等/面板关闭、离开带电探针
+  （问是否断电 / 供电未确认时提示 / 确知已断时沉默）。
+- `tests/gui/ppk2/test_fake_parity.py`：**替身与真实服务逐格对拍**——把两者置于同样的 5 个
+  状态、发同样的 14 种请求，断言抛同类异常或都不抛。测试替身一旦比服务宽松或更严
+  （评审发现过四处），这里就会变红；对拍测试本身经变异验证（把漂移放回去即失败）。
