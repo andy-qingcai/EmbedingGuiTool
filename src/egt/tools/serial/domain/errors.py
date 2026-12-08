@@ -13,10 +13,6 @@ class ConfigError(SerialToolError):
     """A :class:`SerialConfig` value is invalid."""
 
 
-class HexFormatError(SerialToolError):
-    """Hex text cannot be parsed into bytes (odd digit count or invalid characters)."""
-
-
 class SessionNotFoundError(SerialToolError):
     """No session with this id: unknown, or already closed and removed."""
 
