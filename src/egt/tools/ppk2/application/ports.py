@@ -80,8 +80,11 @@ class ProbeGateway(Protocol):
     """One PPK2: discovery, connection, commands and the raw measurement stream.
 
     Ownership: after ``open`` every method is called from the probe worker thread
-    only. Every failure raises :class:`GatewayError` with an explicit ``kind``.
-    The gateway never converts samples - it moves bytes and command frames.
+    only. An adapter failure raises :class:`GatewayError` with an explicit
+    ``kind``; calling a method in the wrong session state (nothing open, a
+    mode change while streaming) raises ``InvalidSessionState`` instead - that
+    is a caller bug, not a device failure. The gateway never converts samples
+    - it moves bytes and command frames.
     """
 
     def discover(self) -> list[str]:
@@ -132,6 +135,18 @@ class CaptureWriter(Protocol):
 
     def append(self, batch: SampleBatch) -> None:
         """Persist one batch immediately: a crash loses at most the last batch."""
+
+    def update_meta(self, **fields) -> None:
+        """Adopt caller-authoritative metadata fields (incremental extension).
+
+        The application owns facts the writer cannot derive from batches: the
+        measured sample rate (monotonic time from the first byte), the missed
+        sample total, mode / VDD / calibration flags. Called at least once
+        before :meth:`finalize`; every keyword must be a :class:`CaptureMeta`
+        field name (the writer owns ``n_samples`` / ``duration_s`` and may
+        recompute them from what is actually on disk). Unknown fields raise
+        ``ValueError``.
+        """
 
     def finalize(self) -> Path:
         """Complete the capture and return the ``.npz`` path. Raises ``CaptureError``."""
