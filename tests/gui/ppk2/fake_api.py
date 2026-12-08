@@ -12,9 +12,12 @@ same cross-thread path the bridge must survive. Configurable knobs per test:
 * ``fail_next_command``: one-shot exception the next facade command raises.
 * ``identity_calibrated``: the identity built on a successful connect.
 
-The hardware safety guard mirrors the real service: switching the DUT power ON
-without ``confirmed=True`` raises :class:`ConfirmationRequired`, and so does
-changing the source voltage while the DUT is powered. RESET is not offered.
+The guards mirror the real service *exactly* - which states allow which
+request, and when ``confirmed=True`` is demanded - because a fake that is more
+permissive than the service lets view code pass its tests along paths the
+service would refuse. Switching the DUT power ON without ``confirmed=True``
+raises :class:`ConfirmationRequired`, and so does changing the source voltage
+while the DUT is powered. RESET is not offered.
 """
 
 from __future__ import annotations
@@ -94,6 +97,7 @@ def make_snapshot(
     capture_active: bool = False,
     capture_id: str | None = None,
     error: ProbeErrorInfo | None = None,
+    dut_power_may_persist: bool = False,
 ) -> ProbeSnapshot:
     """A valid snapshot with test-friendly defaults."""
     return ProbeSnapshot(
@@ -112,6 +116,7 @@ def make_snapshot(
         capture_active=capture_active,
         capture_id=capture_id,
         error=error,
+        dut_power_may_persist=dut_power_may_persist,
     )
 
 
@@ -146,6 +151,9 @@ class FakePpk2Api:
     def list_devices(self) -> list[ProbeInfo]:
         if self.list_devices_delay_s:
             time.sleep(self.list_devices_delay_s)
+        with self._lock:
+            if self._snapshot.state is ProbeState.STREAMING:  # as the service refuses it
+                raise InvalidSessionState("cannot enumerate devices while measuring")
         if self.list_devices_error is not None:
             raise self.list_devices_error
         with self._lock:
@@ -156,6 +164,10 @@ class FakePpk2Api:
     def connect(self, port: str) -> None:
         behavior = "connected"
         with self._lock:
+            if self._snapshot.state not in (ProbeState.DISCONNECTED, ProbeState.ERROR):
+                raise InvalidSessionState(
+                    f"cannot connect from {self._snapshot.state.value} (disconnect first)"
+                )
             self._require_not_failed()
             self.commands.append(("connect", (port,), {}))
             self._update(
@@ -199,12 +211,16 @@ class FakePpk2Api:
             self.commands.append(("disconnect", (), {}))
             changed = self._snapshot.state is not ProbeState.DISCONNECTED
             self.disconnect_count += 1
-            self._snapshot = make_snapshot()
+            # Closing the port does not cut the supply: the real service keeps saying so.
+            self._snapshot = make_snapshot(
+                dut_power_may_persist=self._snapshot.dut_power
+                or self._snapshot.dut_power_may_persist
+            )
             snapshot = self._snapshot
         if changed:
             self._notify_snapshot(snapshot)
 
-    def shutdown(self, timeout_s: float = 3.0) -> None:
+    def shutdown(self, timeout_s: float = 3.0, *, finalize_timeout_s: float = 600.0) -> None:
         with self._lock:
             self.shutdown_count += 1
         self.disconnect()
@@ -238,8 +254,8 @@ class FakePpk2Api:
 
     def set_dut_power(self, on: bool, *, confirmed: bool = False) -> None:
         with self._lock:
-            self._require_connected()
-            if on and not self._snapshot.dut_power and not confirmed:
+            self._require_live()  # works while measuring: boot profiles are captured that way
+            if on and not confirmed:  # unconditional, as in the service
                 raise ConfirmationRequired("DUT 上电属于硬件电源操作，需要先确认")
             self._consume_fail()
             self.commands.append(("set_dut_power", (bool(on),), {"confirmed": bool(confirmed)}))
@@ -270,6 +286,7 @@ class FakePpk2Api:
     def set_vdd(self, millivolts: int) -> None:
         millivolts = max(VDD_MIN_MV, min(VDD_MAX_MV, int(millivolts)))
         with self._lock:
+            self._require_live()
             self._consume_fail()
             self.commands.append(("set_vdd", (millivolts,), {}))
             self._update(vdd_mv=millivolts)
@@ -365,7 +382,13 @@ class FakePpk2Api:
     # ---- internals ---------------------------------------------------------------------------
 
     def _require_connected(self) -> None:
-        if not self._snapshot.state.is_connected:
+        """The service's precondition for configuration commands: exactly CONNECTED."""
+        if self._snapshot.state is not ProbeState.CONNECTED:
+            raise InvalidSessionState(f"the probe is {self._snapshot.state.value}, not connected")
+
+    def _require_live(self) -> None:
+        """CONNECTED or STREAMING: the states in which the DUT supply and VDD may change."""
+        if self._snapshot.state not in (ProbeState.CONNECTED, ProbeState.STREAMING):
             raise InvalidSessionState(f"the probe is {self._snapshot.state.value}, not connected")
 
     def _consume_fail(self) -> None:

@@ -16,7 +16,6 @@ from tests.gui.ppk2.fake_api import (
     FakePpk2Api,
     make_batch,
     make_devices,
-    make_identity,
     make_snapshot,
 )
 
@@ -432,6 +431,9 @@ class TestStatisticsAndWarnings:
         connect_pane(api, pane, calibrated=False)
         assert pane.uncal_label.isVisibleTo(pane)
         assert "未校准" in pane.uncal_label.text()
+        # The service refuses a second connect while connected: the user reconnects for real.
+        api.disconnect()
+        pane.apply_snapshot(api.snapshot())
         connect_pane(api, pane, calibrated=True)
         assert not pane.uncal_label.isVisibleTo(pane)
 
@@ -439,14 +441,8 @@ class TestStatisticsAndWarnings:
         pane = make_pane(qtbot, api)
         connect_pane(api, pane, calibrated=False)
         assert pane.uncal_label.isVisibleTo(pane)
-        pane.apply_snapshot(
-            make_snapshot(
-                state=ProbeState.CONNECTED,
-                port=PORT,
-                identity=make_identity(calibrated=False),
-            )
-        )
-        assert pane.uncal_label.isVisibleTo(pane)
+        pane.apply_snapshot(make_snapshot(state=ProbeState.CONNECTED, port=PORT, identity=None))
+        assert not pane.uncal_label.isVisibleTo(pane)  # nothing is known: no warning either
 
 
 class TestBatchesAndOverflow:
