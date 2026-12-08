@@ -1,0 +1,15 @@
+# 架构决策记录（ADR）
+
+每个决策一篇：背景、决策、后果、被否决的方案。决策被取代时新增一篇并在旧文标注"已被 ADR-xxxx 取代"，不删旧文。
+
+| 编号 | 决策 | 一句话 |
+|---|---|---|
+| [0001](0001-ddd-four-layers-per-bounded-context.md) | 按限界上下文划分，上下文内 DDD 四层 | 边界先于实现存在 |
+| [0002](0002-ingest-process-display-one-way-pipeline.md) | 载入 → 处理 → 显示单向三段管线 | 三个类型钉死三段 |
+| [0003](0003-single-owner-worker-thread-per-session.md) | 每个会话一个独占工作线程 | 唯一属主，领域对象无锁 |
+| [0004](0004-bridge-between-worker-and-gui.md) | 有界队列 + 定时器攒批的桥接 | 显示可有损但显式，采集无损 |
+| [0005](0005-plugin-contract-dock-panes.md) | 插件契约与停靠面板 | 用 QMainWindow 的停靠体系 |
+| [0006](0006-sampling-data-always-lands-on-disk.md) | 采样数据一律落盘 | 挂在处理段，默认开启 |
+| [0007](0007-pyserial-behind-transport-port.md) | pyserial 藏在端口之后 + 虚拟后端 | `EGT_MOCK=1` 无硬件全功能 |
+| [0008](0008-architecture-tests-enforce-layering.md) | 可执行的架构测试 | 走捷径会让测试变红 |
+| [0009](0009-short-polling-reads-not-cross-thread-cancel.md) | 短超时轮询读 | 不做跨线程取消 |
