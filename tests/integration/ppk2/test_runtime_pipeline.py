@@ -149,8 +149,9 @@ def test_stream_delivered_to_the_listener_matches_direct_conversion() -> None:
     final = env.service.snapshot()
     assert final.stats.n_samples == total
     assert final.stats.missed_samples == 4
-    # PowerStats.missed_ratio counts placeholders against n + missed.
-    assert final.stats.missed_ratio == pytest.approx(4 / (total + 4))
+    # n_samples holds the 4 NaN placeholders too, so the share is 4 of 124 - the
+    # verified ppk2_mcp definition (it was 4 of 128: the lost ones counted twice).
+    assert final.stats.missed_ratio == pytest.approx(4 / total)
     assert final.capture_path == writer.finalized_path
 
 

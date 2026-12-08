@@ -444,6 +444,7 @@ class TestStatisticsAndWarnings:
         assert pane.charge_label.text() == "电量 –"
         assert pane.energy_label.text() == "能量 –"
         assert "1,000" in pane.samples_label.text()
+        assert "100.0%" in pane.missed_label.text()  # the loss itself stays visible
 
     def test_before_the_first_sample_nothing_shows_as_a_measured_zero(self, qtbot, api) -> None:
         pane = make_pane(qtbot, api)

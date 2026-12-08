@@ -55,16 +55,30 @@ class TestAccumulation:
         assert snapshot.min_ua == pytest.approx(10.0)
         assert snapshot.max_ua == pytest.approx(30.0)
 
-    def test_nan_only_batches_leave_min_max_none_and_mean_zero(self) -> None:
+    def test_nan_only_batch_is_a_total_loss_and_has_no_mean(self) -> None:
+        """Everything lost is 100 % lost, and the mean of no valid sample is not a
+        number - both exactly as the verified ppk2_mcp reports them. (The ratio
+        used to divide by ``n + missed``, counting the lost samples twice: a
+        total loss read as 50 %. The mean used to be 0.0: a measured zero.)"""
         stats = RunningStats(ManualClock())
         stats.add(make_batch([_NAN, _NAN], missed=2))
         snapshot = stats.snapshot()
         assert snapshot.n_samples == 2
-        assert snapshot.mean_ua == 0.0
+        assert math.isnan(snapshot.mean_ua)
         assert snapshot.min_ua is None
         assert snapshot.max_ua is None
         assert snapshot.missed_samples == 2
-        assert snapshot.missed_ratio == pytest.approx(0.5)
+        assert snapshot.missed_ratio == pytest.approx(1.0)
+
+    def test_lost_fraction_is_missed_over_n_including_the_placeholders(self) -> None:
+        # 98 valid samples + 2 lost ones standing as NaN placeholders on the axis.
+        stats = RunningStats(ManualClock())
+        stats.add(make_batch([1.0] * 98 + [_NAN, _NAN], missed=2))
+        assert stats.snapshot().missed_ratio == pytest.approx(0.02)
+        # Half of the axis lost reads as half - not as a third.
+        stats = RunningStats(ManualClock())
+        stats.add(make_batch([1.0, _NAN] * 50, missed=50))
+        assert stats.snapshot().missed_ratio == pytest.approx(0.5)
 
     def test_charge_and_energy_formulas(self) -> None:
         # charge_uc = sum(I_ua) * 1e-5 ; energy_uj = sum(I_ua) * vdd_v * 1e-5

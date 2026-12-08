@@ -8,10 +8,12 @@ widgets.
 Semantics follow the verified ``ppk2_mcp`` implementation:
 
 * ``n_samples`` counts every sample *including* NaN placeholders (a NaN marks a
-  sample the device's mod-64 counter reported as lost).
+  sample the device's mod-64 counter reported as lost), so the lost fraction is
+  ``missed_samples / n_samples``.
 * Mean / min / max ignore NaN placeholders. Non-finite values (NaN and Inf)
   are skipped everywhere - one poisoned sample must never turn a whole
-  capture's summary into NaN.
+  capture's summary into NaN. With no finite sample at all, min / max are
+  ``None`` and the mean is NaN (0.0 only before any sample has arrived).
 * Charge and energy accumulate per finite sample:
   ``charge_uc += current_ua * 1e-5``, ``energy_uj += current_ua * vdd_v * 1e-5``.
 * ``duration_s = n_samples / SAMPLE_RATE_HZ`` (the official 10 us sample
@@ -118,10 +120,15 @@ class RunningStats:
     def snapshot(self) -> PowerStats:
         """The current statistics as an immutable value object."""
         n = self._n_samples
-        if n and self._finite_count:
+        if self._finite_count:
             mean = self._total_ua / self._finite_count
+        elif n:
+            # Samples arrived and not one was valid: nothing was summed, so there
+            # is no mean. As in ppk2_mcp it is NaN - 0.0 would read as a measured
+            # zero current, next to min/max that already say "unknown" (None).
+            mean = math.nan
         else:
-            mean = 0.0
+            mean = 0.0  # nothing has arrived yet: the all-zero "not started" value
         return PowerStats(
             n_samples=n,
             duration_s=n / SAMPLE_RATE_HZ,

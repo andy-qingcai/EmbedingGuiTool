@@ -179,8 +179,10 @@ class CaptureMeta:
 class PowerStats:
     """Running power statistics of a measurement (currents in uA, charge in uC, energy in uJ)."""
 
-    n_samples: int = 0
+    n_samples: int = 0  # every sample on the axis, NaN placeholders included
     duration_s: float = 0.0
+    #: NaN once samples have arrived of which not one was finite (nothing was
+    #: summed); 0.0 only before any sample (the "not started" value).
     mean_ua: float = 0.0
     min_ua: float | None = None
     max_ua: float | None = None
@@ -191,9 +193,14 @@ class PowerStats:
 
     @property
     def missed_ratio(self) -> float:
-        """Fraction of samples the device's counter reported as lost."""
-        total = self.n_samples + self.missed_samples
-        return self.missed_samples / total if total else 0.0
+        """Fraction of the sample axis that the device's counter reported as lost.
+
+        ``n_samples`` counts every sample *including* the NaN placeholders that
+        stand for lost ones, so the fraction is ``missed / n_samples`` - the
+        definition of the verified ``ppk2_mcp`` (whose offline analysis reads
+        the same captures).
+        """
+        return self.missed_samples / self.n_samples if self.n_samples else 0.0
 
 
 def finite_or_none(value: float | None) -> float | None:

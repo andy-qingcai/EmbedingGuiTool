@@ -101,7 +101,9 @@ class TestValueObjects:
 
     def test_power_stats_missed_ratio(self) -> None:
         assert PowerStats().missed_ratio == 0.0
-        assert PowerStats(n_samples=90, missed_samples=10).missed_ratio == pytest.approx(0.1)
+        # n_samples is the whole sample axis, the lost ones' NaN placeholders included.
+        assert PowerStats(n_samples=100, missed_samples=10).missed_ratio == pytest.approx(0.1)
+        assert PowerStats(n_samples=10, missed_samples=10).missed_ratio == pytest.approx(1.0)
 
 
 class TestProtocol:
