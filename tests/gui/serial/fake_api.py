@@ -15,6 +15,8 @@ same cross-thread path the bridge must survive. Configurable knobs per test:
 
 from __future__ import annotations
 
+import os
+import re
 import threading
 import time
 from dataclasses import replace
@@ -76,6 +78,8 @@ def make_record(
 
 _SEQ_COUNTER = iter(range(1, 10**9))
 _FIXED_TS_NS = 1_700_000_000_123_000_000  # a stable wall-clock instant for assertions
+#: Same shape as the service's private scheme test: "scheme://..." is a virtual endpoint.
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 
 def make_snapshot(
@@ -240,9 +244,17 @@ class FakeSerialApi:
     # ---- queries ---------------------------------------------------------------------
 
     def is_endpoint_busy(self, endpoint: str) -> bool:
+        """The service's rule exactly (``tests/gui/serial/test_fake_parity.py`` pins it):
+        virtual endpoints are shareable by design, device names are compared with
+        the platform's own case rules (``os.path.normcase``)."""
+        endpoint = str(endpoint)
+        if _SCHEME.match(endpoint):
+            return False
+        key = os.path.normcase(endpoint)
         with self._lock:
             for snapshot in self._snapshots.values():
-                if snapshot.config.endpoint == endpoint:
+                config = snapshot.config
+                if not config.is_virtual and config.endpoint_key == key:
                     return True
         return False
 
