@@ -9,11 +9,17 @@ Closing rules: the pane is the tool's only pane, so when the user closes it
 the shell calls ``deactivate``; ``deactivate`` unsubscribes, stops the bridge
 and asks the facade to disconnect (``api.shutdown`` stays with the
 composition root). Everything runs on the GUI thread.
+
+Leaving a probe that may still be powering the DUT is said out loud - see
+:meth:`Ppk2ToolModule._leave_probe`.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+
+from PyQt6.QtWidgets import QMessageBox
 
 from egt.platform.domain.tools import ToolDescriptor
 from egt.platform.presentation.api import PaneArea, PaneSpec, ToolHost, ToolModule
@@ -27,13 +33,28 @@ _LOGGER = logging.getLogger(__name__)
 PANE_ID = "ppk2.main"
 PANE_TITLE = "功耗分析 (PPK2)"
 
+#: Shows the user something they must see before the pane goes away.
+Notifier = Callable[[str, str], None]
+
+
+def default_notifier(title: str, message: str) -> None:
+    """The production notice: a modal message box (never used in tests)."""
+    QMessageBox.warning(None, title, message, QMessageBox.StandardButton.Ok)
+
 
 class Ppk2ToolModule(ToolModule):
     """The PPK2 power profiler tool (one probe, one pane)."""
 
-    def __init__(self, api: Ppk2Api, *, confirmer: Confirmer | None = None) -> None:
+    def __init__(
+        self,
+        api: Ppk2Api,
+        *,
+        confirmer: Confirmer | None = None,
+        notifier: Notifier | None = None,
+    ) -> None:
         self._api = api
         self._confirmer = confirmer
+        self._notifier = notifier
         self._active = False
         self._host: ToolHost | None = None
         self._bridge: ProbeBridge | None = None
@@ -114,6 +135,11 @@ class Ppk2ToolModule(ToolModule):
         button asks. Deactivation must always finish: a failed power-off is
         reported and the disconnect still happens (the snapshot keeps saying
         the supply may persist).
+
+        With no connection left and nothing confirming the DUT is unpowered,
+        there is nothing left to ask - only to tell: the pane's red warning is
+        about to disappear with the pane, so it is said once more, where it is
+        still seen.
         """
         if host is None:
             return
@@ -121,6 +147,8 @@ class Ppk2ToolModule(ToolModule):
             snapshot = self._api.snapshot()
             if snapshot.dut_power:
                 self._power_off_before_leaving(snapshot)
+            elif snapshot.dut_power_may_persist:
+                self._warn_supply_may_persist(host)
         except Exception as exc:  # noqa: BLE001 - reported, then the disconnect goes on
             _LOGGER.exception("PPK2: power-off before leaving failed")
             host.report_error("断电命令未能排队（被测设备可能仍带电）", str(exc))
@@ -129,6 +157,18 @@ class Ppk2ToolModule(ToolModule):
         except Exception as exc:  # noqa: BLE001 - deactivate must always finish
             _LOGGER.exception("PPK2: disconnect on deactivation failed")
             host.report_error(f"断开 PPK2 失败：{exc}")
+
+    def _warn_supply_may_persist(self, host: ToolHost) -> None:
+        message = (
+            "PPK2 的连接已断开，但无法确认它已停止向被测设备供电："
+            "断电命令未能送达，或连接在供电接通时结束。\n"
+            "关闭串口不会切断这路供电。需要断电，请重新打开 PPK2 工具，连接后执行「DUT 断电」。"
+        )
+        try:
+            (self._notifier or default_notifier)("PPK2 被测设备可能仍带电", message)
+        finally:
+            # The workbench log outlives the pane; its entry says it in one line.
+            host.report_error("PPK2：被测设备可能仍带电（无法确认已断电）", message)
 
     def _power_off_before_leaving(self, snapshot: ProbeSnapshot) -> None:
         supply = (

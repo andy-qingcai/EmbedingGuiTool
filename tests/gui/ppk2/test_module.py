@@ -183,6 +183,16 @@ class _YesNo:
         return self.result
 
 
+class _Recorder:
+    """An injectable notifier that records what it was asked to show."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, title: str, message: str) -> None:
+        self.calls.append((title, message))
+
+
 class TestLeavingAPoweredProbe:
     """Closing the tool ends the connection, and that does not cut the supply."""
 
@@ -268,4 +278,40 @@ class TestLeavingAPoweredProbe:
 
         assert api.command_names("disconnect") == [((), {})]
         assert any("仍带电" in message for message, _detail in host.errors)
+
+    def test_leaving_with_the_supply_unconfirmed_says_so_where_it_is_still_seen(
+        self, qtbot, api, host
+    ) -> None:
+        """The pane's red warning disappears with the pane. When nothing says the
+        DUT is unpowered - the power-off never reached the probe, or the link
+        ended while powered - leaving it says so once more: nothing can be sent
+        now, so there is nothing to ask, only to tell."""
+        confirmer = _YesNo(result=True)
+        notifier = _Recorder()
+        module = Ppk2ToolModule(api, confirmer=confirmer, notifier=notifier)
+        module.activate(host)
+        self._powered(api)
+        api.disconnect()  # the user kept the supply on, or the link dropped
+        assert api.snapshot().dut_power_may_persist is True
+
+        module.deactivate()
+
+        [(title, message)] = notifier.calls
+        assert "仍带电" in title
+        assert "不会切断" in message and "DUT 断电" in message  # what is true, and what to do
+        assert confirmer.calls == []  # no connection left: a question would be pointless
+        assert any("仍带电" in entry for entry, _detail in host.errors)  # it outlives the pane
+
+    def test_leaving_with_the_supply_known_off_says_nothing(self, qtbot, api, host) -> None:
+        notifier = _Recorder()
+        module = Ppk2ToolModule(api, notifier=notifier)
+        module.activate(host)
+        self._powered(api)
+        api.set_dut_power(False)  # switched off while still connected: known to be off
+        api.disconnect()
+
+        module.deactivate()
+
+        assert notifier.calls == []
+        assert host.errors == []
 
