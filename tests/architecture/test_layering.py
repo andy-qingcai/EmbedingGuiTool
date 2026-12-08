@@ -172,6 +172,10 @@ def import_allowed(importer: Location, imp: Import) -> bool:
             return importer.layer == "presentation" or importer.kind == "app"
         if root == "serial":
             return importer.kind == "tool" and importer.layer == "infrastructure"
+        if root == "numpy":
+            # Processing and display stay on the standard library (array, float):
+            # a chart that quietly adopted numpy would drag it across the bridge.
+            return importer.kind == "tool" and importer.layer == "infrastructure"
         if _is_stdlib(imp.target):
             return True
         # Other third-party libraries belong to the outward layers only.
@@ -224,8 +228,8 @@ def test_index_sees_the_real_code(index: Index) -> None:
     layers_by_context: dict[str, set[str | None]] = {}
     for location in index.modules.values():
         layers_by_context.setdefault(location.context, set()).add(location.layer)
-    assert set(layers_by_context) >= {"shared", "app", "platform", "serial"}
-    for context in ("platform", "serial"):
+    assert set(layers_by_context) >= {"shared", "app", "platform", "serial", "ppk2", "crc"}
+    for context in ("platform", "serial", "ppk2"):
         assert set(LAYERS) <= layers_by_context[context], f"{context} lacks a layer"
     assert len(index.imports) > 150
 
@@ -241,6 +245,15 @@ def test_pyserial_lives_only_in_tool_infrastructure_layers(index: Index) -> None
         violations,
         "pyserial may only be imported by the infrastructure layer of a tool that "
         "owns a serial port (serial, ppk2)",
+    )
+
+
+def test_numpy_lives_only_in_tool_infrastructure_layers(index: Index) -> None:
+    violations = _violations(index, lambda loc, imp: _root(imp) == "numpy")
+    _assert_clean(
+        violations,
+        "numpy may only be imported by the infrastructure layer of a tool (today: ppk2's "
+        "npz capture); domain, application and presentation stay on the standard library",
     )
 
 
@@ -343,10 +356,14 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         # serial infrastructure: the only place pyserial is allowed
         ("egt.tools.serial.infrastructure.virtual", "serial.Serial", True),
         ("egt.tools.ppk2.infrastructure.gateway", "serial.Serial", True),
+        # numpy: only a tool's infrastructure (the npz capture) - never domain,
+        # application or presentation, which the documents promise and this table pins
         ("egt.tools.ppk2.infrastructure.npz_capture", "numpy", True),
         ("egt.tools.ppk2.domain.model", "numpy", False),
         ("egt.tools.ppk2.application.pipeline", "numpy", False),
-        ("egt.tools.ppk2.presentation.chart", "numpy", True),
+        ("egt.tools.ppk2.presentation.chart", "numpy", False),
+        ("egt.app.bootstrap", "numpy", False),
+        ("egt.platform.presentation.shell", "numpy", False),
         ("egt.tools.ppk2.application.ports", "serial.Serial", False),
         ("egt.tools.serial.infrastructure.virtual", "egt.tools.serial.presentation.x", False),
         ("egt.tools.serial.infrastructure.virtual", "PyQt6.QtCore", False),
