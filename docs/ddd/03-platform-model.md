@@ -16,7 +16,7 @@
 | 激活 | **Activation** | 用户打开工具：壳层调用 `module.activate(host)` |
 | 停用 | **Deactivation** | 工具的最后一个面板关闭，或应用退出：壳层调用 `module.deactivate()` |
 | 主机 | **ToolHost** | 每次激活注入给工具的服务句柄；停用后失效 |
-| 面板 | **Pane** / `PaneSpec` | 工具添加到工作台的一个可停靠视图；`pane_id` 全局唯一 |
+| 面板 | **Pane** / `PaneSpec` | 工具添加到工作台的一个可停靠视图；`pane_id` 全局唯一；`placement`（`TAB`/`SPLIT`）由工具按“是否需要同时看”来选 |
 | 工作台 | **Workbench** / `MainWindow` | 壳层主窗口：工具箱 + 停靠区 + 日志 + 状态栏 |
 | 工具箱 | **Tool palette** | 左侧列出全部已注册工具的停靠面板 |
 

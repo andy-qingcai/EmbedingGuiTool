@@ -16,7 +16,13 @@ from __future__ import annotations
 import logging
 
 from egt.platform.domain.tools import ToolDescriptor
-from egt.platform.presentation.api import PaneArea, PaneSpec, ToolHost, ToolModule
+from egt.platform.presentation.api import (
+    PaneArea,
+    PanePlacement,
+    PaneSpec,
+    ToolHost,
+    ToolModule,
+)
 from egt.shared.errors import EgtError
 from egt.tools.serial.application.dtos import SessionSnapshot
 from egt.tools.serial.application.facade import SerialToolApi, Unsubscribe
@@ -151,25 +157,20 @@ class SerialToolModule(ToolModule):
         self._views[session_id] = view
         if display_mode is not None:
             view.set_display_mode(display_mode)
+        # Sessions are meant to be watched together: SPLIT keeps every port on
+        # screen instead of hiding all but one behind tabs.
+        spec = PaneSpec(
+            widget=view,
+            title=snapshot.display_name,
+            pane_id=view.pane_id,
+            area=PaneArea.RIGHT,
+            placement=PanePlacement.SPLIT,
+        )
         try:
-            host.add_pane(
-                PaneSpec(
-                    widget=view,
-                    title=snapshot.display_name,
-                    pane_id=view.pane_id,
-                    area=PaneArea.RIGHT,
-                )
-            )
+            host.add_pane(spec)
         except ValueError:
             host.remove_pane(view.pane_id)  # stale pane from a reused session id
-            host.add_pane(
-                PaneSpec(
-                    widget=view,
-                    title=snapshot.display_name,
-                    pane_id=view.pane_id,
-                    area=PaneArea.RIGHT,
-                )
-            )
+            host.add_pane(spec)
         self._refresh_workbench()
         host.show_status_message(f"已打开 {snapshot.display_name}", 3000)
         return session_id

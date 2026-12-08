@@ -29,13 +29,15 @@ from PyQt6.QtWidgets import (
 from egt.platform.application.activator import ToolActivator
 from egt.platform.application.registry import ToolRegistry
 from egt.platform.application.settings import SettingsError, SettingsService
-from egt.platform.presentation.api import PaneArea, PaneHandle, PaneSpec
+from egt.platform.presentation.api import PaneArea, PaneHandle, PanePlacement, PaneSpec
 from egt.platform.presentation.host_adapter import ToolHostAdapter
 from egt.platform.presentation.log_panel import LogPanel
 from egt.shared.events import EventBus
 
 WINDOW_TITLE = "EGT 嵌入式工具箱"
 DEFAULT_SIZE = QSize(1280, 800)
+#: Initial height of the log panel; it must not crowd out the tool panes.
+DEFAULT_LOG_HEIGHT = 170
 
 KEY_GEOMETRY = "shell.geometry"
 KEY_STATE = "shell.state"
@@ -153,11 +155,15 @@ class MainWindow(QMainWindow):
         welcome = QLabel(
             "<h2>欢迎使用 EGT 嵌入式工具箱</h2>"
             "<p>从左侧工具箱选择一个工具，或通过「工具」菜单激活。</p>"
-            "<p>工具面板以标签页停靠在本区域，可自由拖拽、浮动与并排。</p>"
+            "<p>工具面板停靠在工作区，可自由拖拽、浮动、并排或叠成标签页。</p>"
         )
         welcome.setObjectName("shell.welcome")
         welcome.setAlignment(Qt.AlignmentFlag.AlignCenter)
         welcome.setWordWrap(True)
+        # Only shown while no tool has a pane: squeezed between docked panes it
+        # would collapse into a one-character-wide column of wrapped text.
+        welcome.setMinimumWidth(320)
+        self._welcome = welcome
         self.setCentralWidget(welcome)
 
     def _build_toolbox(self) -> None:
@@ -188,6 +194,7 @@ class MainWindow(QMainWindow):
         self._log_panel.attach()  # root logger: every context's records flow in
         self._log_panel.set_log_level(logging.INFO)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self._log_panel)
+        self.resizeDocks([self._log_panel], [DEFAULT_LOG_HEIGHT], Qt.Orientation.Vertical)
 
     def _build_menus(self) -> None:
         tools_menu = self.menuBar().addMenu("工具")
@@ -304,6 +311,7 @@ class MainWindow(QMainWindow):
             font = QFont(item.font())
             font.setBold(tool_id in active)
             item.setFont(font)
+        self._welcome.setVisible(not self._panes)
 
     # ------------------------------------------------------------ pane mgmt
 
@@ -324,8 +332,9 @@ class MainWindow(QMainWindow):
         dock = _PaneDock(spec, on_close_requested=self._user_close_pane)
         handle = DockPaneHandle(spec.pane_id, self._user_close_pane)
         self._panes[spec.pane_id] = _PaneRecord(spec.pane_id, tool_id, spec, dock, handle)
-        self._dock_in_area(spec.area, dock)
+        self._dock_in_area(spec.area, dock, spec.placement)
         self._activator.note_pane_added(tool_id, spec.pane_id)
+        self._refresh_toolbox()
         return handle
 
     def uninstall_pane(self, pane_id: str) -> None:
@@ -382,13 +391,16 @@ class MainWindow(QMainWindow):
             if host is not None:
                 host.notify_pane_closed(pane_id)
 
-    def _dock_in_area(self, area: PaneArea, dock: QDockWidget) -> None:
-        """Dock ``dock`` in ``area``; tabify when other tool panes share the area.
+    def _dock_in_area(
+        self, area: PaneArea, dock: QDockWidget, placement: PanePlacement
+    ) -> None:
+        """Dock ``dock`` in ``area`` next to the tool panes already there.
 
-        Both docks are shown explicitly: ``tabifyDockWidget`` silently does
-        nothing when its target dock was never shown (offscreen included), so a
-        pane added to an already-visible window would stay side-by-side instead
-        of becoming a tab.
+        ``TAB`` makes it a tab of the first pane in the area; ``SPLIT`` splits
+        the newest one so every pane stays on screen. Both docks are shown
+        explicitly: ``tabifyDockWidget`` silently does nothing when its target
+        dock was never shown (offscreen included), so a pane added to an
+        already-visible window would stay side-by-side instead of becoming a tab.
         """
         target = _AREA_MAP[area]
         neighbours = [
@@ -396,14 +408,26 @@ class MainWindow(QMainWindow):
             for record in self._panes.values()
             if record.dock is not dock and self.dockWidgetArea(record.dock) == target
         ]
-        if neighbours:
+        if not neighbours:
+            self.addDockWidget(target, dock)
+        elif placement is PanePlacement.SPLIT:
+            anchor = neighbours[-1]
+            anchor.show()
+            # Literal Qt semantics, verified against real geometry: Horizontal puts
+            # the two docks side by side, Vertical stacks them.
+            side_by_side = area in (PaneArea.LEFT, PaneArea.RIGHT)
+            orientation = Qt.Orientation.Horizontal if side_by_side else Qt.Orientation.Vertical
+            # splitDockWidget returns nothing in PyQt6 (void), so there is no failure
+            # flag to check; a floating anchor is the one case known not to split.
+            if anchor.isFloating():
+                self.addDockWidget(target, dock)
+            else:
+                self.splitDockWidget(anchor, dock, orientation)
+        else:
             first = neighbours[0]
             first.show()
             self.tabifyDockWidget(first, dock)
-            dock.show()
-        else:
-            self.addDockWidget(target, dock)
-            dock.show()
+        dock.show()
 
     # ----------------------------------------------------------- log/errors
 
@@ -482,11 +506,12 @@ class MainWindow(QMainWindow):
         for record in list(self._panes.values()):
             self.removeDockWidget(record.dock)
         for record in list(self._panes.values()):
-            self._dock_in_area(record.spec.area, record.dock)
+            self._dock_in_area(record.spec.area, record.dock, record.spec.placement)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self._toolbox)
         self._toolbox.show()
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self._log_panel)
         self._log_panel.show()
+        self.resizeDocks([self._log_panel], [DEFAULT_LOG_HEIGHT], Qt.Orientation.Vertical)
         self.resize(DEFAULT_SIZE)
 
     # ---------------------------------------------------------------- close

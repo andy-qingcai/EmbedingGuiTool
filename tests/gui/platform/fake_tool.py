@@ -11,7 +11,7 @@ from typing import Any
 from PyQt6.QtWidgets import QLabel
 
 from egt.platform.domain.tools import ToolDescriptor
-from egt.platform.presentation.api import PaneArea, PaneSpec, ToolHost
+from egt.platform.presentation.api import PaneArea, PanePlacement, PaneSpec, ToolHost
 
 
 class FakeTool:
@@ -25,6 +25,7 @@ class FakeTool:
         pane_count: int = 1,
         area: PaneArea = PaneArea.LEFT,
         closable: bool = True,
+        placement: PanePlacement = PanePlacement.TAB,
         activate_error: Exception | None = None,
         deactivate_error: Exception | None = None,
         version: str = "1.0.0",
@@ -35,6 +36,7 @@ class FakeTool:
         self.pane_count = pane_count
         self.area = area
         self.closable = closable
+        self.placement = placement
         self.activate_error = activate_error
         self.deactivate_error = deactivate_error
         self.activated_hosts: list[ToolHost] = []
@@ -83,5 +85,6 @@ class FakeTool:
                 pane_id=pane_id or f"{self.descriptor.id}.pane{index}",
                 area=area or self.area,
                 closable=self.closable,
+                placement=self.placement,
             )
         )

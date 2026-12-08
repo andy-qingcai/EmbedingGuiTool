@@ -62,8 +62,11 @@ sequenceDiagram
 | 落盘 | `host.workspace_dir: Path` | 见 §7 的目录约定 |
 | 服务 | `get_service(key) -> object \| None` | 查别的上下文发布的应用服务（串口工作室等按 well-known key 发布） |
 
-`PaneSpec(widget, title, pane_id, area=LEFT, closable=True)`：`title` 是面板
-标题（可以中文）；`closable=False` 的面板没有 X 按钮。
+`PaneSpec(widget, title, pane_id, area=LEFT, closable=True, placement=TAB)`：
+`title` 是面板标题（可以中文）；`closable=False` 的面板没有 X 按钮；
+`placement` 决定面板如何加入同一停靠区里已有的面板——`TAB` 成为标签页，
+`SPLIT` 并排/堆叠切分出去、每个面板都在屏。**要同时盯着多个面板的工具
+（如多个串口会话）用 `SPLIT`**，否则你刚打开的面板会把前一个藏进标签页。
 
 ## 4. 面板 id 约定
 
@@ -76,7 +79,7 @@ pane_id = "<tool_id>.<name>"
 * `pane_id` 同时是 `QDockWidget` 的 `objectName`，直接决定布局持久化能否
   恢复——**激活后不要改它**。
 * 需要多个同类面板（多个串口会话）就在 `<name>` 上编号；同一停靠区的新面板
-  会自动与已有面板并页（标签页排列），用户可拖拽改并排。
+  按 `PaneSpec.placement` 并页（`TAB`）或切分（`SPLIT`），用户可拖拽改排。
 
 ## 5. 两种注册方式
 

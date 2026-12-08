@@ -84,7 +84,7 @@ sequenceDiagram
     A->>MW: on_activate(tool_id)
     MW->>H: 新建（每激活一次一个新的 host）
     MW->>T: module.activate(host)
-    T->>H: add_pane(PaneSpec(widget, title, pane_id, area, closable))
+    T->>H: add_pane(PaneSpec(widget, title, pane_id, area, closable, placement))
     H->>MW: install_pane(tool_id, spec)
     MW->>MW: 建 QDockWidget(objectName=pane_id)，加入/并页到 spec.area
     MW->>A: note_pane_added(tool_id, pane_id)
@@ -117,8 +117,15 @@ sequenceDiagram
   `saveState/restoreState` 告警且无法恢复）、标题、特征由 `spec.closable`
   决定（始终可移动、可浮动）。
 * 面板按 `spec.area`（LEFT/RIGHT/TOP/BOTTOM → `Qt.DockWidgetArea`）落位；
-  **同一区域已有其他工具面板时自动并页（tabify）**——多个串口会话默认标签页
-  排列，用户可拖拽改为并排。工具箱与日志面板是壳层自有面板，不参与并页。
+  同一区域已有其它工具面板时，由 `spec.placement` 决定怎么加入：
+  * `TAB`（默认）：成为该区域第一个面板的标签页——紧凑，一次只看一个；
+  * `SPLIT`：从该区域最新的面板切分出去（左右区域并排、上下区域堆叠）——
+    **每个面板都在屏**。串口会话用 `SPLIT`：多个口要同时盯着，标签页会把
+    另外的口藏起来。
+  哪种合适是工具的领域知识，所以由工具在 `PaneSpec` 里选；用户随时可拖拽改排。
+  工具箱与日志面板是壳层自有面板，不参与并页/切分。
+* 欢迎页（中央控件）只在**没有任何工具面板**时显示：夹在停靠面板之间它会被
+  挤成一列竖排文字。日志面板初始高度 `DEFAULT_LOG_HEIGHT`（170），不抢占面板空间。
 * 关闭语义：用户点 X → `_PaneDock.closeEvent`（只对真实用户关闭触发，
   tabify/restoreState 不误触发）→ 壳层彻底移除（`removeDockWidget` +
   `widget.deleteLater()`）→ 工具的 `on_pane_closed` 回调 → 激活器记账 →
@@ -179,4 +186,8 @@ sequenceDiagram
   布局往返测试断言的是**停靠安排**而非像素几何。
 * `tabifyDockWidget` 对从未 `show()` 过的面板**静默失效**（offscreen 实测），
   壳层在落位与并页时都显式 `show()`。
+* `splitDockWidget` 在 PyQt6 里**没有返回值**（C++ 的 void），不能当成败标志用
+  （曾因此恒走回退分支、面板又被叠回去）；`orientation` 是字面语义：
+  `Horizontal` 左右并排、`Vertical` 上下堆叠（按真实几何实测，见
+  `test_split_placement_*`）。
 * 「帮助 → 关于」使用 `QMessageBox.about`（模态），GUI 测试中不要触发它。

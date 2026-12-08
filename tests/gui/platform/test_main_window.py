@@ -7,11 +7,12 @@ import threading
 from pathlib import Path
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtWidgets import QDockWidget
 
 from egt.platform.application.registry import ToolRegistry
 from egt.platform.application.settings import SettingsService
+from egt.platform.presentation.api import PaneArea, PanePlacement
 from egt.platform.presentation.main_window import (
     KEY_GEOMETRY,
     KEY_STATE,
@@ -158,6 +159,55 @@ class TestActivationAndPanes:
         dock_b = dock_of(window, "beta.pane0")
         assert window.pane_count() == 2
         assert dock_b in window.tabifiedDockWidgets(dock_a)
+
+    def test_welcome_page_yields_to_tool_panes(self, make_window) -> None:
+        """The welcome text hides while panes are docked (it would squeeze into a
+        one-character column) and comes back when the last pane is gone."""
+        window = make_window(FakeTool("alpha"))
+        welcome = window.centralWidget()
+        assert welcome.objectName() == "shell.welcome" and welcome.isVisibleTo(window)
+
+        window.activate_tool("alpha")
+        assert window.pane_count() == 1
+        assert not welcome.isVisibleTo(window)
+
+        window.deactivate_tool("alpha")
+        assert window.pane_count() == 0
+        assert welcome.isVisibleTo(window)
+
+    def test_split_placement_keeps_every_pane_on_screen(self, make_window, qtbot) -> None:
+        """A tool whose panes must be watched together (several serial ports) asks for SPLIT."""
+        window = make_window(
+            FakeTool("ports", pane_count=3, area=PaneArea.RIGHT, placement=PanePlacement.SPLIT)
+        )
+        window.activate_tool("ports")
+        docks = [dock_of(window, f"ports.pane{index}") for index in range(3)]
+        assert window.pane_count() == 3
+        assert all(not window.tabifiedDockWidgets(dock) for dock in docks)  # nothing hidden
+
+        def origin(dock: QDockWidget) -> tuple[int, int]:
+            point = dock.mapTo(window, QPoint(0, 0))
+            return point.x(), point.y()
+
+        def laid_out() -> bool:
+            return len({origin(dock)[0] for dock in docks}) == 3  # three distinct columns
+
+        qtbot.waitUntil(laid_out, timeout=3000)
+        xs = [origin(dock)[0] for dock in docks]
+        assert xs == sorted(xs)  # creation order, left to right
+
+    def test_split_in_a_horizontal_area_stacks_panes(self, make_window, qtbot) -> None:
+        window = make_window(
+            FakeTool("rows", pane_count=2, area=PaneArea.BOTTOM, placement=PanePlacement.SPLIT)
+        )
+        window.activate_tool("rows")
+        docks = [dock_of(window, f"rows.pane{index}") for index in range(2)]
+        assert all(not window.tabifiedDockWidgets(dock) for dock in docks)
+
+        def tops() -> set[int]:
+            return {dock.mapTo(window, QPoint(0, 0)).y() for dock in docks}
+
+        qtbot.waitUntil(lambda: len(tops()) == 2, timeout=3000)  # one above the other
 
     def test_unclosable_pane_lacks_close_feature(self, make_window) -> None:
         tool = FakeTool("alpha", closable=False)

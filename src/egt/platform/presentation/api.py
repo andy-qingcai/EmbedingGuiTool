@@ -44,6 +44,18 @@ class PaneArea(Enum):
     BOTTOM = "bottom"
 
 
+class PanePlacement(Enum):
+    """How a pane joins panes that already sit in its area.
+
+    The tool knows whether its panes are alternatives (one visible at a time
+    is fine) or must be watched together: a serial workbench with several
+    ports open wants them side by side, so nothing it opened gets hidden.
+    """
+
+    TAB = "tab"  # a tab of the first pane there: compact, one visible at a time
+    SPLIT = "split"  # split off the newest pane there: every pane stays visible
+
+
 @dataclass(frozen=True, slots=True)
 class PaneSpec:
     """Description of one dockable pane a tool adds to the workbench."""
@@ -53,6 +65,7 @@ class PaneSpec:
     pane_id: str
     area: PaneArea = PaneArea.LEFT
     closable: bool = True
+    placement: PanePlacement = PanePlacement.TAB
 
     def __post_init__(self) -> None:
         if not self.pane_id.strip():
