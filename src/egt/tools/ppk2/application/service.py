@@ -36,6 +36,7 @@ from egt.tools.ppk2.application.messages import (
     config_wrong_state,
     connect_wrong_state,
     discover_timeout,
+    discover_while_measuring,
     dut_power_needs_confirmation,
     mode_required,
     power_off_unconfirmed,
@@ -144,9 +145,15 @@ class Ppk2Service:
         The gateway stays single-owned, so discovery is a command like any
         other. Callers that care about their own latency should call this from
         a background thread (the facade contract says so).
+
+        Refused while measuring: discovery would run on the thread that reads
+        the stream, so the device buffer would overflow for most of a second
+        per candidate port - samples lost for a list nobody can act on.
         """
         with self._lock:
             self._require_running()
+            if self._state is ProbeState.STREAMING:
+                raise InvalidSessionState(discover_while_measuring())
         exchange = self._runner.new_discover()
         self._runner.enqueue_discover(exchange)
         if not exchange.done.wait(DISCOVER_TIMEOUT_S):

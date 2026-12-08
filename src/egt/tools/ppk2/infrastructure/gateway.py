@@ -17,6 +17,7 @@ separation). The 0x20 RESET frame is never sent (it re-enumerates USB,
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable
 
 from egt.shared.clock import Clock, SystemClock
@@ -104,6 +105,11 @@ class Ppk2Gateway:
         A port that cannot be opened or stays silent is skipped (the second
         usbmodem port of a real PPK2 never answers - that is normal). An
         enumeration failure of the candidate provider itself is an IO error.
+
+        The port of a live session is reported without being probed: probing
+        means open + flush + 0x19, which into an open session pushes a command
+        on a running stream and, where the platform allows the second open at
+        all, tears the session down.
         """
         try:
             names = list(self._candidates())
@@ -115,6 +121,9 @@ class Ppk2Gateway:
             ) from exc
         found: list[str] = []
         for name in names:
+            if self._is_session_port(name):
+                found.append(name)
+                continue
             try:
                 probe = self._factory(name, DISCOVER_OPEN_TIMEOUT_S)
             except (GatewayError, OSError, ValueError) as exc:
@@ -273,6 +282,13 @@ class Ppk2Gateway:
         return bytes(out)
 
     # --------------------------------------------------------- internals
+
+    def _is_session_port(self, name: str) -> bool:
+        """Whether ``name`` names the port this gateway holds open."""
+        return (
+            self._port is not None
+            and os.path.normcase(name) == os.path.normcase(self._port_name)
+        )
 
     def _require_port(self, action: str) -> SerialBytePort:
         if self._port is None:

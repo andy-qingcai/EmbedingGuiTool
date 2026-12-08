@@ -60,7 +60,10 @@ class Ppk2Api(Protocol):
 
     # ---- discovery and connection ------------------------------------------
     def list_devices(self) -> list[ProbeInfo]:
-        """Probe the serial ports for a PPK2. Blocks for up to a few seconds."""
+        """Probe the serial ports for a PPK2. Blocks for up to a few seconds.
+
+        Raises ``InvalidSessionState`` while a measurement is streaming (and
+        never touches the port of a live connection)."""
 
     def connect(self, port: str) -> None:
         """Open the probe asynchronously. Unknown ports fail later with an ERROR snapshot."""

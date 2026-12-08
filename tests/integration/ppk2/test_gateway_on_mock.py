@@ -53,6 +53,22 @@ def test_discover_returns_only_the_answering_port(gateway: Ppk2Gateway):
     assert gateway.discover() == [MOCK_PORT_A]  # B stays silent like a 2nd usbmodem
 
 
+def test_discover_while_connected_leaves_the_connected_port_alone(
+    gateway: Ppk2Gateway, factory: MockPortFactory
+):
+    """Probing means open + flush + 0x19: on the port a session already holds that
+    pushes a command into the stream and - on some platforms - drops the session."""
+    gateway.open(MOCK_PORT_A)
+    mock = factory.ports[MOCK_PORT_A]
+    del mock.written[:]
+    assert gateway.discover() == [MOCK_PORT_A]  # still reported: it is the probe in hand
+    assert mock.written == []  # ...without being probed again: no 0x19 into an open session
+    assert not mock.closed
+    assert gateway.is_connected
+    gateway.set_mode(MeasurementMode.AMPERE)  # the session survived the discovery
+    assert b"\x11" in b"".join(mock.written)
+
+
 def test_open_on_silent_port_times_out(factory: MockPortFactory):
     gateway = Ppk2Gateway(
         factory=factory, candidates=mock_candidate_ports, metadata_timeout=0.3

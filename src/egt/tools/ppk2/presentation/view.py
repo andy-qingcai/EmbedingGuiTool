@@ -93,6 +93,7 @@ class Ppk2ToolPane(QWidget):
         self._confirmer: Confirmer = confirmer or default_confirmer
         self._snapshot: ProbeSnapshot | None = None
         self._last_selected_port: str | None = None
+        self._enumerating = False  # an enumeration thread is out; its report re-enables refresh
         self._envelope = EnvelopeBuffer()
 
         self._build_ui()
@@ -351,7 +352,7 @@ class Ppk2ToolPane(QWidget):
         self.stop_button.setEnabled(state is ProbeState.STREAMING)
         self.connect_button.setEnabled(state in (ProbeState.DISCONNECTED, ProbeState.ERROR))
         self.disconnect_button.setEnabled(state is not ProbeState.DISCONNECTED)
-        self.refresh_button.setEnabled(state is not ProbeState.CONNECTING)
+        self.refresh_button.setEnabled(self._refresh_allowed())
 
         calibrated = snapshot.is_calibrated
         self.uncal_label.setVisible(calibrated is False and connected)
@@ -414,8 +415,27 @@ class Ppk2ToolPane(QWidget):
 
     # ---- device enumeration (background thread -> signals) ----------------------------
 
+    def _refresh_allowed(self) -> bool:
+        """Refresh is offered when idle and not already enumerating.
+
+        Not while connecting (that list is about to be superseded) and not
+        while measuring: discovery runs on the thread that reads the stream,
+        so it would stall the measurement - and the service refuses it anyway.
+        """
+        state = self._snapshot.state if self._snapshot is not None else ProbeState.DISCONNECTED
+        return (
+            not self._enumerating
+            and state not in (ProbeState.CONNECTING, ProbeState.STREAMING)
+        )
+
+    def _enumeration_finished(self) -> None:
+        """An enumeration reported back: the *current* state decides, not the thread."""
+        self._enumerating = False
+        self.refresh_button.setEnabled(self._refresh_allowed())
+
     def _on_refresh_clicked(self) -> None:
         self._last_selected_port = self._selected_port()  # kept across the re-population
+        self._enumerating = True
         self.refresh_button.setEnabled(False)
         self.device_combo.blockSignals(True)
         self.device_combo.clear()
@@ -434,7 +454,7 @@ class Ppk2ToolPane(QWidget):
 
     def _on_devices_ready(self, devices: object) -> None:
         assert isinstance(devices, list)
-        self.refresh_button.setEnabled(True)
+        self._enumeration_finished()
         previous = self._last_selected_port
         self.device_combo.blockSignals(True)
         self.device_combo.clear()
@@ -451,7 +471,7 @@ class Ppk2ToolPane(QWidget):
         self.device_combo.blockSignals(False)
 
     def _on_devices_failed(self, message: str) -> None:
-        self.refresh_button.setEnabled(True)
+        self._enumeration_finished()
         self.device_combo.blockSignals(True)
         self.device_combo.clear()
         self.device_combo.addItem("枚举失败", None)

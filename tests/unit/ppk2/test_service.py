@@ -321,6 +321,41 @@ class TestShutdownWhileLive:
         assert env.service.snapshot().state is ProbeState.DISCONNECTED
 
 
+class TestDiscoveryWhileMeasuring:
+    """Discovery runs on the one thread that also reads the stream.
+
+    Offered mid-measurement it would stop the reads for most of a second per
+    candidate (the device buffer overflows: lost samples) - and probe ports
+    with open + flush + 0x19 while a session is live.
+    """
+
+    def _measure(self, env: Env) -> None:
+        wait_connected(env)
+        env.service.set_mode(MeasurementMode.AMPERE)
+        env.service.start_measurement()
+        env.listener.wait_for_state(ProbeState.STREAMING, 2.0)
+
+    def test_list_devices_is_refused_while_measuring(self) -> None:
+        env = make_env()
+        self._measure(env)
+        with pytest.raises(InvalidSessionState, match="测量"):
+            env.service.list_devices()
+        assert env.service.snapshot().state is ProbeState.STREAMING  # the measurement is untouched
+        # Let the worker drain everything that was queued before this point.
+        env.service.stop_measurement()
+        env.listener.wait_for_state(ProbeState.CONNECTED, 2.0)
+        assert "discover" not in env.gateway.command_names()
+
+    def test_list_devices_still_works_while_merely_connected(self) -> None:
+        env = make_env()
+        wait_connected(env)
+        assert [info.device for info in env.service.list_devices()] == [
+            "/dev/cu.fakeA",
+            "/dev/cu.fakeB",
+        ]
+        assert env.service.snapshot().state is ProbeState.CONNECTED
+
+
 # ---- configuration ------------------------------------------------------------
 
 

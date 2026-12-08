@@ -92,6 +92,11 @@ def discover_failed(reason: str) -> str:
     return f"设备发现失败：{reason}"
 
 
+def discover_while_measuring() -> str:
+    """Discovery asked for while a measurement is streaming."""
+    return "测量进行中，无法刷新设备列表：设备发现会占用采样线程（请先停止测量再刷新）"
+
+
 def capture_unavailable() -> str:
     return "落盘不可用：未配置存储后端，无法开始测量"
 

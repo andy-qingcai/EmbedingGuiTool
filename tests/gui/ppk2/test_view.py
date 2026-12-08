@@ -139,6 +139,32 @@ class TestDeviceEnumeration:
         qtbot.waitUntil(lambda: pane._selected_port() == PORT, timeout=5000)
         assert pane._selected_port() == PORT
 
+    def test_refresh_is_not_offered_while_measuring(self, qtbot, api) -> None:
+        """Discovery runs on the sampling thread: offered mid-measurement it would
+        stall the stream (lost samples) - and re-probe the very port in use."""
+        api.devices = make_devices(PORT)
+        pane = make_pane(qtbot, api)
+        connect_pane(api, pane)
+        assert pane.refresh_button.isEnabled()
+        api.start_measurement()
+        pane.apply_snapshot(api.snapshot())
+        assert not pane.refresh_button.isEnabled()
+
+    def test_a_late_enumeration_result_does_not_re_offer_refresh_while_measuring(
+        self, qtbot, api
+    ) -> None:
+        api.devices = make_devices(PORT)
+        api.list_devices_delay_s = 0.15
+        pane = make_pane(qtbot, api)
+        connect_pane(api, pane)
+        pane.refresh_button.click()  # enumeration leaves on its thread...
+        api.start_measurement()  # ...and a measurement starts before it reports back
+        pane.apply_snapshot(api.snapshot())
+        qtbot.waitUntil(
+            lambda: pane.device_combo.itemText(0) != "枚举中…", timeout=5000
+        )  # waitUntil only accepts None/True/False callbacks
+        assert not pane.refresh_button.isEnabled()  # the state wins, not the thread
+
 
 class TestConnection:
     def test_connect_without_a_selected_device_shows_an_error(self, qtbot, api) -> None:
