@@ -37,7 +37,7 @@ from egt.shared.clock import Clock, SystemClock
 from egt.shared.paths import run_sessions_dir
 from egt.tools.ppk2.application.dtos import SampleBatch
 from egt.tools.ppk2.application.ports import CaptureError
-from egt.tools.ppk2.domain.model import CaptureMeta
+from egt.tools.ppk2.domain.model import SAMPLE_RATE_HZ, CaptureMeta
 
 _LOG = logging.getLogger(__name__)
 
@@ -99,8 +99,9 @@ class NpzCaptureWriter:
 
     ``meta`` is refreshed on every access from the live spool counters:
     ``n_samples`` always equals the number of records actually on disk and
-    ``duration_s`` is derived from ``sample_rate``. The application passes the
-    remaining metadata (mode, vdd, missed samples, ...) via :meth:`update_meta`
+    ``duration_s`` is ``n_samples / SAMPLE_RATE_HZ`` (the nominal sample axis,
+    as in ppk2_mcp). The application passes the remaining metadata (measured
+    ``sample_rate``, mode, vdd, missed samples, ...) via :meth:`update_meta`
     before finalizing; values for ``n_samples``/``duration_s`` are recomputed
     from the spool (the bytes on disk are the single source of truth).
     """
@@ -243,9 +244,12 @@ class NpzCaptureWriter:
     def _refreshed_dict(self) -> dict:
         d = dict(self._meta_dict)
         d["n_samples"] = self._n_samples
-        rate = float(d.get("sample_rate") or 0.0)
-        if rate > 0:
-            d["duration_s"] = self._n_samples / rate
+        # The sample axis is the device's fixed 10 us tick (a lost sample is a
+        # NaN placeholder on that axis), so the duration is the nominal one -
+        # the same definition as in ppk2_mcp, which reads these files. The
+        # *measured* rate lives in ``sample_rate``; dividing by it instead
+        # would silently change what ``duration_s`` means to every reader.
+        d["duration_s"] = round(self._n_samples / SAMPLE_RATE_HZ, 6)
         return d
 
     @staticmethod

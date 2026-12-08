@@ -131,8 +131,9 @@ pyserial 断连文案（"device disconnected" / "multiple access"）：
 
 * 元数据传递方式：`NpzCaptureWriter.update_meta(**fields)`（未知字段 → `ValueError`）；
   `finalize()` 用刷新后的字典 `CaptureMeta(**d)` 写出。`n_samples` / `duration_s` 每次访问
-  `meta` 时从 spool 实际记录数重算（磁盘字节数是唯一事实源），`missed_samples`、`mode`、
-  `vdd_mv` 等由应用层在 finalize 前传入。
+  `meta` 时从 spool 实际记录数重算（磁盘字节数是唯一事实源）；`duration_s = n / 100000.0`
+  是**标称**样本轴时长（丢样在轴上是 NaN 占位），与 ppk2_mcp 同义，**实测**采样率单独放在
+  `sample_rate`。`missed_samples`、`mode`、`vdd_mv` 等由应用层在 finalize 前传入。
 * `finalize()`：spool → npz 经临时文件 + `os.link` 无覆盖晋升（目标已存在 → `CaptureError`，
   spool 保留）；成功后删除 spool。`abort()` 关闭句柄但保留 spool（可恢复）。
 * `capture_id` 校验与 MCP 相同：`^[A-Za-z0-9_][A-Za-z0-9._-]*$` 且不含 `..`；任何情况下

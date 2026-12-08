@@ -86,7 +86,9 @@ def test_append_updates_meta_counts_on_every_access(tmp_path):
     writer.append(_batch([4.0, 5.0, 6.0, 7.0], [1, 1, 0, 0]))
     assert writer.n_samples == 7
     assert writer.meta.n_samples == 7
-    assert writer.meta.duration_s == pytest.approx(7 / 30000.0)
+    # Nominal sample axis, whatever the measured rate says (ppk2_mcp's definition).
+    assert writer.meta.sample_rate == 30000.0
+    assert writer.meta.duration_s == pytest.approx(7 / 100_000.0)
 
 
 def test_update_meta_applies_fields_and_rejects_unknown(tmp_path):
