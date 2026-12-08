@@ -8,11 +8,12 @@ from pathlib import Path
 
 import pytest
 from PyQt6.QtCore import QPoint, Qt
-from PyQt6.QtWidgets import QDockWidget
+from PyQt6.QtWidgets import QDockWidget, QLabel
 
 from egt.platform.application.registry import ToolRegistry
 from egt.platform.application.settings import SettingsService
 from egt.platform.presentation.api import PaneArea, PanePlacement
+from egt.platform.presentation.log_panel import LogPanel
 from egt.platform.presentation.main_window import (
     KEY_GEOMETRY,
     KEY_STATE,
@@ -161,15 +162,19 @@ class TestActivationAndPanes:
         assert dock_b in window.tabifiedDockWidgets(dock_a)
 
     def test_welcome_page_yields_to_tool_panes(self, make_window) -> None:
-        """The welcome text hides while panes are docked (it would squeeze into a
-        one-character column) and comes back when the last pane is gone."""
+        """The welcome text hides while panes are docked (squeezed between them it
+        would collapse into a one-character column); its zero-hint holder stays,
+        because QMainWindow needs an expanding centre (see the test below)."""
         window = make_window(FakeTool("alpha"))
-        welcome = window.centralWidget()
-        assert welcome.objectName() == "shell.welcome" and welcome.isVisibleTo(window)
+        holder = window.centralWidget()
+        welcome = holder.findChild(QLabel, "shell.welcome.text")
+        assert holder.objectName() == "shell.welcome"
+        assert welcome is not None and welcome.isVisibleTo(window)
 
         window.activate_tool("alpha")
         assert window.pane_count() == 1
         assert not welcome.isVisibleTo(window)
+        assert holder.isVisibleTo(window)  # the centre itself never hides
 
         window.deactivate_tool("alpha")
         assert window.pane_count() == 0
@@ -208,6 +213,35 @@ class TestActivationAndPanes:
             return {dock.mapTo(window, QPoint(0, 0)).y() for dock in docks}
 
         qtbot.waitUntil(lambda: len(tops()) == 2, timeout=3000)  # one above the other
+
+    def test_a_taller_window_gives_its_height_to_the_panes_not_to_the_log(
+        self, make_window, qtbot
+    ) -> None:
+        """With the centre hidden Qt grew the log by the whole difference and the
+        panes by nothing; the visible zero-hint centre is what fixes that."""
+        # RIGHT-area panes fill their area's height (as the serial sessions do).
+        window = make_window(
+            FakeTool("ports", pane_count=2, area=PaneArea.RIGHT, placement=PanePlacement.SPLIT)
+        )
+        window.activate_tool("ports")
+        docks = [dock_of(window, f"ports.pane{index}") for index in range(2)]
+        log = window.findChild(LogPanel)
+        qtbot.waitUntil(lambda: docks[0].height() > 20, timeout=3000)
+        qtbot.waitUntil(lambda: log.height() > 0, timeout=3000)
+        log_height, pane_height = log.height(), docks[0].height()
+
+        old_height = window.height()
+        window.resize(window.width(), old_height + 400)
+        qtbot.waitUntil(lambda: window.height() == old_height + 400, timeout=3000)
+        qtbot.waitUntil(lambda: docks[0].height() > pane_height + 300, timeout=3000)
+
+        assert abs(log.height() - log_height) <= 2  # kept its height
+
+    def test_the_centre_claims_no_width_from_the_panes(self, make_window, qtbot) -> None:
+        window = make_window(FakeTool("wide", pane_count=1))
+        window.activate_tool("wide")
+        qtbot.waitUntil(lambda: dock_of(window, "wide.pane0").width() > 100, timeout=3000)
+        assert window.centralWidget().width() <= 1  # a one-pixel spacer, not a blank strip
 
     def test_unclosable_pane_lacks_close_feature(self, make_window) -> None:
         tool = FakeTool("alpha", closable=False)

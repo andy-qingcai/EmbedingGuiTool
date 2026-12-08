@@ -22,7 +22,9 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QSizePolicy,
     QStyle,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -152,19 +154,35 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ UI
 
     def _build_central(self) -> None:
+        # The central widget is a zero-hint spacer that holds the welcome text,
+        # and it stays visible while tool panes are docked. QMainWindow needs an
+        # expanding centre: with the centre hidden it hands the whole height a
+        # growing window gains to the bottom dock (measured: +400 px window ->
+        # +400 px log, +0 px panes), and no resizeDocks() after the fact sticks.
+        # With the spacer the log keeps its height and the panes take the rest.
+        # Horizontally it claims nothing, so the panes get the full width; only
+        # the text hides - squeezed between panes it would collapse into a
+        # one-character-wide column of wrapped text.
+        holder = QWidget()
+        holder.setObjectName("shell.welcome")
+        # One pixel wide and no wider (left to its hints Qt still reserves a
+        # ~250 px column, and Ignored/Expanding would swallow the leftover
+        # width); vertically expanding, so it takes the height the window gains.
+        holder.setFixedWidth(1)
+        holder.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        layout = QVBoxLayout(holder)
+        layout.setContentsMargins(0, 0, 0, 0)
         welcome = QLabel(
             "<h2>欢迎使用 EGT 嵌入式工具箱</h2>"
             "<p>从左侧工具箱选择一个工具，或通过「工具」菜单激活。</p>"
             "<p>工具面板停靠在工作区，可自由拖拽、浮动、并排或叠成标签页。</p>"
         )
-        welcome.setObjectName("shell.welcome")
+        welcome.setObjectName("shell.welcome.text")
         welcome.setAlignment(Qt.AlignmentFlag.AlignCenter)
         welcome.setWordWrap(True)
-        # Only shown while no tool has a pane: squeezed between docked panes it
-        # would collapse into a one-character-wide column of wrapped text.
-        welcome.setMinimumWidth(320)
+        layout.addWidget(welcome)
         self._welcome = welcome
-        self.setCentralWidget(welcome)
+        self.setCentralWidget(holder)
 
     def _build_toolbox(self) -> None:
         self._toolbox = QDockWidget("工具箱", self)
