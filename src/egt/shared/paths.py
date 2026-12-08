@@ -18,6 +18,11 @@ APP_NAME = "EGT"
 ENV_WORKSPACE = "EGT_WORKSPACE"
 
 
+def _app_dir_name() -> str:
+    """``EGT`` on macOS/Windows, lower-case ``egt`` where the XDG conventions apply."""
+    return APP_NAME if sys.platform in ("darwin", "win32") else APP_NAME.lower()
+
+
 def user_config_dir() -> Path:
     """Per-user configuration directory (settings, plugins). Not created here."""
     if sys.platform == "darwin":
@@ -26,7 +31,7 @@ def user_config_dir() -> Path:
         base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
-    return base / APP_NAME
+    return base / _app_dir_name()
 
 
 def user_data_dir() -> Path:
@@ -37,7 +42,7 @@ def user_data_dir() -> Path:
         base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
     else:
         base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
-    return base / APP_NAME.lower()
+    return base / _app_dir_name()
 
 
 def is_writable_dir(path: Path) -> bool:

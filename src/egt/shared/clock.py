@@ -7,9 +7,10 @@ calling ``time`` directly, so tests can drive it deterministically.
 from __future__ import annotations
 
 import time
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
+@runtime_checkable
 class Clock(Protocol):
     """Read-only time source."""
 

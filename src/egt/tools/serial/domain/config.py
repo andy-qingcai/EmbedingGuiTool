@@ -45,6 +45,31 @@ DEFAULT_LABEL = None
 _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://")
 
 
+def _parse_parity(value: object) -> Parity:
+    """Accept the symbol (``"N"``), the name (``"even"``) or a Parity, in any case."""
+    if isinstance(value, Parity):
+        return value
+    text = str(value).strip()
+    for candidate in (text.upper(), text.lower()):
+        if candidate in Parity.__members__:
+            return Parity[candidate]
+    if text.upper() in {member.value for member in Parity}:
+        return Parity(text.upper())
+    raise ConfigError(f"parity {value!r} is not supported")
+
+
+def _parse_flow_control(value: object) -> FlowControl:
+    """Accept the enum, its value, or a human form such as ``"RTS-CTS"``."""
+    if isinstance(value, FlowControl):
+        return value
+    text = str(value).strip().lower().replace("-", "_").replace(" ", "_")
+    if text in FlowControl.__members__:
+        return FlowControl[text]
+    if text in {member.value for member in FlowControl}:
+        return FlowControl(text)
+    raise ConfigError(f"flow control {value!r} is not supported")
+
+
 @dataclass(frozen=True, slots=True)
 class SerialConfig:
     """How to open one serial endpoint, plus the text encoding used to decode it.
@@ -80,14 +105,8 @@ class SerialConfig:
         if self.bytesize not in BYTESIZES:
             raise ConfigError(f"bytesize must be one of {BYTESIZES}, got {self.bytesize!r}")
 
-        try:
-            object.__setattr__(self, "parity", Parity(self.parity))
-        except ValueError as exc:
-            raise ConfigError(f"parity {self.parity!r} is not supported") from exc
-        try:
-            object.__setattr__(self, "flow_control", FlowControl(self.flow_control))
-        except ValueError as exc:
-            raise ConfigError(f"flow control {self.flow_control!r} is not supported") from exc
+        object.__setattr__(self, "parity", _parse_parity(self.parity))
+        object.__setattr__(self, "flow_control", _parse_flow_control(self.flow_control))
 
         try:
             stopbits = float(self.stopbits)
@@ -97,12 +116,14 @@ class SerialConfig:
             raise ConfigError(f"stopbits must be one of {STOPBITS_CHOICES}, got {self.stopbits!r}")
         object.__setattr__(self, "stopbits", stopbits)
 
-        encoding = str(self.encoding).strip()
+        encoding = str(self.encoding).strip().lower()
         try:
             codecs.lookup(encoding)
         except (LookupError, TypeError) as exc:
             raise ConfigError(f"encoding {encoding!r} is not a known Python codec") from exc
-        object.__setattr__(self, "encoding", codecs.lookup(encoding).name)
+        # Keep the user's spelling ("latin-1", not its canonical "iso8859-1"): UI
+        # combo boxes compare against it.
+        object.__setattr__(self, "encoding", encoding)
 
         label = None if self.label is None else str(self.label).strip()
         object.__setattr__(self, "label", label or None)
