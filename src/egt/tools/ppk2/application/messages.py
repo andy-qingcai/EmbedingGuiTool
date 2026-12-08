@@ -105,7 +105,8 @@ def shutdown_capture_unfinished(waited_s: float) -> str:
     """``shutdown`` stopped waiting while the capture's npz was still being written."""
     return (
         f"退出时采集未完结（已等待 {waited_s:g} 秒）。进程退出后中转文件（.ppk2spool）"
-        "仍保留在 sessions/ppk2_* 目录下，数据可恢复，但没有生成 npz"
+        "仍保留在 sessions/ppk2_* 目录下：样本还在（定长记录，格式见文档），"
+        "但没有生成 npz，原型也没有提供恢复命令"
     )
 
 
