@@ -78,6 +78,7 @@ class SerialToolModule(ToolModule):
         bridge.records_ready.connect(self._on_records)
         bridge.session_changed.connect(self._on_session_changed)
         bridge.stats_updated.connect(self._on_stats)
+        bridge.overflowed.connect(self._resync_sessions)
         bridge.start()
         self._bridge = bridge
 
@@ -273,6 +274,29 @@ class SerialToolModule(ToolModule):
         if view is not None:
             view.apply_stats(snapshot)
         self._refresh_workbench()
+
+    def _resync_sessions(self) -> None:
+        """The bridge dropped events, so the facade's table has the last word.
+
+        A queued snapshot may have been evicted, and the ERROR that ends a
+        session - or the CLOSED that removes it - is the last one that session
+        ever gets. Trusted to the queue alone, the pane would show it open
+        forever; the user would only find out by trying to send.
+        """
+        try:
+            live = {snapshot.session_id: snapshot for snapshot in self._api.sessions()}
+        except EgtError as exc:  # the display keeps what it has; the failure is shown
+            if self._host is not None:
+                self._host.report_error(f"显示溢出后重新同步会话失败：{exc}")
+            return
+        known = set(self._snapshots) | set(self._views)
+        for session_id in known - set(live):
+            # Its CLOSED snapshot was among the dropped events: the pane goes with it.
+            self._views.pop(session_id, None)
+            self._drop_session_pane(session_id)
+        for snapshot in live.values():
+            self._on_session_changed(snapshot)
+        self._refresh_workbench()  # also when only panes were dropped: the table follows
 
     def _refresh_workbench(self) -> None:
         if self._workbench is not None:

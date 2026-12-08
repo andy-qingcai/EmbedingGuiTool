@@ -8,6 +8,7 @@ import pytest
 from PyQt6.QtCore import QThread
 from PyQt6.QtWidgets import QApplication
 
+from egt.tools.serial.domain.session import SessionState
 from egt.tools.serial.domain.stream import Direction, RecordKind
 from egt.tools.serial.presentation.bridge import SessionBridge
 from tests.gui.serial.fake_api import make_record, make_snapshot
@@ -144,6 +145,68 @@ class TestOverflow:
         assert int(digits) == 7
         # the notice is the last thing emitted, after the surviving records
         assert emissions[-1][0] is notice
+
+    def test_a_state_change_survives_a_flood_of_records(self) -> None:
+        """A snapshot is one small event among thousands of record batches, and
+        the ERROR that ends a session is the last one it ever gets: evicted, and
+        the pane would show the session open forever. Records are the display's
+        to lose (it says so); a state change is not."""
+        bridge = SessionBridge(queue_size=3, flush_interval_ms=10**6)
+        sessions: list[object] = []
+        bridge.session_changed.connect(sessions.append)
+        for seq in (1, 2, 3):
+            bridge.on_records("s1", [make_record("s1", seq=seq)])
+        failed = make_snapshot("s1", state=SessionState.ERROR, revision=9)
+        bridge.on_session_changed(failed)  # the queue is full: something gives way
+        bridge.on_records("s1", [make_record("s1", seq=4)])
+        bridge._flush()
+        assert sessions == [failed]
+        assert bridge.dropped_state == 0  # nothing but record batches went
+
+    def test_stale_stats_go_before_a_state_change(self) -> None:
+        bridge = SessionBridge(queue_size=3, flush_interval_ms=10**6)
+        sessions: list[object] = []
+        stats: list[object] = []
+        bridge.session_changed.connect(sessions.append)
+        bridge.stats_updated.connect(stats.append)
+        changed = make_snapshot("s1", revision=3)
+        bridge.on_session_changed(changed)
+        bridge.on_stats(make_snapshot("s1", revision=1))
+        bridge.on_stats(make_snapshot("s1", revision=2))
+        bridge.on_session_changed(make_snapshot("s1", revision=4))  # full: a stats event goes
+        bridge._flush()
+        assert [s.revision for s in sessions] == [3, 4]  # first-in-first-out would have lost 3
+        assert [s.revision for s in stats] == [2]  # the stale one, not the state change
+
+    def test_state_changes_give_way_only_when_nothing_else_is_queued(self) -> None:
+        bridge = SessionBridge(queue_size=2, flush_interval_ms=10**6)
+        sessions: list[object] = []
+        bridge.session_changed.connect(sessions.append)
+        for revision in (1, 2, 3):
+            bridge.on_session_changed(make_snapshot("s1", revision=revision))
+        assert bridge.dropped == 0
+        assert bridge.dropped_state == 1  # and then it is said, and counted as what it is
+        bridge._flush()
+        assert [s.revision for s in sessions] == [2, 3]
+
+    def test_a_drain_that_dropped_state_events_says_so_and_asks_for_a_resync(self) -> None:
+        bridge = SessionBridge(queue_size=2, flush_interval_ms=10**6)
+        emissions: list[list] = []
+        overflowed: list[bool] = []
+        bridge.records_ready.connect(lambda sid, records: emissions.append(records))
+        bridge.overflowed.connect(lambda: overflowed.append(True))
+        bridge.on_records("s1", [make_record("s1", seq=1)])
+        for revision in (1, 2):
+            bridge.on_session_changed(make_snapshot("s1", revision=revision))
+        bridge.on_session_changed(make_snapshot("s1", revision=3))
+        bridge.on_records("s1", [make_record("s1", seq=2)])  # full, only state left: one goes
+        bridge._flush()
+        notice = next(r for batch in emissions for r in batch if r.kind is RecordKind.NOTICE)
+        assert "状态更新" in notice.text and "重新同步" in notice.text
+        assert overflowed == [True]
+        bridge._flush()  # nothing dropped this time: no second request
+        assert overflowed == [True]
+        assert bridge.dropped_state == 0
 
     def test_dropped_counter_resets_after_flush(self, qtbot) -> None:
         bridge = SessionBridge(queue_size=1, flush_interval_ms=10)

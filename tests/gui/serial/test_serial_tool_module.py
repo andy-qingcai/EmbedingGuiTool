@@ -157,6 +157,45 @@ class TestBridgeDispatch:
         assert table.item(0, 0).text() == "loop://"
 
 
+class TestOverflowResync:
+    """The bridge's queue may evict a queued snapshot (see its overflow tests),
+    and the ERROR that ends a session is the last snapshot it ever gets. After an
+    overflow the module re-reads the facade's table instead of trusting what came
+    through the queue."""
+
+    def test_an_error_whose_snapshot_was_lost_still_reaches_the_pane(
+        self, module, host, api
+    ) -> None:
+        from egt.tools.serial.application.dtos import SessionErrorInfo, SessionErrorKind
+        from egt.tools.serial.domain.session import SessionState
+
+        session_id = open_via_workbench(module)
+        view = session_view_of(host, session_id)
+        api.change_snapshot_unannounced(  # the service published it; the queue lost it
+            session_id,
+            state=SessionState.ERROR,
+            error=SessionErrorInfo(kind=SessionErrorKind.DEVICE_LOST, message="拔掉了", at_ns=0),
+            revision=99,
+        )
+        assert view.snapshot.state is SessionState.OPEN  # what the pane still believes
+        module._bridge.overflowed.emit()
+        assert view.snapshot.state is SessionState.ERROR
+        assert "错误" in view.status_badge.text()
+        assert not view.send_panel.send_button.isEnabled()
+
+    def test_a_session_whose_closed_snapshot_was_lost_still_leaves(
+        self, module, host, api
+    ) -> None:
+        session_id = open_via_workbench(module)
+        pane_id = f"serial.session.{session_id}"
+        api.remove_session_unannounced(session_id)  # the service dropped it; CLOSED was lost
+        assert host.has_pane(pane_id)
+        module._bridge.overflowed.emit()
+        assert not host.has_pane(pane_id)
+        assert session_id not in module._views
+        assert module._workbench.table.rowCount() == 0
+
+
 class TestClosing:
     def test_session_close_button_closes_via_the_facade(self, module, host, api) -> None:
         session_id = open_via_workbench(module)

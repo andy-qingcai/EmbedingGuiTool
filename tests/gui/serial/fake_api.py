@@ -345,6 +345,20 @@ class FakeSerialApi:
 
     # ---- test drivers (call from any thread to simulate worker callbacks) -------------------
 
+    def change_snapshot_unannounced(self, session_id: str, **changes) -> None:
+        """Change a session's snapshot without notifying anyone.
+
+        Models a change the service published whose event never reached the
+        display: lost in the bridge's queue (see the bridge's overflow tests).
+        """
+        with self._lock:
+            self._store(replace(self._snapshots[session_id], **changes))
+
+    def remove_session_unannounced(self, session_id: str) -> None:
+        """Remove a session without notifying anyone: its CLOSED snapshot was lost."""
+        with self._lock:
+            self._snapshots.pop(session_id, None)
+
     def emit_records(self, session_id: str, records: list[StreamRecord]) -> None:
         for listener in self._snapshot_of_listeners():
             listener.on_records(session_id, records)
