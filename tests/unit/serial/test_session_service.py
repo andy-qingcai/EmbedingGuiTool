@@ -49,6 +49,14 @@ def wait_until(predicate, timeout_s: float = 2.0, interval_s: float = 0.005) -> 
     raise AssertionError(f"condition not met within {timeout_s}s")
 
 
+def _outcome_of(callback, *args):
+    """``callback(*args)`` run on another thread: its result, or the exception it raised."""
+    try:
+        return callback(*args)
+    except Exception as exc:  # noqa: BLE001 - the exception is the observation
+        return exc
+
+
 #: Services created by the current test; the autouse fixture joins their workers.
 _ACTIVE_SERVICES: list[SerialSessionService] = []
 
@@ -426,6 +434,78 @@ class TestCapture:
             harness.service.open_session(SerialConfig("loop://cap"), capture=True)
         assert harness.service.sessions() == []
         assert harness.service.session("anything") is None
+
+    def test_turning_capture_on_creates_the_files_outside_the_service_lock(self) -> None:
+        """Creating capture files is disk I/O; the service lock guards tables.
+        While the files are being made, every other session's snapshots must
+        keep flowing - a slow disk must not stall the whole tool."""
+        harness = make_service(capture_store=FakeCaptureStore())
+        sid = open_ok(harness, "loop://caplock")
+        store = harness.store
+        assert store is not None
+        gate = threading.Event()
+        entered = threading.Event()
+        real_create = store.create
+
+        def slow_create(session_id: str, label: str):
+            entered.set()
+            gate.wait(5.0)  # a slow disk, held until the test lets go
+            return real_create(session_id, label)
+
+        store.create = slow_create  # type: ignore[method-assign]
+        switching = threading.Thread(
+            target=harness.service.set_capture, args=(sid, True), daemon=True
+        )
+        switching.start()
+        assert entered.wait(2.0)
+        try:
+            answered = threading.Event()
+
+            def query() -> None:
+                harness.service.sessions()
+                answered.set()
+
+            threading.Thread(target=query, daemon=True).start()
+            # The files are still being created, yet the lock is free: the query answers.
+            assert answered.wait(1.0), "the service lock was held while capture files were made"
+        finally:
+            gate.set()
+        switching.join(2.0)
+        wait_until(
+            lambda: (s := harness.service.session(sid)) is not None and s.capture is not None
+        )
+
+    def test_capture_files_made_for_a_session_that_closed_meanwhile_are_closed(self) -> None:
+        """The files are made outside the lock. If the session closes in between
+        they belong to nobody: closed again, and the caller is told the session
+        is gone rather than handed a capture that will never run."""
+        harness = make_service(capture_store=FakeCaptureStore())
+        sid = open_ok(harness, "loop://capgone")
+        store = harness.store
+        assert store is not None
+        gate = threading.Event()
+        entered = threading.Event()
+        real_create = store.create
+
+        def slow_create(session_id: str, label: str):
+            entered.set()
+            gate.wait(5.0)
+            return real_create(session_id, label)
+
+        store.create = slow_create  # type: ignore[method-assign]
+        results: list[object] = []
+        switching = threading.Thread(
+            target=lambda: results.append(_outcome_of(harness.service.set_capture, sid, True)),
+            daemon=True,
+        )
+        switching.start()
+        assert entered.wait(2.0)
+        harness.service.close_session(sid)
+        wait_until(lambda: harness.service.session(sid) is None)
+        gate.set()
+        switching.join(2.0)
+        assert isinstance(results[0], SessionNotFoundError)
+        assert store.sinks[sid].close_calls == 1
 
     def test_capture_streams_chunks_and_records(self) -> None:
         store = FakeCaptureStore()

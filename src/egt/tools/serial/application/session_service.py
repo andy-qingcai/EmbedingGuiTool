@@ -8,8 +8,12 @@ Implements :class:`SerialToolApi`. Threading model:
 * Everything a session owns (transport, aggregate, pipeline, capture sink) is
   touched only by its worker thread; the service only reads cheap attributes
   of them (GIL-atomic) when assembling snapshots under its own lock.
-* The service lock guards the session table + snapshot cache; no I/O happens
-  inside it and listeners are dispatched after it is released.
+* The service lock guards the session table + snapshot cache. The one piece
+  of I/O under it is the creation of a new session's capture files in
+  ``open_session`` (bounded: a directory, two files and their headers), kept
+  there so that a failed open leaves no half-registered session; turning
+  capture on for an existing session creates its files outside the lock, and
+  listeners are always dispatched after it is released.
 """
 
 from __future__ import annotations
@@ -193,13 +197,24 @@ class SerialSessionService(SerialToolApi):
 
     def set_capture(self, session_id: str, enabled: bool) -> CaptureInfo | None:
         sink: CaptureSink | None = None
-        with self._lock:
+        if enabled:
             entry = self._entry_or_raise(session_id)
-            if enabled:
-                # File creation stays on the caller thread (brief, bounded) so a
-                # failure surfaces synchronously as CaptureError, as contracted.
-                label = entry.session.config.display_name
-                sink = self._create_sink_or_unavailable(session_id, label)
+            # File creation stays on the caller thread (brief, bounded) so a
+            # failure surfaces synchronously as CaptureError, as contracted.
+            # It is disk I/O, so it happens outside the service lock: that lock
+            # guards the session table and the snapshot cache, nothing else -
+            # while one session's files are being made, every other session's
+            # snapshots keep flowing.
+            label = entry.session.config.display_name
+            sink = self._create_sink_or_unavailable(session_id, label)
+            with self._lock:
+                gone = self._entries.get(session_id) is not entry
+            if gone:
+                # The session closed meanwhile: these files belong to nobody.
+                self._close_sink_quietly(sink, session_id)
+                raise SessionNotFoundError(f"会话不存在或已关闭：{session_id}")
+        else:
+            entry = self._entry_or_raise(session_id)
         entry.runner.enqueue_set_capture(sink)
         return sink.info if sink is not None else None
 
@@ -250,6 +265,14 @@ class SerialSessionService(SerialToolApi):
         if self._capture_store is None:
             raise CaptureError("落盘不可用：未配置存储后端")
         return self._capture_store.create(session_id, label)
+
+    @staticmethod
+    def _close_sink_quietly(sink: CaptureSink, session_id: str) -> None:
+        """Close a sink that never reached its (meanwhile closed) session's worker."""
+        try:
+            sink.close()
+        except Exception:
+            _LOG.exception("orphaned capture sink close failed (session %s)", session_id)
 
     def _build_entry(self, session: SerialSession, transport: Transport) -> _Entry:
         rx_meter = RateMeter()
