@@ -8,6 +8,12 @@ lives in :mod:`egt.tools.serial.presentation.receive_view`.
 Non-printable bytes: in TEXT mode the already-decoded ``record.text`` is used
 verbatim (control characters included) - ``safe_decode`` guarantees it never
 raises and never loses information; HEX/MIXED modes show every byte as-is.
+
+Line terminators: a ``LINE`` record carries its terminator in ``data`` (the
+record *is* the bytes it covers on the wire), so HEX/MIXED show it. TEXT is a
+line-oriented view and drops that one trailing terminator, because one record
+is one screen line there. A record the framer had to cut short (``truncated``)
+is marked in every mode - a forced split must never look like a natural one.
 """
 
 from __future__ import annotations
@@ -21,6 +27,8 @@ from egt.tools.serial.domain.stream import Direction, RecordKind, StreamRecord
 
 _NS_PER_S = 1_000_000_000
 _DEFAULT_TIMESTAMP_FORMAT = "%H:%M:%S.%f"  # "%f" is rendered at millisecond precision
+#: Appended to a record the framer force-split (over-long line, no separator).
+TRUNCATED_MARKER = "（超长行，已强制切分）"
 
 
 class DisplayMode(str, Enum):
@@ -103,6 +111,15 @@ def _is_printable(byte: int) -> bool:
     return 0x20 <= byte <= 0x7E
 
 
+def _strip_line_terminator(text: str) -> str:
+    """Remove the one trailing line terminator a ``LINE`` record carries."""
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith(("\n", "\r")):
+        return text[:-1]
+    return text  # e.g. a non-ASCII-compatible codec: nothing recognisable to strip
+
+
 class _BaseFormatter:
     """Shared prefix/notice handling for the concrete formatters."""
 
@@ -126,6 +143,11 @@ class _BaseFormatter:
         """Notices render as one system line in every mode."""
         return f"{self._prefix(record)}{record.text}".rstrip()
 
+    def _size_header(self, record: StreamRecord) -> str:
+        """``[12:00:00.123] RX 20 字节`` - plus the truncation marker when due."""
+        marker = TRUNCATED_MARKER if record.truncated else ""
+        return f"{self._prefix(record)}{len(record.data)} 字节{marker}".rstrip()
+
 
 class TextFormatter(_BaseFormatter):
     """``[12:00:00.123] RX 文本`` - one line per ``\\n``-separated piece of the text."""
@@ -135,11 +157,20 @@ class TextFormatter(_BaseFormatter):
             return [self._notice_line(record)]
         prefix = self._prefix(record)
         text = record.text
+        if record.kind is RecordKind.LINE:
+            text = _strip_line_terminator(text)  # one record = one screen line
+        marker = TRUNCATED_MARKER if record.truncated else ""
         if not text:
-            return [prefix.rstrip() if prefix else ""]
+            head = prefix.rstrip() if prefix else ""
+            return [f"{head}{marker}"] if marker else [head]
+        parts = text.split("\n")
+        if parts[-1] == "":
+            parts.pop()  # a trailing "\n" closes a line, it does not open an empty one
         # Trailing whitespace is meaningless on a serial monitor; rstrip keeps empty
         # "\n"-pieces from producing dangling spaces after the RX/TX tag.
-        return [f"{prefix}{part}".rstrip() for part in text.split("\n")]
+        lines = [f"{prefix}{part}".rstrip() for part in parts]
+        lines[-1] = f"{lines[-1]}{marker}"
+        return lines
 
 
 class HexFormatter(_BaseFormatter):
@@ -149,7 +180,7 @@ class HexFormatter(_BaseFormatter):
         if record.kind is RecordKind.NOTICE:
             return [self._notice_line(record)]
         data = record.data
-        lines = [f"{self._prefix(record)}{len(data)} 字节".rstrip()]
+        lines = [self._size_header(record)]
         width = self._options.bytes_per_row
         for offset in range(0, len(data), width):
             chunk = data[offset : offset + width]
@@ -165,7 +196,7 @@ class MixedFormatter(_BaseFormatter):
         if record.kind is RecordKind.NOTICE:
             return [self._notice_line(record)]
         data = record.data
-        lines = [f"{self._prefix(record)}{len(data)} 字节".rstrip()]
+        lines = [self._size_header(record)]
         width = self._options.bytes_per_row
         hex_width = width * 3 - 1
         for offset in range(0, len(data), width):

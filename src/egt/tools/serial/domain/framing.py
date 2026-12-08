@@ -74,14 +74,20 @@ class ChunkFramer:
 
 
 class LineFramer:
-    """Splits the stream into newline-delimited records (separator not included).
+    """Splits the stream into newline-delimited records.
 
-    Handles ``\\n``, ``\\r\\n`` and ``\\r`` (customisable). A ``\\r\\n`` split
-    across two chunks is held back until the next chunk settles it. A partial
-    line is buffered across chunks; ``flush`` emits it as ``DATA`` (a trailing
-    lone ``\\r`` counts as a terminator at flush time). A line longer than
-    ``max_line_bytes`` is force-split into ``DATA`` records flagged ``truncated``
-    - bounded handling: no byte is lost and the framer can never spin.
+    A record's ``data`` is exactly the bytes it covers on the wire: the line
+    *plus* its separator (``\\n``, ``\\r\\n`` or ``\\r``, customisable). Dropping
+    the separator would make a hex dump disagree with the byte counters and
+    hide whether a peer sends ``0A``, ``0D 0A`` or ``0D``; stripping it is the
+    display's decision, not the framer's.
+
+    A ``\\r\\n`` split across two chunks is held back until the next chunk
+    settles it. A partial line is buffered across chunks; ``flush`` emits it as
+    ``DATA`` (a trailing lone ``\\r`` counts as a terminator at flush time). A
+    line longer than ``max_line_bytes`` is force-split into ``DATA`` records
+    flagged ``truncated`` - bounded handling: no byte is lost and the framer can
+    never spin.
     """
 
     def __init__(
@@ -175,8 +181,7 @@ class LineFramer:
             pos, sep = found
             if self._holds_cr(pos, sep, final=final):
                 return records
-            records.append(self._take(pos, RecordKind.LINE, truncated=False))
-            self._take(len(sep), RecordKind.LINE, truncated=False)  # drop the separator
+            records.append(self._take(pos + len(sep), RecordKind.LINE, truncated=False))
 
     def _force_split(self) -> list[FramedRecord]:
         records: list[FramedRecord] = []

@@ -78,7 +78,7 @@ def test_full_record_stream_ingest_to_process_including_tx() -> None:
     # RX in two chunks: the second completes a half line.
     transport.queue_read(b"line1\nlin")
     transport.queue_read(b"e2\n")
-    wait_until(lambda: any(r.text == "line2" for r in env.listener.all_records()))
+    wait_until(lambda: any(r.text == "line2\n" for r in env.listener.all_records()))
 
     # TX travels verbatim.
     env.service.send(sid, b"ping")
@@ -100,8 +100,8 @@ def test_full_record_stream_ingest_to_process_including_tx() -> None:
     summaries = [(r.seq, r.direction, r.kind, r.data, r.text) for r in records]
     assert summaries == [
         (1, Direction.SYS, RecordKind.NOTICE, b"", records[0].text),
-        (2, Direction.RX, RecordKind.LINE, b"line1", "line1"),
-        (3, Direction.RX, RecordKind.LINE, b"line2", "line2"),
+        (2, Direction.RX, RecordKind.LINE, b"line1\n", "line1\n"),
+        (3, Direction.RX, RecordKind.LINE, b"line2\n", "line2\n"),
         (4, Direction.TX, RecordKind.DATA, b"ping", "ping"),
         (5, Direction.RX, RecordKind.DATA, b"resid", "resid"),
         (6, Direction.SYS, RecordKind.NOTICE, b"", records[5].text),
@@ -132,7 +132,7 @@ def test_full_stream_with_capture_written_in_stream_order() -> None:
                and s.state is SessionState.OPEN)
     transport = env.factory.transport_for(ENDPOINT)
     transport.queue_read(b"hello\n")
-    wait_until(lambda: any(r.text == "hello" for r in env.listener.all_records()))
+    wait_until(lambda: any(r.text == "hello\n" for r in env.listener.all_records()))
     env.service.send(sid, b"hi")
     wait_until(lambda: any(r.direction is Direction.TX for r in env.listener.all_records()))
     env.service.close_session(sid)
@@ -166,7 +166,7 @@ def test_device_lost_midstream_reports_and_stays_listed() -> None:
     records = env.listener.all_records()
     assert [(r.kind, r.text[:5]) for r in records] == [
         (RecordKind.NOTICE, records[0].text[:5]),
-        (RecordKind.LINE, "ok"),
+        (RecordKind.LINE, "ok\n"),
         (RecordKind.NOTICE, records[2].text[:5]),
     ]
     assert records[2].text.startswith("设备已断开")
@@ -177,3 +177,29 @@ def test_device_lost_midstream_reports_and_stays_listed() -> None:
     # The user closes the dead session like any other.
     env.service.close_session(sid)
     wait_until(lambda: env.service.session(sid) is None)
+
+
+def test_shown_bytes_equal_the_rx_counter_whatever_the_terminators() -> None:
+    """What the hex view can show (sum of record.data) is what the counters report."""
+    env = make_env(capture=False)
+    sid = env.service.open_session(SerialConfig(ENDPOINT))
+    wait_until(lambda: (s := env.service.session(sid)) is not None
+               and s.state is SessionState.OPEN)
+    transport = env.factory.transport_for(ENDPOINT)
+    wire = b"line1\r\nlin" b"e2\n" b"tail without terminator"
+    transport.queue_read(b"line1\r\nlin")
+    transport.queue_read(b"e2\n")
+    transport.queue_read(b"tail without terminator")
+    wait_until(lambda: env.service.session(sid).stats.rx_bytes == len(wire))
+    env.service.close_session(sid)  # the close flow drains the unterminated tail
+    wait_until(lambda: env.service.session(sid) is None)
+
+    rx = [r for r in env.listener.all_records() if r.direction is Direction.RX]
+    assert b"".join(r.data for r in rx) == wire
+    assert [(r.kind, r.data) for r in rx] == [
+        (RecordKind.LINE, b"line1\r\n"),
+        (RecordKind.LINE, b"line2\n"),
+        (RecordKind.DATA, b"tail without terminator"),
+    ]
+    final = env.listener.snapshots()[-1]
+    assert final.stats.rx_bytes == len(wire) == sum(r.length for r in rx)

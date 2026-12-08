@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from egt.tools.serial.domain.framing import (
@@ -50,25 +52,25 @@ class TestLineFramerSeparators:
         framer = LineFramer()
         records = framer.feed(b"hello\nworld\n", 100)
         assert kinds(records) == [RecordKind.LINE, RecordKind.LINE]
-        assert datas(records) == [b"hello", b"world"]  # separators are not part of data
+        assert datas(records) == [b"hello\n", b"world\n"]  # a record is its wire bytes
 
     def test_crlf_separator(self) -> None:
         framer = LineFramer()
         records = framer.feed(b"a\r\nb\r\n", 1)
-        assert datas(records) == [b"a", b"b"]
+        assert datas(records) == [b"a\r\n", b"b\r\n"]
 
     def test_cr_separator(self) -> None:
         framer = LineFramer()
         records = framer.feed(b"a\rb\rc\r", 1)
         # The trailing \r is held back (it may still grow into \r\n).
-        assert datas(records) == [b"a", b"b"]
+        assert datas(records) == [b"a\r", b"b\r"]
         assert framer.pending_bytes == 2
-        assert datas(framer.flush()) == [b"c"]
+        assert datas(framer.flush()) == [b"c\r"]
 
     def test_crlf_wins_over_cr_at_same_position(self) -> None:
         framer = LineFramer()
         records = framer.feed(b"a\r\n", 1)
-        assert datas(records) == [b"a"]
+        assert datas(records) == [b"a\r\n"]  # one \r\n, not \r plus a held \n
         assert framer.pending_bytes == 0
 
     def test_crlf_split_across_two_chunks_is_held_then_completed(self) -> None:
@@ -76,7 +78,7 @@ class TestLineFramerSeparators:
         assert framer.feed(b"ab\r", 10) == []  # \r may still grow into \r\n
         assert framer.pending_bytes == 3
         records = framer.feed(b"\ncd\n", 20)
-        assert datas(records) == [b"ab", b"cd"]
+        assert datas(records) == [b"ab\r\n", b"cd\n"]
 
 
 class TestLineFramerBuffering:
@@ -84,7 +86,7 @@ class TestLineFramerBuffering:
         framer = LineFramer()
         assert framer.feed(b"hel", 100) == []
         records = framer.feed(b"lo\n", 200)
-        assert datas(records) == [b"hello"]
+        assert datas(records) == [b"hello\n"]
         assert records[0].timestamp_ns == 100  # time of the FIRST byte, not the last chunk
 
     def test_flush_emits_residual_as_data_record(self) -> None:
@@ -102,7 +104,7 @@ class TestLineFramerBuffering:
         framer.feed(b"abc\r", 1)
         records = framer.flush()
         assert kinds(records) == [RecordKind.LINE]
-        assert datas(records) == [b"abc"]
+        assert datas(records) == [b"abc\r"]
 
     def test_empty_chunks_are_ignored(self) -> None:
         framer = LineFramer()
@@ -120,7 +122,7 @@ class TestLineFramerBuffering:
         framer = LineFramer()
         payload = bytes(range(256)).replace(b"\n", b"").replace(b"\r", b"") + b"\n"
         records = framer.feed(payload, 1)
-        assert records[0].data == payload[:-1]  # byte-faithful, separator stripped
+        assert records[0].data == payload  # byte-faithful, terminator included
 
 
 class TestLineFramerBounded:
@@ -138,7 +140,7 @@ class TestLineFramerBounded:
         framer = LineFramer(max_line_bytes=8)
         records = framer.feed(b"ab\n" + b"c" * 10, 1)
         assert kinds(records)[0] is RecordKind.LINE
-        assert datas(records)[0] == b"ab"
+        assert datas(records)[0] == b"ab\n"
         # The rest was force-split because it exceeds the cap without a separator.
         assert [r.kind for r in records[1:]] == [RecordKind.DATA]
         assert framer.pending_bytes == 2
@@ -149,7 +151,7 @@ class TestLineFramerBounded:
         # A *terminated* line is delivered whole (the cap bounds unterminated tails);
         # framing resumes normally afterwards.
         assert kinds(records) == [RecordKind.LINE, RecordKind.LINE]
-        assert datas(records) == [b"A" * 10, b"B"]
+        assert datas(records) == [b"A" * 10 + b"\n", b"B\n"]
         assert framer.pending_bytes == 0
 
     def test_feed_never_grows_the_buffer_past_the_cap_plus_remainder(self) -> None:
@@ -174,7 +176,7 @@ class TestLineFramerValidation:
     def test_custom_separators(self) -> None:
         framer = LineFramer(separators=(b";",))
         records = framer.feed(b"a;b;", 1)
-        assert datas(records) == [b"a", b"b"]
+        assert datas(records) == [b"a;", b"b;"]
 
 
 class TestDefaultsAndFactory:
@@ -191,3 +193,23 @@ class TestDefaultsAndFactory:
             create_framer("no-such-mode")  # type: ignore[arg-value]
         with pytest.raises(ValueError):
             create_framer(FramingMode("nope"))  # type: ignore[arg-value]
+
+
+class TestLineFramerConservation:
+    """The concatenated record data is the stream itself: nothing lost, nothing invented."""
+
+    def test_records_concatenate_back_to_the_stream(self) -> None:
+        rng = random.Random(20261208)
+        alphabet = [b"\n", b"\r\n", b"\r", b"a", b"\x00", b"\xff", b"ab"]
+        for _ in range(60):
+            stream = b"".join(rng.choice(alphabet) for _ in range(rng.randint(0, 160)))
+            framer = LineFramer(max_line_bytes=rng.choice([1, 4, 16, 64]))
+            pieces: list[bytes] = []
+            pos = 0
+            while pos < len(stream):
+                step = rng.randint(1, 7)  # terminators are split across chunks at will
+                pieces += [r.data for r in framer.feed(stream[pos : pos + step], pos)]
+                pos += step
+            pieces += [r.data for r in framer.flush()]
+            assert b"".join(pieces) == stream
+            assert framer.pending_bytes == 0

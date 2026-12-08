@@ -141,7 +141,7 @@ SerialSessionService(
 
 | 缓冲 / 队列 | 上限 | 超限行为 |
 | --- | --- | --- |
-| LineFramer 行缓冲 | `max_line_bytes`（默认 4096） | 无行结束符的超长残余强制切成 `DATA`（`truncated=True`），字节不丢、不死循环；带结束符的完整行按行交付（上限只约束无结束符的尾部） |
+| LineFramer 行缓冲 | `max_line_bytes`（默认 4096） | 无行结束符的超长残余强制切成 `DATA`（`truncated=True`），字节不丢、不死循环；带结束符的完整行按行交付，记录含行结束符即线上字节（上限只约束无结束符的尾部） |
 | 发送载荷 | 1 MiB / 次 | `send()` 同步抛 `ConfigError` |
 | 命令队列 | 无界 | 命令是人机操作速率的小对象，不设界；`shutdown` 带超时 join，线程为 daemon |
 | 统计 / 速率 | `RateMeter` 滑窗（默认 1 s） | 窗口外样本懒丢弃，空闲读数归 0 |
@@ -161,4 +161,4 @@ SerialSessionService(
 4. 测试要求与 `test_framing.py` 一致：跨块拼接、flush、超长有界、二进制保真。
 
 现有的 `LineFramer`（`\n` / `\r\n` / `\r`，`\r\n` 跨块保持，flush 时孤立 `\r`
-视为行结束）与 `ChunkFramer`（一块 = 一条 DATA）即按此模型实现，可直接作为模板。
+视为行结束；**记录的 `data` 含行结束符**，拼接所有记录即还原原始字节流，去掉行尾由 TEXT 显示决定）与 `ChunkFramer`（一块 = 一条 DATA）即按此模型实现，可直接作为模板。

@@ -6,6 +6,7 @@ import pytest
 
 from egt.tools.serial.application.pipeline import StreamPipeline
 from egt.tools.serial.domain.errors import ConfigError
+from egt.tools.serial.domain.framing import DEFAULT_MAX_LINE_BYTES
 from egt.tools.serial.domain.stream import DataChunk, Direction, FramingMode, RecordKind
 
 SID = "sess01"
@@ -28,7 +29,7 @@ class TestSequencing:
         pipeline = make()
         records = pipeline.feed(rx(b"a\nb\nc\n", 100))
         assert [r.seq for r in records] == [1, 2, 3]
-        assert [r.text for r in records] == ["a", "b", "c"]
+        assert [r.text for r in records] == ["a\n", "b\n", "c\n"]
 
     def test_seq_is_strict_across_directions_and_notices(self) -> None:
         pipeline = make(FramingMode.CHUNK)
@@ -67,7 +68,7 @@ class TestLineMode:
         pipeline = make()
         assert pipeline.feed(rx(b"par", 10)) == []
         records = pipeline.feed(rx(b"tial\n", 20))
-        assert [r.text for r in records] == ["partial"]
+        assert [r.text for r in records] == ["partial\n"]
         assert records[0].timestamp_ns == 10
 
     def test_flush_drains_residual_as_data(self) -> None:
@@ -113,14 +114,14 @@ class TestEncoding:
     def test_decodes_with_session_encoding(self) -> None:
         pipeline = make(encoding="gbk")
         (record,) = pipeline.feed(rx("温度".encode("gbk") + b"\n", 1))
-        assert record.text == "温度"
+        assert record.text == "温度\n"
 
     def test_switch_encoding_applies_to_subsequent_records(self) -> None:
         pipeline = make(encoding="utf-8")
         pipeline.set_encoding("gbk")
         assert pipeline.encoding == "gbk"
         (record,) = pipeline.feed(rx("温度".encode("gbk") + b"\n", 1))
-        assert record.text == "温度"
+        assert record.text == "温度\n"
 
     def test_user_spelling_is_kept_lowercase(self) -> None:
         pipeline = make(encoding="UTF-8")
@@ -141,7 +142,7 @@ class TestEncoding:
     def test_undecodable_bytes_become_replacement_characters(self) -> None:
         pipeline = make(encoding="utf-8")
         (record,) = pipeline.feed(rx(b"\xff\n", 1))
-        assert record.text == "\ufffd"
+        assert record.text == "\ufffd\n"
 
 
 class TestNotices:
@@ -160,3 +161,15 @@ class TestNotices:
         pipeline.make_notice("一", 1)
         (record,) = pipeline.feed(rx(b"x\n", 2))
         assert record.seq == 2
+
+
+class TestTruncationFlag:
+    def test_forced_split_reaches_the_record_and_normal_records_stay_clean(self) -> None:
+        pipeline = make(FramingMode.LINE)
+        records = pipeline.feed(rx(b"x" * (DEFAULT_MAX_LINE_BYTES * 2 + 3), 1))
+        assert [r.kind for r in records] == [RecordKind.DATA, RecordKind.DATA]
+        assert all(r.truncated for r in records)  # the display must be able to say so
+        assert pipeline.pending_bytes == 3
+        tail = pipeline.flush()
+        assert [r.data for r in tail] == [b"x" * 3]
+        assert not any(r.truncated for r in tail)  # an idle flush is not a forced split

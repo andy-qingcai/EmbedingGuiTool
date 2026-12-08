@@ -58,9 +58,13 @@ class StreamRecord:
     """A display-agnostic unit of a session's stream.
 
     ``seq`` is a per-session counter assigned by the processing stage: strictly
-    increasing, gap-free unless records were dropped downstream. ``text`` is
-    ``data`` decoded with the session encoding (undecodable bytes become U+FFFD)
-    or, for notices, the message itself.
+    increasing, gap-free unless records were dropped downstream. ``data`` is
+    exactly the bytes the record covers on the wire - a ``LINE`` record
+    includes its terminator - so a hex dump always agrees with the byte
+    counters. ``text`` is ``data`` decoded with the session encoding
+    (undecodable bytes become U+FFFD) or, for notices, the message itself.
+    ``truncated`` marks a record the framer had to cut short (an over-long line
+    without a separator); the display must say so.
     """
 
     seq: int
@@ -70,6 +74,7 @@ class StreamRecord:
     kind: RecordKind
     data: bytes
     text: str
+    truncated: bool = False
 
     @property
     def length(self) -> int:

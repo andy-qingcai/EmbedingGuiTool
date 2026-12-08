@@ -344,7 +344,7 @@ class TestProcessingOptions:
         wait_until(lambda: (s := harness.service.session(sid)) is not None
                    and s.encoding == "gbk")
         harness.transport("loop://enc").queue_read("温度".encode("gbk") + b"\n")
-        wait_until(lambda: any(r.text == "温度" for r in harness.listener.all_records()))
+        wait_until(lambda: any(r.text == "温度\n" for r in harness.listener.all_records()))
 
     def test_set_encoding_unknown_codec_raises_synchronously(self) -> None:
         harness = make_service()
@@ -410,7 +410,7 @@ class TestCapture:
         wait_until(lambda: b"hello\n" in sink.chunks and b"echo" in sink.chunks)
         kinds = [r.kind for r in sink.records]
         assert RecordKind.NOTICE in kinds  # notices are captured too
-        assert any(r.text == "hello" for r in sink.records)
+        assert any(r.text == "hello\n" for r in sink.records)
         wait_until(
             lambda: (s := harness.service.session(sid)) is not None
             and s.capture is not None
@@ -434,7 +434,7 @@ class TestCapture:
         # Data keeps flowing after capture stopped, uncaptured.
         before = len(store.sinks[sid].chunks)
         harness.transport("loop://cap4").queue_read(b"late\n")
-        wait_until(lambda: any(r.text == "late" for r in harness.listener.all_records()))
+        wait_until(lambda: any(r.text == "late\n" for r in harness.listener.all_records()))
         assert len(store.sinks[sid].chunks) == before
 
     def test_capture_write_failure_does_not_touch_the_session(self) -> None:
@@ -453,7 +453,7 @@ class TestCapture:
                    if r.kind is RecordKind.NOTICE)
         # The session keeps processing data afterwards.
         harness.transport("loop://cap5").queue_read(b"def\n")
-        wait_until(lambda: any(r.text == "def" for r in harness.listener.all_records()))
+        wait_until(lambda: any(r.text == "def\n" for r in harness.listener.all_records()))
         assert harness.service.session(sid).state is SessionState.OPEN
 
     def test_capture_store_create_failure_on_runtime_set_capture(self) -> None:
@@ -490,7 +490,7 @@ class TestListeners:
         sid = open_ok(harness, "loop://iso")  # listeners already ran and raised
         assert bad.calls >= 1
         harness.transport("loop://iso").queue_read(b"still\n")
-        wait_until(lambda: any(r.text == "still" for r in harness.listener.all_records()))
+        wait_until(lambda: any(r.text == "still\n" for r in harness.listener.all_records()))
         assert harness.service.session(sid).state is SessionState.OPEN
 
     def test_unsubscribe_stops_delivery(self) -> None:
@@ -523,8 +523,8 @@ class TestConcurrency:
             mine = [r for r in records if r.session_id == sid]
             rx = [r for r in mine if r.direction is Direction.RX]
             tx = [r for r in mine if r.direction is Direction.TX]
-            assert len(rx) == 1 and rx[0].data == b"line-%s" % marker  # separator stripped
-            assert rx[0].text == f"line-{marker.decode()}"
+            assert len(rx) == 1 and rx[0].data == b"line-%s\n" % marker  # wire bytes
+            assert rx[0].text == f"line-{marker.decode()}\n"
             assert len(tx) == 1 and tx[0].data == b"out-%s" % marker
             # Sequences are per-session, gap-free and include the open notice.
             seqs = sorted(r.seq for r in mine)

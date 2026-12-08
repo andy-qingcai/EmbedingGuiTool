@@ -74,13 +74,16 @@ class StreamPipeline:
             return []
         if chunk.direction is Direction.RX:
             framed: Sequence[FramedRecord] = self._framer.feed(chunk.data, chunk.timestamp_ns)
-            return [self._record(f.kind, f.data, f.timestamp_ns, Direction.RX) for f in framed]
+            return [
+                self._record(f.kind, f.data, f.timestamp_ns, Direction.RX, truncated=f.truncated)
+                for f in framed
+            ]
         return [self._record(RecordKind.DATA, chunk.data, chunk.timestamp_ns, Direction.TX)]
 
     def flush(self) -> list[StreamRecord]:
         """Idle refresh: drain the framer's partial tail so no byte waits forever."""
         return [
-            self._record(f.kind, f.data, f.timestamp_ns, Direction.RX)
+            self._record(f.kind, f.data, f.timestamp_ns, Direction.RX, truncated=f.truncated)
             for f in self._framer.flush()
         ]
 
@@ -120,6 +123,7 @@ class StreamPipeline:
         direction: Direction,
         *,
         text: str | None = None,
+        truncated: bool = False,
     ) -> StreamRecord:
         payload = bytes(data)
         if text is None:
@@ -132,6 +136,7 @@ class StreamPipeline:
             kind=kind,
             data=payload,
             text=text,
+            truncated=truncated,
         )
         self._next_seq += 1
         return record

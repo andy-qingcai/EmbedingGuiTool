@@ -9,6 +9,7 @@ import pytest
 
 from egt.tools.serial.domain.stream import Direction, RecordKind, StreamRecord
 from egt.tools.serial.presentation.formatters import (
+    TRUNCATED_MARKER,
     DisplayMode,
     FormatOptions,
     MixedFormatter,
@@ -34,6 +35,7 @@ def record(
     text: str | None = None,
     ts_ns: int = FIXED_TS_NS,
     seq: int = 1,
+    truncated: bool = False,
 ) -> StreamRecord:
     return StreamRecord(
         seq=seq,
@@ -43,6 +45,7 @@ def record(
         kind=kind,
         data=data,
         text=text if text is not None else data.decode("utf-8", errors="replace"),
+        truncated=truncated,
     )
 
 
@@ -198,3 +201,59 @@ class TestCreateFormatter:
     def test_unknown_mode_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="unknown display mode"):
             create_formatter("nope", FormatOptions())  # type: ignore[arg-type]
+
+
+class TestLineTerminators:
+    """A LINE record carries its terminator; whether to show it is the view's call."""
+
+    @pytest.mark.parametrize("terminator", [b"\n", b"\r\n", b"\r"])
+    def test_text_view_drops_exactly_one_trailing_terminator(self, terminator: bytes) -> None:
+        data = b"hello" + terminator
+        lines = TextFormatter(FormatOptions(show_timestamp=False)).format(
+            record(data=data, kind=RecordKind.LINE, text=data.decode())
+        )
+        assert lines == ["RX hello"]
+
+    @pytest.mark.parametrize("mode", [DisplayMode.HEX, DisplayMode.MIXED])
+    def test_hex_views_show_the_terminator_and_count_it(self, mode: DisplayMode) -> None:
+        # \r\n vs \n vs \r is exactly what a serial user looks for in a hex view.
+        data = b"hi\r\n"
+        lines = create_formatter(mode, FormatOptions(show_timestamp=False)).format(
+            record(data=data, kind=RecordKind.LINE, text=data.decode())
+        )
+        assert lines[0].endswith("RX 4 字节")
+        assert "68 69 0D 0A" in lines[1]
+
+    def test_data_record_with_trailing_newline_opens_no_empty_line(self) -> None:
+        lines = TextFormatter(FormatOptions(show_timestamp=False)).format(
+            record(data=b"a\nb\n", text="a\nb\n")
+        )
+        assert lines == ["RX a", "RX b"]  # no dangling bare "RX" line
+
+    def test_data_record_keeps_its_inner_blank_lines(self) -> None:
+        lines = TextFormatter(FormatOptions(show_timestamp=False)).format(
+            record(data=b"a\n\nb", text="a\n\nb")
+        )
+        assert lines == ["RX a", "RX", "RX b"]
+
+
+class TestTruncationMarker:
+    """A forced split must never look like a natural record boundary."""
+
+    @pytest.mark.parametrize("mode", list(DisplayMode))
+    def test_every_mode_marks_a_truncated_record(self, mode: DisplayMode) -> None:
+        cut = record(data=b"x" * 8, kind=RecordKind.DATA, truncated=True)
+        lines = create_formatter(mode, FormatOptions(show_timestamp=False)).format(cut)
+        assert sum(TRUNCATED_MARKER in line for line in lines) == 1
+
+    def test_truncated_text_record_with_no_prefix_still_shows_the_marker(self) -> None:
+        cut = record(data=b"x" * 8, truncated=True)
+        lines = TextFormatter(FormatOptions(show_timestamp=False, show_direction=False)).format(
+            cut
+        )
+        assert lines == ["x" * 8 + TRUNCATED_MARKER]
+
+    @pytest.mark.parametrize("mode", list(DisplayMode))
+    def test_normal_records_carry_no_marker(self, mode: DisplayMode) -> None:
+        lines = create_formatter(mode, FormatOptions()).format(record())
+        assert not any(TRUNCATED_MARKER in line for line in lines)
