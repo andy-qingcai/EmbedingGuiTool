@@ -8,6 +8,7 @@ import pytest
 
 from egt.platform.presentation.api import PaneArea
 from egt.tools.ppk2.application.dtos import ProbeState
+from egt.tools.ppk2.domain.model import InvalidSessionState, MeasurementMode
 from egt.tools.ppk2.presentation.module import PANE_ID, PANE_TITLE, Ppk2ToolModule
 from egt.tools.ppk2.presentation.view import Ppk2ToolPane
 from tests.gui.ppk2.fake_api import FakePpk2Api, make_batch, make_identity, make_snapshot
@@ -168,3 +169,103 @@ class TestDeactivation:
         module.activate(fresh_host)
         assert fresh_host.has_pane(PANE_ID)
         assert api.listener_count() == 1
+
+
+class _YesNo:
+    """An injectable confirmer that records the question and answers fixed."""
+
+    def __init__(self, result: bool) -> None:
+        self.result = result
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, title: str, message: str) -> bool:
+        self.calls.append((title, message))
+        return self.result
+
+
+class TestLeavingAPoweredProbe:
+    """Closing the tool ends the connection, and that does not cut the supply."""
+
+    PORT = "/dev/cu.usbmodemPPK2"
+
+    def _powered(self, api: FakePpk2Api) -> None:
+        api.connect(self.PORT)
+        api.set_mode(MeasurementMode.SOURCE)
+        api.set_source_voltage(3000)
+        api.set_dut_power(True, confirmed=True)
+
+    def test_closing_while_powered_asks_whether_to_power_off_first(
+        self, qtbot, api, host
+    ) -> None:
+        confirmer = _YesNo(result=True)
+        module = Ppk2ToolModule(api, confirmer=confirmer)
+        module.activate(host)
+        self._powered(api)
+
+        module.deactivate()
+
+        assert len(confirmer.calls) == 1
+        title, message = confirmer.calls[0]
+        assert title == "关闭 PPK2 工具确认"
+        assert self.PORT in message and "3000 mV" in message and "不会切断" in message
+        assert [name for name, _args, _kwargs in api.commands[-2:]] == [
+            "set_dut_power",
+            "disconnect",
+        ]
+        assert api.command_names("set_dut_power")[-1] == ((False,), {"confirmed": False})
+
+    def test_keeping_the_supply_just_disconnects(self, qtbot, api, host) -> None:
+        confirmer = _YesNo(result=False)
+        module = Ppk2ToolModule(api, confirmer=confirmer)
+        module.activate(host)
+        self._powered(api)
+        before = len(api.command_names("set_dut_power"))
+
+        module.deactivate()
+
+        assert len(confirmer.calls) == 1
+        assert len(api.command_names("set_dut_power")) == before  # no power command sent
+        assert api.command_names("disconnect") == [((), {})]
+
+    def test_closing_while_unpowered_asks_nothing(self, qtbot, api, host) -> None:
+        confirmer = _YesNo(result=True)
+        module = Ppk2ToolModule(api, confirmer=confirmer)
+        module.activate(host)
+        api.connect(self.PORT)
+
+        module.deactivate()
+
+        assert confirmer.calls == []
+        assert api.command_names("disconnect") == [((), {})]
+
+    def test_ampere_mode_is_described_as_powered_not_as_a_voltage(
+        self, qtbot, api, host
+    ) -> None:
+        """In ampere mode the PPK2 does not feed the DUT: there is no voltage to name."""
+        confirmer = _YesNo(result=False)
+        module = Ppk2ToolModule(api, confirmer=confirmer)
+        module.activate(host)
+        api.connect(self.PORT)
+        api.set_dut_power(True, confirmed=True)
+
+        module.deactivate()
+
+        [(title, message)] = confirmer.calls
+        assert title == "关闭 PPK2 工具确认"
+        assert "接通状态" in message and "mV" not in message
+
+    def test_a_power_off_that_cannot_be_queued_is_reported_and_the_tool_still_leaves(
+        self, qtbot, api, host
+    ) -> None:
+        """Deactivation must finish: no hidden live connection is left behind."""
+        confirmer = _YesNo(result=True)
+        module = Ppk2ToolModule(api, confirmer=confirmer)
+        module.activate(host)
+        self._powered(api)
+        api.fail_next_command = InvalidSessionState("probe is gone")
+
+        module.deactivate()
+
+        assert api.command_names("disconnect") == [((), {})]
+        assert any("仍带电" in message for message, _detail in host.errors)
+

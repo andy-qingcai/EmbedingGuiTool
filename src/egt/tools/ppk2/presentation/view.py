@@ -62,7 +62,7 @@ _STATE_COLORS = {
 _RANGE_AUTO = None  # combo userData for "自动"
 
 
-def _default_confirmer(title: str, message: str) -> bool:
+def default_confirmer(title: str, message: str) -> bool:
     """The production confirmation: a modal question (never used in tests)."""
     answer = QMessageBox.question(
         None,
@@ -90,7 +90,7 @@ class Ppk2ToolPane(QWidget):
     ) -> None:
         super().__init__(parent)
         self._api = api
-        self._confirmer: Confirmer = confirmer or _default_confirmer
+        self._confirmer: Confirmer = confirmer or default_confirmer
         self._snapshot: ProbeSnapshot | None = None
         self._last_selected_port: str | None = None
         self._envelope = EnvelopeBuffer()

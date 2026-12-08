@@ -20,7 +20,7 @@ from egt.platform.presentation.api import PaneArea, PaneSpec, ToolHost, ToolModu
 from egt.tools.ppk2.application.dtos import ProbeSnapshot, SampleBatch
 from egt.tools.ppk2.application.facade import Ppk2Api, Unsubscribe
 from egt.tools.ppk2.presentation.bridge import ProbeBridge
-from egt.tools.ppk2.presentation.view import Confirmer, Ppk2ToolPane
+from egt.tools.ppk2.presentation.view import Confirmer, Ppk2ToolPane, default_confirmer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -102,14 +102,47 @@ class Ppk2ToolModule(ToolModule):
         if self._pane is not None:
             self._pane.deleteLater()
             self._pane = None
-        host = self._host
-        if host is not None:
-            try:
-                self._api.disconnect()
-            except Exception as exc:  # noqa: BLE001 - deactivate must always finish
-                _LOGGER.exception("PPK2: disconnect on deactivation failed")
-                host.report_error(f"断开 PPK2 失败：{exc}")
+        self._leave_probe(self._host)
         self._host = None
+
+    def _leave_probe(self, host: ToolHost | None) -> None:
+        """Disconnect; closing the tool must not silently leave the DUT powered.
+
+        Closing the pane (or the whole workbench) ends the connection, and that
+        does not cut the PPK2's output - so while DUT power is on, the user is
+        asked whether to power off first, exactly as the pane's own disconnect
+        button asks. Deactivation must always finish: a failed power-off is
+        reported and the disconnect still happens (the snapshot keeps saying
+        the supply may persist).
+        """
+        if host is None:
+            return
+        try:
+            snapshot = self._api.snapshot()
+            if snapshot.dut_power:
+                self._power_off_before_leaving(snapshot)
+        except Exception as exc:  # noqa: BLE001 - reported, then the disconnect goes on
+            _LOGGER.exception("PPK2: power-off before leaving failed")
+            host.report_error("断电命令未能排队（被测设备可能仍带电）", str(exc))
+        try:
+            self._api.disconnect()
+        except Exception as exc:  # noqa: BLE001 - deactivate must always finish
+            _LOGGER.exception("PPK2: disconnect on deactivation failed")
+            host.report_error(f"断开 PPK2 失败：{exc}")
+
+    def _power_off_before_leaving(self, snapshot: ProbeSnapshot) -> None:
+        supply = (
+            f"正在向被测设备输出 {snapshot.source_mv} mV"
+            if snapshot.source_mv is not None
+            else "的 DUT 供电处于接通状态"
+        )
+        power_off_first = (self._confirmer or default_confirmer)(
+            "关闭 PPK2 工具确认",
+            f"PPK2（端口 {snapshot.port or '未知端口'}）{supply}，"
+            "关闭工具不会切断这路供电。\n是否先给被测设备断电？（选「No」= 保持供电）",
+        )
+        if power_off_first:
+            self._api.set_dut_power(False)
 
     # ---- pane lifecycle -----------------------------------------------------------------
 
