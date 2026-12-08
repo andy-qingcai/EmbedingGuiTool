@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from pathlib import Path
 
 from egt.shared.clock import Clock, SystemClock
@@ -42,6 +41,8 @@ from egt.tools.ppk2.application.messages import (
     power_off_unconfirmed,
     resistor_range_invalid,
     service_closed,
+    shutdown_capture_unfinished,
+    shutdown_worker_busy,
     source_voltage_needs_confirmation,
     source_voltage_required,
     stop_wrong_state,
@@ -122,6 +123,7 @@ class Ppk2Service:
             publish_state=self._publish_state,
             publish_stats=self._publish_stats,
             on_power_command_sent=self._on_power_command_sent,
+            on_closed=self._on_closed,
         )
         self._runner = ProbeRunner(
             gateway,
@@ -177,22 +179,7 @@ class Ppk2Service:
                 ProbeState.CONNECTED,
                 ProbeState.STREAMING,
             )
-            if self._dut_power or self._power_off_pending:
-                # Closing the port does not cut the supply. Provisional while a
-                # power-off is still queued: its confirmation clears this, its
-                # failure keeps it (and is reported).
-                self._dut_power_may_persist = True
-            self._state = ProbeState.DISCONNECTED
-            self._port = None
-            self._pending_port = None
-            self._identity = None
-            self._mode = None
-            self._source_mv = None
-            self._dut_power = False
-            self._resistor_range = None
-            self._spike_filtering = True
-            self._vdd_mv = DEFAULT_VDD_MV
-            self._capture_path = None
+            self._forget_session_locked(keep_capture_path=False)
             snapshot = self._build_snapshot()
         self._dispatch_snapshot(snapshot)
         if needs_close:
@@ -306,17 +293,31 @@ class Ppk2Service:
 
         return _unsubscribe
 
-    def shutdown(self, timeout_s: float = 3.0) -> None:
-        """Stop measuring, close the probe, join the worker. Idempotent."""
+    def shutdown(self, timeout_s: float = 3.0, *, finalize_timeout_s: float = 600.0) -> None:
+        """Stop measuring (writing the capture's npz), close the probe, join the worker.
+
+        Idempotent. ``timeout_s`` bounds the whole wait while no capture is
+        live. While one is - the worker still has to write its npz, local work
+        that grows with the measurement (about 10 ms per second captured) - the
+        wait is extended by ``finalize_timeout_s``, so a long capture is not
+        cut off by the application quitting. A worker that outlives its budget
+        stays alive as a daemon thread (honesty over fake success: the snapshot
+        keeps saying what is still true) and the log says which case it was.
+        """
         with self._lock:
             first_call = not self._shut_down
             self._shut_down = True
         if first_call:
             self._runner.enqueue_close()
-        deadline = time.monotonic() + max(timeout_s, 0.0)
-        self._runner.join(max(deadline - time.monotonic(), 0.0))
-        # A worker that missed the deadline stays alive as a daemon thread
-        # (honesty over fake success); it dies with the process.
+        budget = max(timeout_s, 0.0)
+        capture_live = self._runner.capture_active
+        if capture_live:
+            budget += max(finalize_timeout_s, 0.0)
+        if not self._runner.join(budget):
+            if capture_live:
+                _LOG.warning(shutdown_capture_unfinished(budget))
+            else:
+                _LOG.warning(shutdown_worker_busy(budget))
 
     # ---- worker-thread hooks (outcome handling; the lock is taken here) --------
 
@@ -393,6 +394,18 @@ class Ppk2Service:
             snapshot = self._build_snapshot()
         self._dispatch_snapshot(snapshot)
 
+    def _on_closed(self) -> None:
+        """The worker closed the gateway and is exiting: the session is over.
+
+        The capture path is kept - after ``shutdown`` it is the only place the
+        finished npz is reported - and so is ``dut_power_may_persist``: closing
+        the port never cut the PPK2's output.
+        """
+        with self._lock:
+            self._forget_session_locked(keep_capture_path=True)
+            snapshot = self._build_snapshot()
+        self._dispatch_snapshot(snapshot)
+
     def _publish_state(self) -> None:
         with self._lock:
             snapshot = self._build_snapshot()
@@ -431,6 +444,29 @@ class Ppk2Service:
     def _require_running(self) -> None:
         if self._shut_down:
             raise RuntimeError(service_closed())
+
+    def _forget_session_locked(self, *, keep_capture_path: bool) -> None:
+        """Drop the session (the port is closing or closed); hold the supply knowledge.
+
+        Closing the port does not cut the supply, so while DUT power is on -
+        or a power-off is merely queued - nothing confirms the DUT is unpowered
+        and later snapshots say so. The confirmation clears it, a failure keeps
+        it (and is reported).
+        """
+        if self._dut_power or self._power_off_pending:
+            self._dut_power_may_persist = True
+        self._state = ProbeState.DISCONNECTED
+        self._port = None
+        self._pending_port = None
+        self._identity = None
+        self._mode = None
+        self._source_mv = None
+        self._dut_power = False
+        self._resistor_range = None
+        self._spike_filtering = True
+        self._vdd_mv = DEFAULT_VDD_MV
+        if not keep_capture_path:
+            self._capture_path = None
 
     def _require_connected(self, action: str) -> None:
         if self._state is not ProbeState.CONNECTED:

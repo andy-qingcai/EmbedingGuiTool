@@ -112,5 +112,13 @@ class Ppk2Api(Protocol):
 
     def subscribe(self, listener: ProbeListener) -> Unsubscribe: ...
 
-    def shutdown(self, timeout_s: float = 3.0) -> None:
-        """Stop measuring, disconnect and join the worker. Idempotent."""
+    def shutdown(self, timeout_s: float = 3.0, *, finalize_timeout_s: float = 600.0) -> None:
+        """Stop measuring (writing the capture's npz), close the probe, join the worker.
+
+        Idempotent; safe to call again. ``timeout_s`` bounds the wait while no
+        capture is live. While one is, the worker still has to write its npz -
+        about 10 ms per second captured - and the wait is extended by
+        ``finalize_timeout_s`` so that quitting does not cut a long capture off.
+        A worker that outlives its budget stays alive as a daemon thread and
+        the snapshot keeps saying what is still true.
+        """

@@ -8,10 +8,13 @@ the mock produces 100 kSa/s = 400 kB/s like the real PPK2.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
+from egt.tools.ppk2.application.dtos import ProbeState
 from egt.tools.ppk2.application.ports import GatewayError, GatewayErrorKind
+from egt.tools.ppk2.application.service import Ppk2Service
 from egt.tools.ppk2.domain.model import (
     MeasurementMode,
     SourceVoltage,
@@ -25,6 +28,8 @@ from egt.tools.ppk2.infrastructure.mock_device import (
     MockPortFactory,
     mock_candidate_ports,
 )
+from egt.tools.ppk2.infrastructure.npz_capture import NpzCaptureRepository, read_capture
+from tests.support.fake_probe import wait_until
 
 
 @pytest.fixture()
@@ -154,3 +159,33 @@ def test_commands_drive_the_mock_device_state(
 
     gateway.close()
     assert b"\x20" not in b"".join(mocks[MOCK_PORT_A].written)  # never RESET
+
+
+# ---------------------------------------------------------------- quit path
+
+
+def test_shutdown_while_streaming_still_lands_the_npz(tmp_path: Path) -> None:
+    """The application quits through ``shutdown``: a measurement still running
+    is stopped and written out through the real gateway and repository, not
+    abandoned with the port open and the spool unpromoted."""
+    gateway = Ppk2Gateway(factory=MockPortFactory.default_pair(), candidates=mock_candidate_ports)
+    service = Ppk2Service(gateway, NpzCaptureRepository(tmp_path / "sessions"))
+    try:
+        service.connect(MOCK_PORT_A)
+        wait_until(lambda: service.snapshot().state is ProbeState.CONNECTED, 3.0)
+        service.set_mode(MeasurementMode.AMPERE)
+        service.start_measurement()
+        wait_until(lambda: service.snapshot().stats.n_samples >= 20_000, 3.0)
+        service.shutdown()
+    finally:
+        service.shutdown(1.0, finalize_timeout_s=5.0)
+    final = service.snapshot()
+    assert final.state is ProbeState.DISCONNECTED
+    assert final.capture_active is False
+    assert gateway.is_connected is False
+    assert final.capture_path is not None and final.capture_path.exists()
+    meta, currents, logic = read_capture(final.capture_path)
+    assert len(currents) == len(logic) == meta.n_samples
+    assert meta.n_samples >= 20_000
+    assert meta.sample_rate > 0
+    assert list(tmp_path.glob("sessions/ppk2_*/*.ppk2spool")) == []  # promoted, not left behind

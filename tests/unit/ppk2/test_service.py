@@ -8,8 +8,10 @@ no worker thread leaks between tests.
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
+import time
 from dataclasses import dataclass
 
 import pytest
@@ -46,7 +48,8 @@ def _join_workers_after_each_test() -> None:
     yield
     while _ACTIVE_SERVICES:
         service = _ACTIVE_SERVICES.pop()
-        service.shutdown(2.0)
+        # A short npz budget too: a test that parked ``finalize`` must not hang the teardown.
+        service.shutdown(2.0, finalize_timeout_s=2.0)
 
 
 @dataclass
@@ -194,6 +197,128 @@ class TestConnection:
         env.listener.wait_for_state(ProbeState.DISCONNECTED, 2.0)
         env.service.connect(PORT)
         env.listener.wait_for_state(ProbeState.CONNECTED, 2.0)
+
+
+class TestShutdownWhileLive:
+    """``shutdown`` promises "stop measuring, close the probe" from every state.
+
+    It is the application's quit path. A measurement still streaming when it
+    runs is the one that loses its npz if the worker simply walks out: the
+    spool stays unpromoted, the port stays open and the device keeps streaming.
+    """
+
+    def _measure(self, env: Env, samples: int = 4) -> None:
+        wait_connected(env)
+        env.service.set_mode(MeasurementMode.AMPERE)
+        env.service.start_measurement()
+        env.listener.wait_for_state(ProbeState.STREAMING, 2.0)
+        script_and_wait_samples(env, encode_stream(list(range(100, 100 + samples))), samples)
+
+    def test_shutdown_while_measuring_finalises_the_capture_and_closes_the_probe(self) -> None:
+        env = make_env()
+        self._measure(env)
+        env.service.shutdown(2.0)
+        writer = env.repo.last_writer
+        assert writer is not None
+        assert writer.finalize_calls == 1 and writer.abort_calls == 0
+        assert env.gateway.stop_stream_calls == 1
+        assert env.gateway.close_calls == 1
+        assert env.gateway.is_connected is False
+        final = env.service.snapshot()
+        assert final.state is ProbeState.DISCONNECTED
+        assert final.capture_active is False
+        assert final.port is None and final.identity is None
+        assert final.stats.n_samples == 4
+        # the measurement's deliverable is still reported to whoever asks after the fact
+        assert final.capture_path == writer.finalized_path
+
+    def test_the_final_state_reaches_the_listeners(self) -> None:
+        env = make_env()
+        self._measure(env)
+        env.service.shutdown(2.0)
+        assert env.listener.states()[-1] == "disconnected"
+        assert env.listener.latest_snapshot().capture_path is not None
+
+    def test_shutdown_while_connected_closes_the_probe_and_forgets_the_session(self) -> None:
+        env = make_env()
+        wait_connected(env)
+        env.service.set_mode(MeasurementMode.AMPERE)
+        env.service.shutdown(2.0)
+        assert env.gateway.close_calls == 1 and env.gateway.is_connected is False
+        final = env.service.snapshot()
+        assert final.state is ProbeState.DISCONNECTED
+        assert final.port is None and final.identity is None and final.mode is None
+
+    def test_shutdown_keeps_saying_the_supply_may_persist(self) -> None:
+        env = make_env()
+        wait_connected(env)
+        env.service.set_dut_power(True, confirmed=True)
+        wait_command(env, "set_dut_power", [True])
+        env.service.shutdown(2.0)
+        final = env.service.snapshot()
+        assert final.state is ProbeState.DISCONNECTED
+        assert final.dut_power is False
+        assert final.dut_power_may_persist is True  # closing the port never cut the output
+
+    def test_shutdown_waits_for_a_long_capture_to_be_written(self) -> None:
+        env = make_env()
+        self._measure(env)
+        writer = env.repo.last_writer
+        assert writer is not None
+        gate = threading.Event()
+        writer.finalize_gate = gate
+        done = threading.Event()
+
+        def quit_application() -> None:
+            env.service.shutdown(0.2)
+            done.set()
+
+        threading.Thread(target=quit_application, daemon=True).start()
+        wait_until(lambda: writer.finalize_calls == 1, 2.0)  # the worker is inside finalize
+        assert not done.wait(0.6)  # well past the 0.2 s timeout: the npz write is awaited
+        gate.set()
+        assert done.wait(2.0)
+        assert env.service.snapshot().capture_path == writer.finalized_path
+
+    def test_shutdown_gives_up_on_a_capture_that_never_finishes_writing(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        env = make_env()
+        self._measure(env)
+        writer = env.repo.last_writer
+        assert writer is not None
+        gate = threading.Event()
+        writer.finalize_gate = gate
+        try:
+            with caplog.at_level(logging.WARNING, logger="egt.tools.ppk2"):
+                env.service.shutdown(0.2, finalize_timeout_s=0.2)
+            # Honest: the npz was not written, the snapshot does not pretend it
+            # was, and the log says so.
+            stuck = env.service.snapshot()
+            assert stuck.capture_path is None
+            assert stuck.capture_active is True
+            assert "未完结" in " ".join(record.getMessage() for record in caplog.records)
+        finally:
+            gate.set()
+            env.service._runner.join(2.0)
+        assert env.service.snapshot().state is ProbeState.DISCONNECTED
+
+    def test_shutdown_does_not_hang_on_a_worker_that_never_gets_to_the_close(self) -> None:
+        env = make_env()
+        gate = threading.Event()
+        env.gateway.open_gate = gate  # the "device" parks the worker inside open()
+        env.service.connect(PORT)
+        started = time.monotonic()
+        try:
+            env.service.shutdown(0.2)
+            assert time.monotonic() - started < 2.0
+            assert env.service.snapshot().state is ProbeState.CONNECTING  # not faked as closed
+        finally:
+            gate.set()
+        env.service._runner.join(2.0)
+        # The close was queued all along: once the worker is free it still runs.
+        assert env.gateway.is_connected is False
+        assert env.service.snapshot().state is ProbeState.DISCONNECTED
 
 
 # ---- configuration ------------------------------------------------------------

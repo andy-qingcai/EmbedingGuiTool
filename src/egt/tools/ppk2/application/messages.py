@@ -94,3 +94,19 @@ def discover_failed(reason: str) -> str:
 
 def capture_unavailable() -> str:
     return "落盘不可用：未配置存储后端，无法开始测量"
+
+
+def shutdown_capture_unfinished(waited_s: float) -> str:
+    """``shutdown`` stopped waiting while the capture's npz was still being written."""
+    return (
+        f"退出时采集未完结（已等待 {waited_s:g} 秒）。进程退出后中转文件（.ppk2spool）"
+        "仍保留在 sessions/ppk2_* 目录下，数据可恢复，但没有生成 npz"
+    )
+
+
+def shutdown_worker_busy(waited_s: float) -> str:
+    """``shutdown`` stopped waiting before the worker reached the close."""
+    return (
+        f"PPK2 工作线程在 {waited_s:g} 秒内未结束；它将作为守护线程随进程退出，"
+        "设备可能仍处于连接状态"
+    )

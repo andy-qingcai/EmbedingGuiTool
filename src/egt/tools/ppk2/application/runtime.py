@@ -141,6 +141,10 @@ def _note_power_command_sent(on: bool) -> None:  # noqa: ARG001 - default no-op
     return None
 
 
+def _note_closed() -> None:
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class RunnerHooks:
     """Outbound callbacks, injected by the service (called on the worker thread)."""
@@ -157,6 +161,9 @@ class RunnerHooks:
     #: The probe took a DUT power command without a gateway error - the only
     #: confirmation the device gives. ``(on)`` is what was sent.
     on_power_command_sent: Callable[[bool], None] = _note_power_command_sent
+    #: The worker closed the gateway and is about to exit: the session is over
+    #: whatever state it was in. Always the last hook a worker delivers.
+    on_closed: Callable[[], None] = _note_closed
 
 
 class ProbeRunner:
@@ -265,9 +272,13 @@ class ProbeRunner:
         self._thread = threading.Thread(target=self._run, name="ppk2-probe", daemon=True)
         self._thread.start()
 
-    def join(self, timeout_s: float) -> None:
-        if self._thread is not None:
-            self._thread.join(timeout_s)
+    def join(self, timeout_s: float) -> bool:
+        """Wait for the worker to exit; True once it is gone, False if still alive."""
+        thread = self._thread
+        if thread is None:
+            return True
+        thread.join(timeout_s)
+        return not thread.is_alive()
 
     # -- worker thread (from here on: this object is single-threaded) -------
 
@@ -301,12 +312,40 @@ class ProbeRunner:
             except queue.Empty:
                 return False
             if isinstance(command, _Close):
+                self._close_flow()
                 return True
             try:
                 self._handle_command(command)
             except Exception:
                 _LOG.exception("ppk2 probe: command %r failed", command)
                 self._hooks.on_soft_error("internal", internal_error("命令处理异常"))
+
+    def _close_flow(self) -> None:
+        """The worker's last act, whatever the state it was caught in.
+
+        A measurement still running is stopped and its capture finalised - the
+        npz is the deliverable, and ``shutdown`` promised to stop and
+        disconnect. Walking out instead would leave the spool unpromoted, the
+        port open and the device streaming. Each stage is guarded: a failure in
+        one must not skip the gateway close, nor leave the service believing
+        the session lives on.
+        """
+        if self._measuring:
+            try:
+                self._stop_measurement(finalize=True)
+            except Exception:
+                _LOG.exception("ppk2 probe: stopping the measurement at close failed")
+                self._measuring = False
+                self._abort_capture_quietly()
+                self._pipeline = None
+                self._stats = None
+                self._capture_id = None
+        self._close_gateway_quietly()
+        self._identity = None
+        try:
+            self._hooks.on_closed()
+        except Exception:
+            _LOG.exception("ppk2 probe: on_closed hook failed")
 
     def _handle_command(self, command: object) -> None:
         if isinstance(command, _Connect):

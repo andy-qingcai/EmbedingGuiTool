@@ -285,6 +285,8 @@ class FakeCaptureWriter:
         self.finalize_calls = 0
         self.finalized_meta: CaptureMeta | None = None
         self.finalized_path: Path | None = None
+        #: Public: when set, ``finalize`` blocks here (a long npz being written).
+        self.finalize_gate: threading.Event | None = None
 
     @property
     def capture_id(self) -> str:
@@ -319,9 +321,13 @@ class FakeCaptureWriter:
 
     def finalize(self) -> Path:
         with self._lock:
+            self.finalize_calls += 1
+            gate = self.finalize_gate
+        if gate is not None:
+            gate.wait()
+        with self._lock:
             if self.fail_on == "finalize":
                 raise CaptureError("注入的落盘收尾失败")
-            self.finalize_calls += 1
             self.finalized_meta = self.meta
             self.finalized_path = Path("fake-captures") / f"{self._meta_dict['capture_id']}.npz"
             return self.finalized_path
