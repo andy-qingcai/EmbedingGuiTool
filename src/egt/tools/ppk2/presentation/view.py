@@ -384,15 +384,21 @@ class Ppk2ToolPane(QWidget):
     def _apply_stats_values(self, stats: PowerStats) -> None:
         self.samples_label.setText(f"样本 {stats.n_samples:,}")
         self.duration_label.setText(f"时长 {stats.duration_s:.2f} s")
-        self.mean_label.setText(f"均值 {format_current_ua(stats.mean_ua)}")
+        # No finite sample - nothing has arrived yet, or every sample was lost:
+        # the accumulators are zero and "均值 0 nA" would read as a measured
+        # zero current. Min/max already say "–"; mean, charge and energy do too.
+        measured = stats.max_ua is not None
+        self.mean_label.setText(
+            "均值 –" if not measured else f"均值 {format_current_ua(stats.mean_ua)}"
+        )
         self.min_label.setText(
             "最小 –" if stats.min_ua is None else f"最小 {format_current_ua(stats.min_ua)}"
         )
         self.max_label.setText(
             "最大 –" if stats.max_ua is None else f"最大 {format_current_ua(stats.max_ua)}"
         )
-        self.charge_label.setText(f"电量 {stats.charge_uc:.3g} µC")
-        self.energy_label.setText(f"能量 {stats.energy_uj:.3g} µJ")
+        self.charge_label.setText("电量 –" if not measured else f"电量 {stats.charge_uc:.3g} µC")
+        self.energy_label.setText("能量 –" if not measured else f"能量 {stats.energy_uj:.3g} µJ")
         self.missed_label.setText(
             f"丢样 {stats.missed_samples:,}（{stats.missed_ratio * 100:.1f}%）"
         )

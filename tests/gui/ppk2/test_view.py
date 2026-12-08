@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+from egt.shared.clock import ManualClock
 from egt.tools.ppk2.application.dtos import ProbeErrorInfo, ProbeSnapshot, ProbeState
+from egt.tools.ppk2.application.stats import RunningStats
 from egt.tools.ppk2.domain.model import (
     ConfirmationRequired,
     InvalidSessionState,
@@ -425,6 +427,32 @@ class TestStatisticsAndWarnings:
         assert "98.8 mA" in pane.max_label.text()
         assert "1.5%" in pane.missed_label.text()
         assert "99,987" in pane.rate_label.text()
+
+    def test_a_measurement_with_no_valid_sample_shows_dashes_not_zeros(self, qtbot, api) -> None:
+        """Every sample lost, so nothing was measured. "均值 0 µA" would read as a
+        real zero current - and disagree with min/max, which show dashes."""
+        running = RunningStats(ManualClock())
+        running.add(make_batch(0, [float("nan")] * 1000, missed=1000))
+        stats = running.snapshot()
+        assert stats.n_samples == 1000 and stats.max_ua is None  # what processing reports
+        pane = make_pane(qtbot, api)
+        connect_pane(api, pane)
+        api.emit_stats(make_snapshot(state=ProbeState.STREAMING, stats=stats))
+        pane.apply_stats(api.snapshot())
+        for label in (pane.mean_label, pane.min_label, pane.max_label):
+            assert label.text().endswith("–"), label.text()
+        assert pane.charge_label.text() == "电量 –"
+        assert pane.energy_label.text() == "能量 –"
+        assert "1,000" in pane.samples_label.text()
+
+    def test_before_the_first_sample_nothing_shows_as_a_measured_zero(self, qtbot, api) -> None:
+        pane = make_pane(qtbot, api)
+        connect_pane(api, pane)
+        api.emit_stats(make_snapshot(state=ProbeState.STREAMING, stats=PowerStats()))
+        pane.apply_stats(api.snapshot())
+        assert pane.mean_label.text() == "均值 –"
+        assert pane.charge_label.text() == "电量 –"
+        assert pane.energy_label.text() == "能量 –"
 
     def test_uncalibrated_device_shows_the_warning(self, qtbot, api) -> None:
         pane = make_pane(qtbot, api)
