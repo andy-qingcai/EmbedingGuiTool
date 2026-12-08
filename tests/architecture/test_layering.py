@@ -1,0 +1,385 @@
+"""Executable layering rules.
+
+The ingest -> process -> display separation and the DDD layering are not only
+documented (docs/architecture.md): every ``import`` under ``src/egt`` is checked
+here, so a shortcut taken in a hurry fails the build instead of rotting silently.
+
+One test per rule; each rule reports every violating import at once.
+"""
+
+from __future__ import annotations
+
+import ast
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+SRC_ROOT = Path(__file__).resolve().parents[2] / "src"
+PACKAGE_ROOT = "egt"
+LAYERS = ("domain", "application", "infrastructure", "presentation")
+
+# The only platform modules a tool's presentation layer may import.
+PLATFORM_API_MODULES = frozenset(
+    {"egt.platform.presentation.api", "egt.platform.application.settings"}
+)
+# The only application modules the serial display stage may import: the facade,
+# its DTOs and the port error types the facade raises - never the runtime.
+SERIAL_DISPLAY_APPLICATION_MODULES = frozenset(
+    {
+        "egt.tools.serial.application.facade",
+        "egt.tools.serial.application.dtos",
+        "egt.tools.serial.application.ports",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Import:
+    path: Path
+    line: int
+    importer: str  # dotted module name
+    target: str  # dotted name of what is imported (member included, best effort)
+
+
+@dataclass(frozen=True, slots=True)
+class Location:
+    """Where a module sits: what kind of thing, its bounded context and its layer."""
+
+    kind: str  # "external", "egt", "shared", "app", "platform", "container", "tool", "plugin"
+    context: str  # "shared", "app", "platform", "serial", "crc", "tools", "plugins", ...
+    layer: str | None  # None for package roots (``__init__``) and non-layered packages
+
+
+@dataclass(frozen=True, slots=True)
+class Index:
+    modules: dict[str, Location]  # module name -> location
+    imports: tuple[tuple[Location, Import], ...]
+
+
+def _module_name(path: Path) -> str:
+    parts = path.relative_to(SRC_ROOT).with_suffix("").parts
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def _iter_imports(path: Path, module: str) -> Iterator[Import]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    package = module.split(".") if path.name == "__init__.py" else module.split(".")[:-1]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield Import(path, node.lineno, module, alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0:
+                base = node.module or ""
+            else:
+                anchor = package if node.level == 1 else package[: -(node.level - 1)]
+                base = ".".join([*anchor, *( [node.module] if node.module else [] )])
+            for alias in node.names:
+                target = f"{base}.{alias.name}" if base else alias.name
+                yield Import(path, node.lineno, module, target)
+
+
+def locate(module: str) -> Location:
+    parts = module.split(".")
+    if parts[0] != PACKAGE_ROOT:
+        return Location("external", "external", None)
+    if len(parts) == 1:
+        return Location("egt", "egt", None)
+    root = parts[1]
+    if root in ("shared", "app"):
+        return Location(root, root, None)
+    if root == "tools" and len(parts) == 2:
+        return Location("container", "tools", None)
+    if root == "plugins" and len(parts) == 2:
+        return Location("container", "plugins", None)
+    if root == "platform":
+        layer = parts[2] if len(parts) > 2 and parts[2] in LAYERS else None
+        return Location("platform", "platform", layer)
+    if root in ("tools", "plugins"):  # <root>.<context>.<layer>...
+        layer = parts[3] if len(parts) > 3 and parts[3] in LAYERS else None
+        return Location("tool" if root == "tools" else "plugin", parts[2], layer)
+    return Location("external", root, None)
+
+
+def _build_index() -> Index:
+    modules: dict[str, Location] = {}
+    imports: list[tuple[Location, Import]] = []
+    for path in sorted((SRC_ROOT / PACKAGE_ROOT).rglob("*.py")):
+        module = _module_name(path)
+        location = locate(module)
+        modules[module] = location
+        imports.extend((location, imp) for imp in _iter_imports(path, module))
+    return Index(modules, tuple(imports))
+
+
+@pytest.fixture(scope="module")
+def index() -> Index:
+    return _build_index()
+
+
+def _is_egt(target: str) -> bool:
+    return target == PACKAGE_ROOT or target.startswith(PACKAGE_ROOT + ".")
+
+
+def _is_stdlib(target: str) -> bool:
+    return target.split(".")[0] in sys.stdlib_module_names
+
+
+def _root(imp: Import) -> str:
+    return imp.target.split(".")[0]
+
+
+def _within(modules: frozenset[str], target: str) -> bool:
+    """Whether ``target`` is one of ``modules`` or a member of one of them."""
+    return any(target == name or target.startswith(name + ".") for name in modules)
+
+
+def _describe(imp: Import) -> str:
+    return f"{imp.path.relative_to(SRC_ROOT.parent)}:{imp.line}: {imp.target}"
+
+
+def _assert_clean(violations: list[str], rule: str) -> None:
+    assert not violations, f"{rule}\n" + "\n".join(f"  - {v}" for v in violations)
+
+
+# Layers each importing layer may reach inside its own context (inward only).
+_INNER_LAYERS = {
+    "domain": ("domain",),
+    "application": ("domain", "application"),
+    "infrastructure": ("domain", "application", "infrastructure"),
+    "presentation": ("domain", "application", "presentation"),
+    None: LAYERS,  # a context's package __init__ may re-export its own layers
+}
+
+
+def import_allowed(importer: Location, imp: Import) -> bool:
+    """The whole layering model in one predicate; the tests below are filtered views."""
+    if not _is_egt(imp.target):
+        root = _root(imp)
+        if root == "PyQt6":
+            return importer.layer == "presentation" or importer.kind == "app"
+        if root == "serial":
+            return importer == Location("tool", "serial", "infrastructure")
+        if _is_stdlib(imp.target):
+            return True
+        # Other third-party libraries belong to the outward layers only.
+        return importer.layer in ("infrastructure", "presentation") or importer.kind == "app"
+
+    target = locate(imp.target)
+    if importer.kind == "app":
+        return True  # the composition root knows every concrete class
+    if target.kind == "app":
+        return False  # ...but nobody knows the composition root
+    if target.kind == "shared":
+        return True
+    if importer.kind == "shared":
+        return False  # the shared kernel depends on nothing of ours
+    if target.context == importer.context and target.kind == importer.kind:
+        if target.layer not in (None, *_INNER_LAYERS[importer.layer]):
+            return False
+        if target.layer == "application" and importer == Location("tool", "serial", "presentation"):
+            # The display stage knows the facade, not the runtime behind it.
+            return _within(SERIAL_DISPLAY_APPLICATION_MODULES, imp.target)
+        return True
+    if target.kind == "platform":
+        # Tools see the (Qt-aware) plugin contract, and only from their display layer.
+        return imp.target in PLATFORM_API_MODULES and importer.layer == "presentation"
+    if importer.kind == "platform" or target.kind == "container":
+        return False  # the platform knows no tools; container packages are opaque
+    if importer.kind == "tool" and target.kind == "plugin":
+        return False  # built-in tools never depend on plugins
+    # Another tool/plugin: only its published language (domain + application).
+    return target.layer in ("domain", "application")
+
+
+def _violations(index: Index, keep) -> list[str]:
+    return [
+        _describe(imp)
+        for loc, imp in index.imports
+        if keep(loc, imp) and not import_allowed(loc, imp)
+    ]
+
+
+def _with_target_context(loc: Location, imp: Import, contexts: tuple[str, ...]) -> bool:
+    return _is_egt(imp.target) and locate(imp.target).context in contexts
+
+
+# --------------------------------------------------------------------------- guards
+
+
+def test_index_sees_the_real_code(index: Index) -> None:
+    """Guard for the guard: every context must be present with all its layers."""
+    layers_by_context: dict[str, set[str | None]] = {}
+    for location in index.modules.values():
+        layers_by_context.setdefault(location.context, set()).add(location.layer)
+    assert set(layers_by_context) >= {"shared", "app", "platform", "serial"}
+    for context in ("platform", "serial"):
+        assert set(LAYERS) <= layers_by_context[context], f"{context} lacks a layer"
+    assert len(index.imports) > 150
+
+
+def test_qt_lives_only_in_presentation_layers(index: Index) -> None:
+    violations = _violations(index, lambda loc, imp: _root(imp) == "PyQt6")
+    _assert_clean(violations, "Qt (PyQt6) may only be imported by presentation layers")
+
+
+def test_pyserial_lives_only_in_serial_infrastructure(index: Index) -> None:
+    violations = _violations(index, lambda loc, imp: _root(imp) == "serial")
+    _assert_clean(
+        violations, "pyserial may only be imported by egt.tools.serial.infrastructure"
+    )
+
+
+def test_domain_layers_are_pure_python(index: Index) -> None:
+    violations = _violations(index, lambda loc, imp: loc.layer == "domain")
+    _assert_clean(
+        violations,
+        "domain layers may import only stdlib, the shared kernel and their own domain",
+    )
+
+
+def test_application_layers_do_not_depend_outward(index: Index) -> None:
+    violations = _violations(index, lambda loc, imp: loc.layer == "application")
+    _assert_clean(
+        violations,
+        "application layers may import only stdlib, the shared kernel and their own "
+        "domain/application (no Qt, no pyserial, no infrastructure, no presentation)",
+    )
+
+
+def test_infrastructure_layers_do_not_depend_on_presentation(index: Index) -> None:
+    violations = _violations(index, lambda loc, imp: loc.layer == "infrastructure")
+    _assert_clean(
+        violations,
+        "infrastructure layers may import only stdlib, third-party libraries, the shared "
+        "kernel and their own domain/application/infrastructure",
+    )
+
+
+def test_presentation_layers_never_import_infrastructure(index: Index) -> None:
+    violations = _violations(index, lambda loc, imp: loc.layer == "presentation")
+    _assert_clean(
+        violations,
+        "presentation layers may import only Qt, stdlib, the shared kernel, the plugin "
+        "contract and their own domain/application/presentation - never infrastructure",
+    )
+
+
+def test_serial_display_depends_only_on_the_facade(index: Index) -> None:
+    """The display stage knows the SerialToolApi facade, not the runtime behind it."""
+    violations = _violations(
+        index,
+        lambda loc, imp: loc == Location("tool", "serial", "presentation")
+        and imp.target.startswith("egt.tools.serial.application"),
+    )
+    _assert_clean(
+        violations,
+        "the serial presentation may import only facade/dtos/ports from its application layer",
+    )
+
+
+def test_context_boundaries(index: Index) -> None:
+    violations = _violations(index, lambda loc, imp: True)
+    _assert_clean(
+        violations,
+        "layering and context boundaries (see import_allowed): shared kernel depends on "
+        "nothing; the platform knows no tools; tools/plugins reach another context only "
+        "through its domain/application; only the composition root imports egt.app",
+    )
+
+
+def test_platform_is_tool_agnostic(index: Index) -> None:
+    """Named subset of the context rule: the shell must stay generic."""
+    violations = _violations(
+        index,
+        lambda loc, imp: loc.context == "platform"
+        and _with_target_context(loc, imp, ("tools", "plugins", "app")),
+    )
+    _assert_clean(
+        violations, "the platform context must not import tools, plugins or the composition root"
+    )
+
+
+@pytest.mark.parametrize(
+    ("importer", "target", "allowed"),
+    [
+        # shared kernel: stdlib and itself only
+        ("egt.shared.events", "egt.shared.errors", True),
+        ("egt.shared.events", "egt.platform.domain.tools", False),
+        ("egt.shared.events", "PyQt6.QtCore", False),
+        ("egt.shared.events", "serial.Serial", False),
+        ("egt.shared.events", "numpy", False),
+        # platform: inward layers, never tools/plugins/app, no Qt below presentation
+        ("egt.platform.presentation.shell", "egt.platform.application.registry", True),
+        ("egt.platform.presentation.shell", "PyQt6.QtWidgets", True),
+        ("egt.platform.presentation.shell", "egt.tools.serial.domain.config", False),
+        ("egt.platform.application.registry", "egt.platform.presentation.api", False),
+        ("egt.platform.application.registry", "PyQt6.QtWidgets", False),
+        ("egt.platform.domain.tools", "egt.platform.application.settings", False),
+        ("egt.platform", "egt.tools.serial", False),
+        # serial domain / application: pure, inward
+        ("egt.tools.serial.domain.config", "egt.shared.errors", True),
+        ("egt.tools.serial.domain.config", "egt.tools.serial.application.dtos", False),
+        ("egt.tools.serial.domain.config", "threading", True),
+        ("egt.tools.serial.application.ports", "egt.tools.serial.domain.config", True),
+        ("egt.tools.serial.application.ports", "egt.tools.serial.infrastructure.x", False),
+        ("egt.tools.serial.application.ports", "egt.platform.presentation.api", False),
+        ("egt.tools.serial.application.ports", "PyQt6.QtCore", False),
+        ("egt.tools.serial.application.ports", "serial.Serial", False),
+        # serial infrastructure: the only place pyserial is allowed
+        ("egt.tools.serial.infrastructure.virtual", "serial.Serial", True),
+        ("egt.tools.serial.infrastructure.virtual", "egt.tools.serial.presentation.x", False),
+        ("egt.tools.serial.infrastructure.virtual", "PyQt6.QtCore", False),
+        # serial display: facade/dtos/ports only, plus Qt, the plugin contract, its domain
+        ("egt.tools.serial.presentation.bridge", "PyQt6.QtCore", True),
+        ("egt.tools.serial.presentation.bridge", "egt.tools.serial.application.facade", True),
+        ("egt.tools.serial.presentation.bridge", "egt.tools.serial.application.dtos", True),
+        ("egt.tools.serial.presentation.bridge", "egt.tools.serial.application.ports", True),
+        ("egt.tools.serial.presentation.bridge", "egt.tools.serial.application.runtime", False),
+        (
+            "egt.tools.serial.presentation.bridge",
+            "egt.tools.serial.application.runtime.SessionRunner",
+            False,
+        ),
+        (
+            "egt.tools.serial.presentation.bridge",
+            "egt.tools.serial.application.facade.SerialToolApi",
+            True,
+        ),
+        ("egt.tools.serial.presentation.bridge", "egt.tools.serial.domain.stream", True),
+        (
+            "egt.tools.serial.presentation.bridge",
+            "egt.tools.serial.infrastructure.virtual",
+            False,
+        ),
+        ("egt.tools.serial.presentation.bridge", "egt.platform.presentation.api", True),
+        ("egt.tools.serial.presentation.bridge", "egt.platform.application.settings", True),
+        ("egt.tools.serial.presentation.bridge", "egt.platform.application.registry", False),
+        ("egt.tools.serial.presentation.bridge", "egt.plugins.crc.domain.crc", False),
+        ("egt.tools.serial", "egt.tools.serial.presentation.module", True),
+        # plugins: shared kernel, plugin contract, other contexts' published language
+        ("egt.plugins.crc.presentation.widget", "egt.shared.codecs", True),
+        ("egt.plugins.crc.presentation.widget", "egt.platform.presentation.api", True),
+        ("egt.plugins.crc.presentation.widget", "egt.tools.serial.application.facade", True),
+        (
+            "egt.plugins.crc.presentation.widget",
+            "egt.tools.serial.presentation.bridge",
+            False,
+        ),
+        ("egt.plugins.crc.presentation.widget", "egt.plugins.other.domain.x", True),
+        ("egt.plugins.crc.presentation.widget", "egt.plugins.crc.domain.crc", True),
+        ("egt.plugins.crc.domain.crc", "PyQt6.QtCore", False),
+        # composition root
+        ("egt.app.bootstrap", "egt.tools.serial.infrastructure.virtual", True),
+        ("egt.app.bootstrap", "egt.plugins.crc.presentation.module", True),
+        ("egt.tools.serial.presentation.module", "egt.app.bootstrap", False),
+    ],
+)
+def test_rule_examples(importer: str, target: str, allowed: bool) -> None:
+    """The predicate itself is unit-tested on synthetic imports."""
+    assert import_allowed(locate(importer), Import(Path("x.py"), 1, importer, target)) is allowed
