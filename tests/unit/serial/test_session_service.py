@@ -264,6 +264,34 @@ class TestSending:
         with pytest.raises(SessionNotOpenError):
             harness.service.send(sid, b"x")
 
+    def test_a_send_that_lost_the_race_is_announced_never_swallowed(self) -> None:
+        """``send`` returns "accepted"; if the session dies before the worker
+        writes, those bytes never reach the wire. The caller was already told
+        they were taken - so the drop has to be said out loud."""
+        harness = make_service()
+        sid = open_ok(harness, "loop://racy")
+        transport = harness.transport("loop://racy")
+        gate = threading.Event()
+        transport.read_gate = gate  # the worker is parked inside one read
+        wait_until(lambda: transport.read_gates_taken == 1)
+        # The device dies under that read - but only once the read is released.
+        transport.fail_reads_after(0, TransportError(TransportErrorKind.READ_FAILED, "被拔了"))
+        assert harness.service.send(sid, b"ping") == 4  # still OPEN for the caller: accepted
+        gate.set()
+        wait_until(lambda: (s := harness.service.session(sid)) is not None
+                   and s.state is SessionState.ERROR)
+        wait_until(
+            lambda: any(
+                r.kind is RecordKind.NOTICE and "发送已取消" in r.text
+                for r in harness.listener.all_records()
+            )
+        )
+        notices = [r.text for r in harness.listener.all_records() if r.kind is RecordKind.NOTICE]
+        assert any("4 字节" in t and "发送已取消" in t for t in notices)
+        assert transport.written == []  # and the truth is visible: nothing was written
+        wait_until(lambda: not harness.service.session(sid).stats.tx_bytes)
+        assert harness.service.session(sid).stats.tx_bytes == 0
+
 
 class TestTransportFailures:
     def test_read_failure_enters_error(self) -> None:

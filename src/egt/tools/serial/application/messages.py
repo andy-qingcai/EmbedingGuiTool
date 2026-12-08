@@ -28,6 +28,11 @@ def write_failed(reason: str) -> str:
     return f"写入失败：{reason}"
 
 
+def send_dropped(count: int) -> str:
+    """A queued send never reached the wire: the session left OPEN before the write."""
+    return f"发送已取消：{count} 字节未写出（会话已不在打开状态）"
+
+
 def internal_error(reason: str) -> str:
     return f"内部错误：{reason}"
 

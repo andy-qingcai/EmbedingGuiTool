@@ -35,6 +35,7 @@ from egt.tools.serial.application.messages import (
     open_failed,
     open_ok,
     read_failed,
+    send_dropped,
     write_failed,
 )
 from egt.tools.serial.application.pipeline import StreamPipeline
@@ -321,7 +322,15 @@ class SessionRunner:
 
     def _send(self, command: _Send) -> None:
         if self._session.state is not SessionState.OPEN:
-            return  # the service validates synchronously; a lost race is dropped here
+            # The service validated when the caller asked; the session changed
+            # before the worker got here. The caller was already told the bytes
+            # were accepted, so dropping them is said out loud - in the stream
+            # and in the capture, where whoever reads it back will look.
+            notice = self._pipeline.make_notice(
+                send_dropped(len(command.payload)), self._clock.now_ns()
+            )
+            self._emit_records([notice])
+            return
         try:
             self._transport.write(command.payload)
         except TransportError as exc:

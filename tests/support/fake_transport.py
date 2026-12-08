@@ -54,6 +54,11 @@ class FakeTransport:
         #: When set, ``open()`` blocks on this event first: lets a test pin the
         #: session in OPENING (or open a blocked device later) deterministically.
         self.open_gate: threading.Event | None = None
+        #: One-shot: when set, the *next* ``read()`` blocks on this event before
+        #: it looks at its script. Lets a test act while the worker is known to
+        #: be busy inside one read (``read_gates_taken`` says it has arrived).
+        self.read_gate: threading.Event | None = None
+        self.read_gates_taken = 0
         self.read_error: TransportError | None = None
         self.read_error_after: int = 0  # successful reads still allowed before raising
         self.write_error: TransportError | None = None
@@ -88,6 +93,9 @@ class FakeTransport:
             self._is_open = True
 
     def read(self, timeout: float, max_bytes: int = 65536) -> bytes:
+        gate = self._take_read_gate()
+        if gate is not None:
+            gate.wait()  # parked "device": the test decides when this read goes on
         with self._lock:
             self.read_calls += 1
             if not self._is_open:
@@ -154,6 +162,14 @@ class FakeTransport:
         with self._lock:
             self.write_error = error
             self.write_error_after = max(successful_writes, 0)
+
+    def _take_read_gate(self) -> threading.Event | None:
+        """Claim the one-shot read gate; counts that the worker has arrived at it."""
+        with self._lock:
+            gate, self.read_gate = self.read_gate, None
+            if gate is not None:
+                self.read_gates_taken += 1
+            return gate
 
 
 class ScriptedTransportFactory:

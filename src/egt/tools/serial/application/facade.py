@@ -79,7 +79,10 @@ class SerialToolApi(Protocol):
         """Queue ``payload`` for writing; returns the accepted byte count.
 
         Raises ``SessionNotFoundError`` for unknown ids and ``SessionNotOpenError``
-        when the session is not OPEN. Write failures arrive asynchronously.
+        when the session is not OPEN. Write failures arrive asynchronously. So
+        does a send that found the session gone when its turn came: those bytes
+        are not written and a NOTICE in the record stream says so - "accepted"
+        is never left to read as "sent".
         """
 
     # ---- queries -------------------------------------------------------------
