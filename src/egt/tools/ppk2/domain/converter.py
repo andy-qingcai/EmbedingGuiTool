@@ -48,6 +48,15 @@ class SampleConverter:
         self._after_spike = 0
         self._consecutive_range_samples = 0
 
+    def update_vdd(self, vdd_mv: int) -> None:
+        """A new VDD estimate for the S/I correction terms (filter state kept).
+
+        Incremental contract extension: lets the application apply a user's
+        ``set_vdd`` mid-measurement without discarding the rolling averages,
+        which would show up as a fake spike.
+        """
+        self._vdd_v = int(vdd_mv) / 1000.0
+
     def convert(self, word: SampleWord) -> float:
         """Convert one sample word to a current in uA."""
         rng = min(word.range, RANGE_COUNT - 1)

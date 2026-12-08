@@ -66,7 +66,13 @@ class Ppk2Api(Protocol):
         """Open the probe asynchronously. Unknown ports fail later with an ERROR snapshot."""
 
     def disconnect(self) -> None:
-        """Stop any measurement, close the probe. Idempotent."""
+        """Stop any measurement, close the probe. Idempotent.
+
+        Closing the port does not cut the DUT supply: if power is on, later
+        snapshots carry ``dut_power_may_persist`` until a power-off is known to
+        have reached the probe (queue ``set_dut_power(False)`` first - the
+        worker keeps the order - and a failure is reported, never swallowed).
+        """
 
     # ---- device configuration (requires CONNECTED) ---------------------------
     def set_mode(self, mode: MeasurementMode) -> None: ...
@@ -78,9 +84,11 @@ class Ppk2Api(Protocol):
         """
 
     def set_dut_power(self, on: bool, *, confirmed: bool = False) -> None:
-        """Switch the DUT supply.
+        """Switch the DUT supply. Requires CONNECTED or STREAMING.
 
         Switching it ON raises ``ConfirmationRequired`` unless ``confirmed``.
+        It works while measuring on purpose: capturing a boot profile means
+        starting the measurement first and powering the DUT afterwards.
         """
 
     def set_resistor_range(self, rng: int | None) -> None: ...

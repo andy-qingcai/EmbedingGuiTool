@@ -110,6 +110,11 @@ class ProbeSnapshot:
     capture_active: bool = False
     capture_id: str | None = None
     error: ProbeErrorInfo | None = None  # last error, kept until the next connect
+    #: True when nothing confirms the DUT is unpowered although no connection is
+    #: live: the connection ended (or a requested power-off failed) while DUT
+    #: power was on, and closing the port does not cut the PPK2's output.
+    #: Cleared only by a power command the probe is known to have taken.
+    dut_power_may_persist: bool = False
 
     @property
     def is_calibrated(self) -> bool | None:

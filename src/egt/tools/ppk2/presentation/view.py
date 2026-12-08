@@ -246,6 +246,18 @@ class Ppk2ToolPane(QWidget):
         self.notice_label.setPalette(notice_palette)
         self.notice_label.hide()
 
+        # Independent of the overflow notice: it must stay up until a power
+        # command is known to have reached the probe, whatever else happens.
+        self.power_notice_label = QLabel(
+            "⚠ 无法确认被测设备已断电：断开连接不会切断 PPK2 的供电。"
+            "需要断电请重新连接后操作。"
+        )
+        self.power_notice_label.setWordWrap(True)
+        power_palette = self.power_notice_label.palette()
+        power_palette.setColor(QPalette.ColorRole.WindowText, QColor("#cf222e"))
+        self.power_notice_label.setPalette(power_palette)
+        self.power_notice_label.hide()
+
         self.error_label = QLabel()
         self.error_label.setWordWrap(True)
         self.error_label.hide()
@@ -258,6 +270,7 @@ class Ppk2ToolPane(QWidget):
         layout.addLayout(chart_row)
         layout.addLayout(stats_grid)
         layout.addWidget(self.uncal_label)
+        layout.addWidget(self.power_notice_label)
         layout.addWidget(self.notice_label)
         layout.addWidget(self.error_label)
 
@@ -319,6 +332,9 @@ class Ppk2ToolPane(QWidget):
         self.spike_checkbox.setChecked(snapshot.spike_filtering)
         self.spike_checkbox.blockSignals(False)
         self.dut_button.setText("DUT 断电" if snapshot.dut_power else "DUT 上电")
+        # Closing the port does not cut the supply: say so for as long as no
+        # power command is known to have reached the probe.
+        self.power_notice_label.setVisible(snapshot.dut_power_may_persist)
 
         # enablement follows the lifecycle: config needs a live connection
         for widget in (
@@ -471,7 +487,20 @@ class Ppk2ToolPane(QWidget):
             self._clear_error()
 
     def _on_disconnect_clicked(self) -> None:
+        power_off_first = False
+        if self._dut_powered():
+            # Closing the port leaves the PPK2 powering the DUT: the user decides.
+            power_off_first = self._confirmer(
+                "断开连接确认",
+                f"PPK2（端口 {self._port_for_message()}）正在向被测设备输出 "
+                f"{self._voltage_for_message()} mV，断开连接不会切断这路供电。\n"
+                "是否先给被测设备断电再断开？（选「No」= 保持供电，只断开连接）",
+            )
         try:
+            if power_off_first:
+                # Queued ahead of the close and the worker keeps the order; a
+                # power-off that fails to reach the probe is reported, not lost.
+                self._api.set_dut_power(False)
             self._api.disconnect()
         except Exception as exc:  # noqa: BLE001
             self._show_error(f"断开失败：{exc}")

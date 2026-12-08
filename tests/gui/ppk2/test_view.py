@@ -448,6 +448,87 @@ class TestBatchesAndOverflow:
         assert "17" in pane.notice_label.text()
         assert "测量与落盘不受影响" in pane.notice_label.text()
 
+    def test_disconnecting_while_powered_asks_whether_to_power_off_first(
+        self, qtbot, api
+    ) -> None:
+        """Closing the port leaves the PPK2 powering the DUT: the user decides."""
+        confirmer = RecordingConfirmer(result=True)
+        pane = make_pane(qtbot, api, confirmer)
+        connect_pane(api, pane, mode=MeasurementMode.SOURCE, source_mv=3000)
+        api.set_dut_power(True, confirmed=True)
+        pane.apply_snapshot(api.snapshot())
+
+        pane.disconnect_button.click()
+
+        assert len(confirmer.calls) == 1
+        title, message = confirmer.calls[0]
+        assert title == "断开连接确认"
+        assert PORT in message and "3000 mV" in message and "不会切断" in message
+        # "Yes" means: the power-off is requested first, the disconnect after it.
+        assert [name for name, _args, _kw in api.commands[-2:]] == [
+            "set_dut_power",
+            "disconnect",
+        ]
+        assert api.command_names("set_dut_power")[-1] == ((False,), {"confirmed": False})
+
+    def test_keeping_the_supply_disconnects_without_touching_power(self, qtbot, api) -> None:
+        confirmer = RecordingConfirmer(result=False)
+        pane = make_pane(qtbot, api, confirmer)
+        connect_pane(api, pane, mode=MeasurementMode.SOURCE, source_mv=3000)
+        api.set_dut_power(True, confirmed=True)
+        pane.apply_snapshot(api.snapshot())
+        before = len(api.command_names("set_dut_power"))
+
+        pane.disconnect_button.click()
+
+        assert len(confirmer.calls) == 1
+        assert len(api.command_names("set_dut_power")) == before  # no power command was sent
+        assert api.command_names("disconnect") == [((), {})]
+
+    def test_disconnecting_while_unpowered_asks_nothing(self, qtbot, api) -> None:
+        confirmer = RecordingConfirmer(result=True)
+        pane = make_pane(qtbot, api, confirmer)
+        connect_pane(api, pane)
+        pane.disconnect_button.click()
+        assert confirmer.calls == []
+        assert api.command_names("disconnect") == [((), {})]
+
+    def test_a_failing_power_off_stops_before_the_disconnect_and_says_why(
+        self, qtbot, api
+    ) -> None:
+        """If the power-off cannot even be queued, do not go on and close."""
+        confirmer = RecordingConfirmer(result=True)
+        pane = make_pane(qtbot, api, confirmer)
+        connect_pane(api, pane, mode=MeasurementMode.SOURCE, source_mv=3000)
+        api.set_dut_power(True, confirmed=True)
+        pane.apply_snapshot(api.snapshot())
+        api.fail_next_command = InvalidSessionState("probe is gone")
+
+        pane.disconnect_button.click()
+
+        assert api.command_names("disconnect") == []  # still connected: the user can retry
+        assert pane.error_visible() and "断开失败" in pane.error_text()
+
+    def test_power_notice_follows_the_service_not_the_pane(self, qtbot, api) -> None:
+        pane = make_pane(qtbot, api)
+        connect_pane(api, pane)
+        assert not pane.power_notice_label.isVisibleTo(pane)
+
+        def doubt(value: bool) -> None:
+            api._update(dut_power_may_persist=value)  # noqa: SLF001 - test seam
+            pane.apply_snapshot(api.snapshot())
+
+        doubt(True)
+        assert pane.power_notice_label.isVisibleTo(pane)
+        assert "不会切断" in pane.power_notice_label.text()
+        # It is not the overflow notice: that one clears, this one follows the service.
+        pane.show_overflow(4)
+        pane._on_start_clicked()  # hides the overflow notice, applies fresh snapshots
+        assert not pane.notice_label.isVisibleTo(pane)
+        assert pane.power_notice_label.isVisibleTo(pane)
+        doubt(False)
+        assert not pane.power_notice_label.isVisibleTo(pane)
+
     def test_overflow_resyncs_the_controls_from_the_service(self, qtbot, api) -> None:
         """The bridge may have dropped the ERROR snapshot; the pane heals from the api."""
         pane = make_pane(qtbot, api)
