@@ -21,9 +21,14 @@ SRC_ROOT = Path(__file__).resolve().parents[2] / "src"
 PACKAGE_ROOT = "egt"
 LAYERS = ("domain", "application", "infrastructure", "presentation")
 
-# The only platform modules a tool's presentation layer may import.
+# The platform's published language for tools (reachable from a tool's display
+# layer only): the plugin contract, the settings service and ToolDescriptor.
 PLATFORM_API_MODULES = frozenset(
-    {"egt.platform.presentation.api", "egt.platform.application.settings"}
+    {
+        "egt.platform.presentation.api",
+        "egt.platform.application.settings",
+        "egt.platform.domain.tools",
+    }
 )
 # The only application modules the serial display stage may import: the facade,
 # its DTOs and the port error types the facade raises - never the runtime.
@@ -91,6 +96,8 @@ def locate(module: str) -> Location:
     if len(parts) == 1:
         return Location("egt", "egt", None)
     root = parts[1]
+    if root == "__main__":  # the ``python -m egt`` launcher belongs to the composition root
+        return Location("app", "app", None)
     if root in ("shared", "app"):
         return Location(root, root, None)
     if root == "tools" and len(parts) == 2:
@@ -187,8 +194,8 @@ def import_allowed(importer: Location, imp: Import) -> bool:
             return _within(SERIAL_DISPLAY_APPLICATION_MODULES, imp.target)
         return True
     if target.kind == "platform":
-        # Tools see the (Qt-aware) plugin contract, and only from their display layer.
-        return imp.target in PLATFORM_API_MODULES and importer.layer == "presentation"
+        # Tools see the published plugin contract, and only from their display layer.
+        return _within(PLATFORM_API_MODULES, imp.target) and importer.layer == "presentation"
     if importer.kind == "platform" or target.kind == "container":
         return False  # the platform knows no tools; container packages are opaque
     if importer.kind == "tool" and target.kind == "plugin":
@@ -358,6 +365,8 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
             False,
         ),
         ("egt.tools.serial.presentation.bridge", "egt.platform.presentation.api", True),
+        ("egt.tools.serial.presentation.module", "egt.platform.domain.tools.ToolDescriptor", True),
+        ("egt.tools.serial.application.session_service", "egt.platform.domain.tools", False),
         ("egt.tools.serial.presentation.bridge", "egt.platform.application.settings", True),
         ("egt.tools.serial.presentation.bridge", "egt.platform.application.registry", False),
         ("egt.tools.serial.presentation.bridge", "egt.plugins.crc.domain.crc", False),
@@ -365,6 +374,11 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         # plugins: shared kernel, plugin contract, other contexts' published language
         ("egt.plugins.crc.presentation.widget", "egt.shared.codecs", True),
         ("egt.plugins.crc.presentation.widget", "egt.platform.presentation.api", True),
+        ("egt.plugins.crc.presentation.widget", "egt.platform.presentation.api.ToolModule", True),
+        ("egt.plugins.crc.presentation.widget", "egt.platform.domain.tools.ToolDescriptor", True),
+        ("egt.plugins.crc.presentation.widget", "egt.platform.domain.tools", True),
+        ("egt.plugins.crc.presentation.widget", "egt.platform.application.registry", False),
+        ("egt.plugins.crc.domain.crc", "egt.platform.domain.tools", False),
         ("egt.plugins.crc.presentation.widget", "egt.tools.serial.application.facade", True),
         (
             "egt.plugins.crc.presentation.widget",
@@ -376,6 +390,9 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         ("egt.plugins.crc.domain.crc", "PyQt6.QtCore", False),
         # composition root
         ("egt.app.bootstrap", "egt.tools.serial.infrastructure.virtual", True),
+        ("egt.__main__", "egt.app.cli", True),
+        ("egt.__main__", "egt.tools.serial.presentation.module", True),
+        ("egt.tools.serial.presentation.module", "egt.__main__", False),
         ("egt.app.bootstrap", "egt.plugins.crc.presentation.module", True),
         ("egt.tools.serial.presentation.module", "egt.app.bootstrap", False),
     ],
