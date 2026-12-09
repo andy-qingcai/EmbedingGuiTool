@@ -27,6 +27,18 @@ def serial_port_busy(endpoint: str) -> str:
     return f"串口 {endpoint} 已被另一个会话占用"
 
 
+def serial_endpoint_invalid(endpoint: str, reason: str) -> str:
+    return f"串口地址无效：{endpoint}（{reason}）"
+
+
+def port_scan_failed(reason: str) -> str:
+    return f"枚举串口失败：{reason}"
+
+
+def encoding_unknown(name: str) -> str:
+    return f"未知的文本编码：{name}"
+
+
 def file_not_found(name: str) -> str:
     return f"文件不存在：{name}"
 
