@@ -21,6 +21,9 @@ SRC_ROOT = Path(__file__).resolve().parents[2] / "src"
 PACKAGE_ROOT = "egt"
 LAYERS = ("domain", "application", "infrastructure", "presentation")
 
+#: Tool contexts whose infrastructure may import pyserial: the ones that own a serial port.
+PORT_OWNER_TOOLS = frozenset({"serial", "ppk2"})
+
 # The platform's published language for tools (reachable from a tool's display
 # layer only): the plugin contract, the settings service and ToolDescriptor.
 PLATFORM_API_MODULES = frozenset(
@@ -39,6 +42,19 @@ SERIAL_DISPLAY_APPLICATION_MODULES = frozenset(
         "egt.tools.serial.application.ports",
     }
 )
+# The same for the plot display: the facade, its DTOs and the port error types.
+PLOT_DISPLAY_APPLICATION_MODULES = frozenset(
+    {
+        "egt.tools.plot.application.facade",
+        "egt.tools.plot.application.dtos",
+        "egt.tools.plot.application.ports",
+    }
+)
+#: Tool contexts whose display may reach only the listed application modules.
+DISPLAY_APPLICATION_MODULES = {
+    "serial": SERIAL_DISPLAY_APPLICATION_MODULES,
+    "plot": PLOT_DISPLAY_APPLICATION_MODULES,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,13 +187,25 @@ def import_allowed(importer: Location, imp: Import) -> bool:
         if root == "PyQt6":
             return importer.layer == "presentation" or importer.kind == "app"
         if root == "serial":
-            return importer.kind == "tool" and importer.layer == "infrastructure"
+            # Only a tool that owns a port touches pyserial. The plot tool reads
+            # sessions through the serial facade and never opens one itself.
+            return (
+                importer.kind == "tool"
+                and importer.context in PORT_OWNER_TOOLS
+                and importer.layer == "infrastructure"
+            )
         if root == "numpy":
             # Processing and display stay on the standard library (array, float):
             # a chart that quietly adopted numpy would drag it across the bridge.
+            if importer.context == "plot":
+                return False
             return importer.kind == "tool" and importer.layer == "infrastructure"
         if _is_stdlib(imp.target):
             return True
+        if importer.context == "plot":
+            # Parsing, storing and drawing are standard-library work: the plot
+            # context takes no outside help but Qt (checked just above).
+            return False
         # Other third-party libraries belong to the outward layers only.
         return importer.layer in ("infrastructure", "presentation") or importer.kind == "app"
 
@@ -193,9 +221,11 @@ def import_allowed(importer: Location, imp: Import) -> bool:
     if target.context == importer.context and target.kind == importer.kind:
         if target.layer not in (None, *_INNER_LAYERS[importer.layer]):
             return False
-        if target.layer == "application" and importer == Location("tool", "serial", "presentation"):
+        if target.layer == "application" and importer.layer == "presentation":
             # The display stage knows the facade, not the runtime behind it.
-            return _within(SERIAL_DISPLAY_APPLICATION_MODULES, imp.target)
+            published = DISPLAY_APPLICATION_MODULES.get(importer.context)
+            if published is not None:
+                return _within(published, imp.target)
         return True
     if target.kind == "platform":
         # Tools see the published plugin contract, and only from their display layer.
@@ -204,7 +234,10 @@ def import_allowed(importer: Location, imp: Import) -> bool:
         return False  # the platform knows no tools; container packages are opaque
     if importer.kind == "tool" and target.kind == "plugin":
         return False  # built-in tools never depend on plugins
-    # Another tool/plugin: only its published language (domain + application).
+    # Another tool/plugin: only its published language (domain + application)...
+    if importer.layer == "presentation" and importer.context in DISPLAY_APPLICATION_MODULES:
+        # ...but a display bound to its own facade goes through that facade, always.
+        return False
     return target.layer in ("domain", "application")
 
 
@@ -228,8 +261,8 @@ def test_index_sees_the_real_code(index: Index) -> None:
     layers_by_context: dict[str, set[str | None]] = {}
     for location in index.modules.values():
         layers_by_context.setdefault(location.context, set()).add(location.layer)
-    assert set(layers_by_context) >= {"shared", "app", "platform", "serial", "ppk2", "crc"}
-    for context in ("platform", "serial", "ppk2"):
+    assert set(layers_by_context) >= {"shared", "app", "platform", "serial", "ppk2", "plot", "crc"}
+    for context in ("platform", "serial", "ppk2", "plot"):
         assert set(LAYERS) <= layers_by_context[context], f"{context} lacks a layer"
     assert len(index.imports) > 150
 
@@ -254,6 +287,22 @@ def test_numpy_lives_only_in_tool_infrastructure_layers(index: Index) -> None:
         violations,
         "numpy may only be imported by the infrastructure layer of a tool (today: ppk2's "
         "npz capture); domain, application and presentation stay on the standard library",
+    )
+
+
+def test_plot_needs_no_third_party_library_but_qt(index: Index) -> None:
+    """Parsing, storing and drawing are standard library work; Qt is the only outside help."""
+    violations = _violations(
+        index,
+        lambda loc, imp: loc.context == "plot"
+        and not _is_egt(imp.target)
+        and not _is_stdlib(imp.target)
+        and _root(imp) != "PyQt6",
+    )
+    _assert_clean(
+        violations,
+        "the plot context may import nothing third-party but PyQt6 (no numpy, no pyserial): "
+        "bytes go in on one side, QPainter draws on the other",
     )
 
 
@@ -292,16 +341,29 @@ def test_presentation_layers_never_import_infrastructure(index: Index) -> None:
     )
 
 
+def _display_reaching_past_the_facade(index: Index, context: str) -> list[str]:
+    return _violations(
+        index,
+        lambda loc, imp: loc == Location("tool", context, "presentation")
+        and imp.target.startswith(f"egt.tools.{context}.application"),
+    )
+
+
 def test_serial_display_depends_only_on_the_facade(index: Index) -> None:
     """The display stage knows the SerialToolApi facade, not the runtime behind it."""
-    violations = _violations(
-        index,
-        lambda loc, imp: loc == Location("tool", "serial", "presentation")
-        and imp.target.startswith("egt.tools.serial.application"),
-    )
+    violations = _display_reaching_past_the_facade(index, "serial")
     _assert_clean(
         violations,
         "the serial presentation may import only facade/dtos/ports from its application layer",
+    )
+
+
+def test_plot_display_depends_only_on_the_facade(index: Index) -> None:
+    """The plot display knows the PlotApi facade, not the runtime behind it."""
+    violations = _display_reaching_past_the_facade(index, "plot")
+    _assert_clean(
+        violations,
+        "the plot presentation may import only facade/dtos/ports from its application layer",
     )
 
 
@@ -362,6 +424,11 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         ("egt.tools.ppk2.domain.model", "numpy", False),
         ("egt.tools.ppk2.application.pipeline", "numpy", False),
         ("egt.tools.ppk2.presentation.chart", "numpy", False),
+        ("egt.tools.plot.presentation.chart", "numpy", False),
+        ("egt.tools.plot.application.pipeline", "numpy", False),
+        ("egt.tools.plot.domain.store", "numpy", False),
+        ("egt.tools.plot.infrastructure.file_source", "numpy", False),
+        ("egt.tools.plot.infrastructure.file_source", "PyQt6.QtGui", False),
         ("egt.app.bootstrap", "numpy", False),
         ("egt.platform.presentation.shell", "numpy", False),
         ("egt.tools.ppk2.application.ports", "serial.Serial", False),
@@ -396,6 +463,46 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         ("egt.tools.serial.presentation.bridge", "egt.platform.application.registry", False),
         ("egt.tools.serial.presentation.bridge", "egt.plugins.crc.domain.crc", False),
         ("egt.tools.serial", "egt.tools.serial.presentation.module", True),
+        # plot display: facade/dtos/ports only, like the serial display; it reads
+        # the serial tool through the plot facade and never further
+        ("egt.tools.plot.presentation.view", "PyQt6.QtWidgets", True),
+        ("egt.tools.plot.presentation.chart", "PyQt6.QtGui", True),
+        ("egt.tools.plot.presentation.view", "egt.tools.plot.application.facade", True),
+        (
+            "egt.tools.plot.presentation.view",
+            "egt.tools.plot.application.facade.PlotApi",
+            True,
+        ),
+        ("egt.tools.plot.presentation.view", "egt.tools.plot.application.dtos", True),
+        ("egt.tools.plot.presentation.view", "egt.tools.plot.application.ports", True),
+        ("egt.tools.plot.presentation.view", "egt.tools.plot.domain.spec", True),
+        ("egt.tools.plot.presentation.view", "egt.tools.plot.application.runtime", False),
+        ("egt.tools.plot.presentation.view", "egt.tools.plot.application.service", False),
+        ("egt.tools.plot.presentation.view", "egt.tools.plot.infrastructure.x", False),
+        (
+            "egt.tools.plot.presentation.view",
+            "egt.tools.serial.application.facade",
+            False,
+        ),
+        (
+            "egt.tools.serial.presentation.bridge",
+            "egt.tools.plot.application.facade",
+            False,
+        ),
+        ("egt.tools.plot.presentation.view", "egt.tools.serial.presentation.bridge", False),
+        ("egt.tools.plot.presentation.view", "egt.tools.serial.infrastructure.virtual", False),
+        ("egt.tools.plot.presentation.view", "egt.platform.application.registry", False),
+        # plot infrastructure: the adapter is the one place that knows the serial facade
+        (
+            "egt.tools.plot.infrastructure.serial_source",
+            "egt.tools.serial.application.facade",
+            True,
+        ),
+        ("egt.tools.plot.infrastructure.serial_source", "egt.tools.serial.domain.stream", True),
+        ("egt.tools.plot.infrastructure.serial_source", "egt.tools.serial.presentation.x", False),
+        ("egt.tools.plot.infrastructure.serial_source", "egt.tools.serial.infrastructure.x", False),
+        ("egt.tools.plot.infrastructure.serial_source", "PyQt6.QtCore", False),
+        ("egt.tools.plot.infrastructure.serial_source", "serial.Serial", False),
         # plugins: shared kernel, plugin contract, other contexts' published language
         ("egt.plugins.crc.presentation.widget", "egt.shared.codecs", True),
         ("egt.plugins.crc.presentation.widget", "egt.platform.presentation.api", True),
