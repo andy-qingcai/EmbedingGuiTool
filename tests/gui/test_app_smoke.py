@@ -10,18 +10,20 @@ capture, switching the display format must not touch the transport.
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PyQt6.QtWidgets import QDockWidget
 from pytestqt.exceptions import TimeoutError as QtTimeoutError
 
-from egt.app import cli
-from egt.app.bootstrap import build_services
+from egt.app import cli, demo
+from egt.app.bootstrap import AppServices, build_services
 from egt.app.demo import DEMO_GREETING, open_demo_sessions, start_plot_demo, start_power_demo
 from egt.tools.plot.presentation.view import PlotPane
 from egt.tools.ppk2.presentation.view import Ppk2ToolPane
@@ -287,13 +289,106 @@ def test_plot_demo_draws_the_sensor_session_as_three_curves(qtbot, tmp_path: Pat
     assert services.plot_api.read_rows(0, 3) is not None
 
 
+def test_a_demo_step_that_raises_is_reported_and_the_others_still_run(
+    monkeypatch, caplog
+) -> None:
+    """The demo is a convenience: one step failing must not stop the rest, nor the app."""
+    ran: list[str] = []
+
+    def power(window, services) -> None:
+        ran.append("power")
+        raise RuntimeError("no probe answered")
+
+    def sessions(window, services) -> tuple[str, ...]:
+        ran.append("sessions")
+        return ()
+
+    def curves(window, services) -> bool:
+        ran.append("curves")
+        return True
+
+    monkeypatch.setattr(
+        demo, "DEMO_STEPS", (("功耗测量", power), ("串口会话", sessions), ("曲线", curves))
+    )
+    reported: list[str] = []
+    window = SimpleNamespace(report_error=lambda message, detail="": reported.append(message))
+    with caplog.at_level(logging.ERROR):
+        demo.start_demo(window, SimpleNamespace())  # nothing escapes into the caller
+    assert ran == ["power", "sessions", "curves"]
+    assert reported == ["演示未完整启动：功耗测量（详见日志）"]
+    assert "演示：功耗测量未能启动" in caplog.text
+
+
+def _entry_env(config_dir: Path) -> dict[str, str]:
+    env = {
+        **os.environ,
+        "EGT_CONFIG_DIR": str(config_dir),  # never the user's real settings
+        "QT_QPA_PLATFORM": "offscreen",
+    }
+    for name in ("EGT_OPEN", "EGT_WORKSPACE", "EGT_DEMO"):
+        env.pop(name, None)
+    return env
+
+
+_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0  # root writes into read-only directories
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or _ROOT,
+    reason="needs a directory that chmod makes unwritable (not on Windows, not for root)",
+)
+def test_the_real_entry_point_runs_the_demo_with_a_settings_directory_that_cannot_be_written(
+    tmp_path: Path,
+) -> None:
+    """Building the plot pane and saving a setting both run inside Qt slots.
+
+    There an exception ends the process. The pane used to save the default
+    window size while it was being built, so a settings directory that cannot
+    be written kept it - and with it the demo - from starting at all (exit
+    code 2). Now the pane writes nothing until the user changes something: the
+    demo must run as if the settings were writable.
+    """
+    config = tmp_path / "config"
+    config.mkdir()
+    config.chmod(0o500)
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-m", "egt", "--demo", "--workspace", str(tmp_path)],
+            env={**_entry_env(config), "EGT_EXIT_AFTER_MS": "1800"},
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+    finally:
+        config.chmod(0o700)  # let the fixture clean up
+    assert completed.returncode == 0, completed.stderr[-2000:]
+    assert "启动失败" not in completed.stderr and "Traceback" not in completed.stderr
+    assert not (config / "settings.json").exists()  # nothing pretends it was saved
+    assert len(list((tmp_path / "sessions").glob("serial_*/*.log"))) == 3  # the demo ran
+    traces = list((tmp_path / "sessions").glob("ppk2_*/*.npz"))
+    assert len(traces) == 1  # its power trace was finalised by the shutdown path
+
+
 @pytest.mark.app_exec  # runs app.exec() in-process: must be last (see conftest.py)
-def test_runner_hands_the_window_over_for_a_screenshot(qtbot, tmp_path: Path) -> None:
+def test_runner_hands_the_window_over_for_a_screenshot(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
     """``run(on_ready=...)`` is the seam the screenshot script uses."""
     from PyQt6.QtCore import QTimer
 
     services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
     shots: list[Path] = []
+    # One connection on aboutToQuit: the order of the services and the guarding
+    # of each live in AppServices.shutdown(), not in the entry point.
+    shutdowns: list[str] = []
+    original = AppServices.shutdown
+
+    def counted(self: AppServices) -> None:
+        shutdowns.append("shutdown")
+        original(self)
+
+    monkeypatch.setattr(AppServices, "shutdown", counted)
 
     def grab(window) -> None:
         target = tmp_path / "workbench.png"
@@ -301,6 +396,7 @@ def test_runner_hands_the_window_over_for_a_screenshot(qtbot, tmp_path: Path) ->
 
     assert cli.run(services, demo=True, exit_after_ms=2000, on_ready=grab) == 0
     assert len(shots) == 1 and shots[0].stat().st_size > 10_000
+    assert shutdowns == ["shutdown"]
     assert services.serial_api.sessions() == []  # aboutToQuit shut the service down
 
 

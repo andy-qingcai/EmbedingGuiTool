@@ -114,6 +114,16 @@ class _CompositePortScanner:
         return ports
 
 
+#: The services of :class:`AppServices` in the order they are stopped, with the
+#: name the log uses for each. The plot tool reads the serial one and closes a
+#: session through it, so it goes first; the probe comes last.
+SHUTDOWN_ORDER = (
+    ("绘图", "plot_api"),
+    ("串口", "serial_api"),
+    ("功耗", "ppk2_api"),
+)
+
+
 @dataclass(frozen=True, slots=True)
 class AppServices:
     """The fully wired object graph of one application run."""
@@ -131,10 +141,20 @@ class AppServices:
     mock: bool
 
     def shutdown(self) -> None:
-        """Stop every service, in dependency order (the plot tool reads the serial one)."""
-        self.plot_api.shutdown()
-        self.serial_api.shutdown()
-        self.ppk2_api.shutdown()
+        """Stop every service, in dependency order, whatever the one before did.
+
+        The plot tool reads the serial one and closes a session through it, so
+        it goes first; the probe comes last. Each service is stopped even when
+        the one before raised: a probe left measuring because another shutdown
+        failed would never be told to stop. This runs on ``aboutToQuit``, where
+        an exception would end the process - it is logged instead (Chinese, so
+        it reaches the workbench log for as long as there is one).
+        """
+        for name, service in SHUTDOWN_ORDER:
+            try:
+                getattr(self, service).shutdown()
+            except Exception:  # noqa: BLE001 - the next service must be stopped all the same
+                _LOG.exception("停止%s服务失败（其余服务照常停止）", name)
 
     def create_main_window(self) -> MainWindow:
         window = MainWindow(
@@ -262,6 +282,7 @@ __all__ = [
     "PLOT_TOOL_ID",
     "PPK2_TOOL_ID",
     "SERIAL_TOOL_ID",
+    "SHUTDOWN_ORDER",
     "AppServices",
     "build_services",
     "create_application",

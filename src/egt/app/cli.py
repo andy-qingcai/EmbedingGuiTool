@@ -25,7 +25,7 @@ from egt.app.bootstrap import (
     log_level_from,
     setup_logging,
 )
-from egt.app.demo import open_demo_sessions, start_plot_demo, start_power_demo
+from egt.app.demo import start_demo
 
 _LOG = logging.getLogger(__name__)
 
@@ -147,11 +147,16 @@ def run(
     app.setApplicationDisplayName("EGT 嵌入式工具箱")
     window = options.create_main_window()
     app.installEventFilter(QuitThroughWindow(window))
-    # Order matters: the plot tool closes a session it opened through the
-    # serial service, so it shuts down first; the probe comes last.
-    app.aboutToQuit.connect(options.plot_api.shutdown)
-    app.aboutToQuit.connect(options.serial_api.shutdown)
-    app.aboutToQuit.connect(options.ppk2_api.shutdown)
+    # One connection: the order (the plot tool closes a session it opened
+    # through the serial service, so it goes first; the probe comes last) and
+    # the guarding of each step live in one place, AppServices.shutdown().
+    # A plain function, not the bound method: PyQt keeps a weak reference to
+    # the receiver of a bound method, and AppServices (a slots dataclass)
+    # cannot be referred to weakly.
+    def stop_everything() -> None:
+        options.shutdown()
+
+    app.aboutToQuit.connect(stop_everything)
     window.show()
     for tool_id in open_tools:
         try:
@@ -159,11 +164,7 @@ def run(
         except Exception as exc:  # noqa: BLE001 - one missing tool must not stop the rest
             _LOG.error("无法激活工具 %s: %s", tool_id, exc)
     if demo:
-        # The PPK2 pane goes first: the serial sessions split off the newest pane
-        # in the area, so every pane ends up side by side.
-        start_power_demo(window, options)
-        open_demo_sessions(window, options)
-        start_plot_demo(window, options)
+        start_demo(window, options)
     if on_ready is not None:
         on_ready(window)
     if exit_after_ms:

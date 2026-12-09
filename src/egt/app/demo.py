@@ -231,3 +231,28 @@ def start_plot_demo(window, services: AppServices) -> bool:
         return False
     return True
 
+
+#: The demo's steps, in order, and the name each is reported under. The PPK2
+#: pane goes first: the serial sessions split off the newest pane in the area,
+#: so every pane ends up side by side.
+DEMO_STEPS = (
+    ("功耗测量", start_power_demo),
+    ("串口会话", open_demo_sessions),
+    ("曲线", start_plot_demo),
+)
+
+
+def start_demo(window, services: AppServices) -> None:
+    """Run every demo step; one that raises is reported and skipped.
+
+    The window is up by now, and the demo is a convenience: a step that fails
+    must not take the application down with it, nor keep the next step from
+    running. (A step that merely finds nothing to show logs that itself and
+    returns.) The failure reaches the window's status bar and the log.
+    """
+    for what, step in DEMO_STEPS:
+        try:
+            step(window, services)
+        except Exception:  # noqa: BLE001 - a demo step is never fatal
+            _LOG.exception("演示：%s未能启动", what)
+            window.report_error(f"演示未完整启动：{what}（详见日志）")

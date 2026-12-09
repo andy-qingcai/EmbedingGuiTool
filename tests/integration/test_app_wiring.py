@@ -7,6 +7,7 @@ without hardware - and drive a session end to end: ingest -> process -> capture.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -150,6 +151,39 @@ def test_sim_session_end_to_end_with_capture(
         (SessionState.CLOSING, True),
         (SessionState.CLOSED, False),
     ]
+
+
+def test_shutdown_stops_every_service_in_order_whatever_one_of_them_does(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """The plot tool reads the serial one, so it stops first; the probe comes last.
+
+    A service whose stopping raises must not keep the next one running: this
+    is what ``aboutToQuit`` calls, and nothing would stop them afterwards.
+    """
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "cfg")
+    services.serial_api.open_session(SerialConfig(endpoint="sim://sensor"))
+    stopped: list[str] = []
+
+    def watch(name: str, api, *, raises: bool) -> None:  # noqa: ANN001 - any of the three services
+        original = api.shutdown
+
+        def shutdown(*args, **kwargs) -> None:
+            stopped.append(name)
+            original(*args, **kwargs)  # it does its work first...
+            if raises:
+                raise RuntimeError(f"{name} cannot be stopped cleanly")  # ...and then reports
+
+        monkeypatch.setattr(api, "shutdown", shutdown)
+
+    watch("plot", services.plot_api, raises=True)
+    watch("serial", services.serial_api, raises=False)
+    watch("ppk2", services.ppk2_api, raises=False)
+    with caplog.at_level(logging.ERROR):
+        services.shutdown()  # nothing escapes: it runs inside a Qt slot in the application
+    assert stopped == ["plot", "serial", "ppk2"]
+    assert "停止绘图服务失败" in caplog.text
+    assert services.serial_api.sessions() == []  # stopped all the same
 
 
 def test_shutdown_closes_every_session(services: AppServices) -> None:
