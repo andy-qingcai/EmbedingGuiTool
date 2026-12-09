@@ -82,6 +82,9 @@ flowchart LR
 | **工具** `egt.tools.<name>` / `egt.plugins.<name>` | 一个工具的完整业务 | 其它工具的界面与实现（只能经由对方的 domain/application；绘图与热图的 domain/application 连这个也不用到——字节经各自的适配器进来） |
 | **组合根** `egt.app` | 唯一知道所有具体类的地方；装配对象图 | ——（唯一允许被所有人"不知道"的模块） |
 
+0.4.0 新增的 `socket`（网络调试）、`firmware`（ELF/map）、`rtt`（GDB Server 上的 SEGGER RTT）、
+`hci`（btsnoop 日志）四个工具都按同样的四层组织，且只依赖标准库 + PyQt6；线程见 §7 的表。
+
 平台与工具之间只有一个接触面：[`egt/platform/presentation/api.py`](../src/egt/platform/presentation/api.py)。
 平台永不 import 工具；工具通过它拿到 `ToolHost` 来添加面板。
 
@@ -184,6 +187,10 @@ PPK2 工具服从同一条铁律，只是三个类型不同（详见 [PPK2 核�
 | **PPK2 探针线程** `ppk2-probe` | 全应用 1（`Ppk2Service` 构造即启动） | 网关、流水线、换算器、统计、npz sink | 独占访问以上对象；调用 `ProbeListener` |
 | **绘图工作线程** `plot-worker` | 全应用 1（`PlotService` 构造即启动） | 行流水线（解析器、解码器）、入口队列、权威行存储 | 独占访问以上对象；调用 `PlotListener` |
 | **热图工作线程** `heatmap-worker` | 全应用 1（`HeatmapService` 构造即启动） | 帧流水线（解码器）、帧历史、入口队列、文件读取 | 独占访问以上对象；调用 `HeatmapListener` |
+| **网络工作线程** `socket-worker` | 全应用 1（首次激活时创建） | transport、状态机、有界命令队列、计数器 | 独占访问；监听器在锁外调用；`SocketBridge` 回 GUI |
+| **固件分析线程** `firmware-worker` | 全应用 1 | ELF/map 解析、文件读取、对比 | 解析不在 GUI 线程；`FirmwareBridge` 回 GUI |
+| **HCI 分析线程** `hci-worker` | 全应用 1 | btsnoop 解析、过滤、文件读取 | 解析/过滤不在 GUI 线程；`HciBridge` 回 GUI |
+| **RTT 工作线程** `rtt-worker` | 全应用 1 | GDB socket、RTT 控制块/环形缓冲、轮询 | 独占访问；`RttBridge` 回 GUI；连接/扫描只由用户动作启动 |
 | 端口枚举线程 | 临时 | —— | 只做 `list_ports()`，结果经 Qt 信号回 GUI 线程 |
 
 **唯一属主原则**：一个会话的 transport、聚合根、分帧器、落盘 sink 自始至终只被它自己的工作线程访问，

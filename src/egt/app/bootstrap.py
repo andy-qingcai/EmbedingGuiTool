@@ -37,6 +37,8 @@ from egt.shared.clock import SystemClock
 from egt.shared.events import EventBus
 from egt.shared.logging_setup import setup_logging
 from egt.shared.paths import resolve_workspace_dir, user_config_dir
+from egt.tools.firmware.presentation.module import FirmwareToolModule
+from egt.tools.hci.presentation.module import HciToolModule
 from egt.tools.heatmap.application.facade import SERVICE_KEY as HEATMAP_SERVICE_KEY
 from egt.tools.heatmap.application.facade import HeatmapApi
 from egt.tools.heatmap.application.service import HeatmapService
@@ -60,6 +62,7 @@ from egt.tools.ppk2.infrastructure.mock_device import MockPortFactory, mock_cand
 from egt.tools.ppk2.infrastructure.npz_capture import NpzCaptureRepository
 from egt.tools.ppk2.infrastructure.pyserial_ports import PySerialPortFactory
 from egt.tools.ppk2.presentation.module import Ppk2ToolModule
+from egt.tools.rtt.presentation.module import RttToolModule
 from egt.tools.serial.application.dtos import PortInfo
 from egt.tools.serial.application.facade import SERVICE_KEY, SerialToolApi
 from egt.tools.serial.application.ports import PortScanError, PortScanner
@@ -74,6 +77,7 @@ from egt.tools.serial.infrastructure.virtual import (
     SimTransportFactory,
 )
 from egt.tools.serial.presentation.module import SerialToolModule
+from egt.tools.socket.presentation.module import SocketToolModule
 
 _LOG = logging.getLogger(__name__)
 
@@ -265,6 +269,10 @@ def build_services(
     registry.register(Ppk2ToolModule(ppk2_api))
     registry.register(PlotToolModule(plot_api))
     registry.register(HeatmapToolModule(heatmap_api))
+    registry.register(SocketToolModule())
+    registry.register(FirmwareToolModule())
+    registry.register(RttToolModule())
+    registry.register(HciToolModule())
     discovery = EntryPointDiscovery(ENTRY_POINT_GROUP).discover()
     for module in discovery.modules:
         registry.register(module)

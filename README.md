@@ -1,7 +1,7 @@
 # EGT — Embedded GUI Toolbench
 
 > 跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）：一个**工具无关**的工作台外壳 + N 个工具。
-> 当前版本 **0.3.4**（0.1.0 的三个工具 + **绘图** + **热图**；0.3.1 输入层归一化，0.3.2 冻结打包，0.3.3 文件日志 / 插件收集 / CI 矩阵 / Nuitka A/B；0.3.4 绘图触控板与性能、串口紧凑布局、危险操作确认、工具快捷键）。
+> 当前版本 **0.4.0**（在 0.3.x 的串口/PPK2/绘图/热图基础上，新增**主题**、**网络调试**、**固件分析（ELF/map）**、**RTT 终端**、**HCI 日志**；绘图支持触控板手势与保存图片；工具快捷键 Ctrl+1…9）。
 >
 > **先读这一行**：原型只在 macOS arm64 上验证过；**PPK2、真实串口、绘图与热图的真实数据源都没有上过真机**
 > （详见 [已验证 / 未验证](#已验证--未验证)）。
@@ -26,9 +26,13 @@
 | **功耗分析 (PPK2)** | `ppk2` | Nordic Power Profiler Kit II：100 kSa/s 电流采样、实时曲线（min–max 包络）、运行统计、每次测量落盘 npz | **是**，两种方式。① 它会**给被测设备供电 / 调压**：「DUT 上电」与带电调压必须先确认（服务层 + 界面双层）；设备 RESET（0x20）不提供。② 点「刷新」会**打开所有"看起来是 Nordic 设备"的串口**（产品名含 `PPK2` / 厂商含 `Nordic` / `vid == 0x1915`）——Nordic 自家开发板（nRF52 DK、Dongle 等）也在其内，打开即翻转 DTR 并写入一个 `0x19` 字节；其它厂商的串口一律不碰。每次运行第一次点「刷新」会先确认，取消则不扫描 |
 | **绘图** | `plot` | 从一条串口会话或一个文件取数，画多条曲线：改颜色、选显示哪些、滚轮 / 触控板捏合缩放、双指滑动 / 拖动平移、双击复位、滚动窗口（最近 N 点）/ 全部；行格式支持逗号分隔数值（可带表头、可带文本前缀）、`key=value`、自定义正则、二进制定长帧；改格式立即按最近 2 MiB 原始数据重画 | 否，但有一条要注意：面板上的「打开串口…」是请**串口服务**打开端口，**同样翻转 DTR / RTS**（对话框里写着）；这是绘图工具唯一的硬件动作 |
 | **热图** | `heatmap` | 从一条串口会话或文件读**二进制定长帧**，画成方格热图（火焰 / 灰度 / 彩虹 / Viridis），逐帧回放：暂停 / 继续、单步、拖动、帧率可调；帧数据不过桥，按序号取帧 | 否，但有一条要注意：面板上的「打开串口…」经**串口服务**打开端口，**同样翻转 DTR / RTS**；自开的会话默认落盘、由热图工具在断开 / 换源 / 退出时关闭 |
+| **网络调试** | `socket` | 快速 TCP 客户端 / TCP 服务端 / UDP 收发：文本 / HEX、时间戳、自动滚动、清屏；服务端与 UDP 绑定只允许回环地址 | 否，但会建立网络连接：客户端连接、服务端监听、UDP 绑定都只由用户点击触发；**绝不自动连接** |
+| **固件分析** | `firmware` | 解析 ELF32/ELF64（段、节、符号、build-id）与 GNU ld map（内存区、输出段、符号），看内存布局、段大小与符号占用 | 否，只读文件 |
+| **RTT 终端** | `rtt` | 通过 J-Link GDB Server 的 GDB RSP 接入 SEGGER RTT：自动扫描控制块、上/下行通道、终端收发 | 否，但会连接 GDB Server 并读写目标内存（扫描更新 RdOff、发送写入下行缓冲）；不直接占用探针，需用户先启动 GDB Server |
+| **HCI 日志** | `hci` | 解析 Android btsnoop：HCI 命令 / 事件 / ACL / SCO / ISO，常用 opcode/事件/LE Meta 名称、地址、过滤与详情 | 否，只读日志文件 |
 | **CRC 计算** | `crc` | CRC-8 / 16 / 32 等常用算法 | 否。同时是"最小可用插件"的参考实现 |
 
-工具箱里双击工具名即可打开；内置工具的固定快捷键是 **Ctrl+1 串口 / Ctrl+2 PPK2 / Ctrl+3 绘图 / Ctrl+4 热图 / Ctrl+5 CRC**（第三方工具不占固定键位）。
+工具箱里双击工具名即可打开；内置工具的固定快捷键是 **Ctrl+1 串口 / Ctrl+2 PPK2 / Ctrl+3 绘图 / Ctrl+4 热图 / Ctrl+5 CRC / Ctrl+6 网络调试 / Ctrl+7 固件分析 / Ctrl+8 RTT / Ctrl+9 HCI**（第三方工具不占固定键位）。「视图 → 主题」可选浅色 / 深色 / 跟随系统。
 
 ## 快速开始
 
@@ -206,6 +210,11 @@ src/egt/
 | [docs/sources.md](docs/sources.md) | 共享字节源内核：DTO / 端口 / 文件适配器 / 串口消费套件 / 端点对话框 |
 | [docs/plot-tool.md](docs/plot-tool.md) · [plot-core](docs/plot-core.md) · [plot-infrastructure](docs/plot-infrastructure.md) | 绘图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器 |
 | [docs/heatmap-tool.md](docs/heatmap-tool.md) · [heatmap-core](docs/heatmap-core.md) · [heatmap-infrastructure](docs/heatmap-infrastructure.md) | 热图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器与 `sim://matrix` |
+| [docs/socket-tool.md](docs/socket-tool.md) | 网络调试：TCP client/server、UDP、回环绑定与线程模型 |
+| [docs/firmware-tool.md](docs/firmware-tool.md) | 固件分析：ELF32/64、GNU ld map、符号/内存表 |
+| [docs/rtt-tool.md](docs/rtt-tool.md) | RTT 终端：GDB Server、RTT 控制块/环形缓冲、真机未验证边界 |
+| [docs/hci-tool.md](docs/hci-tool.md) | HCI 日志：btsnoop、H4 解码、过滤与详情 |
+| [docs/dapstudio-comparison.md](docs/dapstudio-comparison.md) | 与 DapStudio 的能力对比、取舍与后续缺口 |
 | [docs/NOTES.md](docs/NOTES.md) · [docs/LEARNINGS.md](docs/LEARNINGS.md) | 怪癖与坑 · 反思日志 |
 | [CHANGELOG.md](CHANGELOG.md) | 变更日志 |
 | [AGENTS.md](AGENTS.md) | 给在此仓库工作的 AI agent 的指路（改代码前先读） |

@@ -153,7 +153,19 @@ sequenceDiagram
 * 发现失败（`DiscoveryIssue`）记 WARNING，会出现在日志面板——这是插件
   装不上时的第一诊断入口。
 
-## 7. 布局持久化
+## 7. 主题
+
+「视图 → 主题」提供 **浅色 / 深色 / 跟随系统**，选择存在 `shell.theme`（`"light"` /
+`"dark"` / `"system"`；未知值按 `system`）。主题由平台显示层的 `theme.py` 一组
+`QPalette` + 一份 QSS 模板实现，应用在进程级 `QApplication` 上，已有面板不重建。
+`SYSTEM` 在应用时解析 `QStyleHints.colorScheme()`，并监听 `colorSchemeChanged`
+实时跟随；无平台主题（offscreen）回退浅色。
+
+首次应用会切到 Fusion 样式（macOS 原生样式忽略大部分 palette 角色）。自绘画布
+（绘图/PPK2 图表、串口接收区）保持白底文档式外观，深色只改外壳；这是刻意的，
+避免了图表墨色与像素测试随主题漂移。写设置失败只上报，不阻止本次切换。
+
+## 8. 布局持久化
 
 `save_layout()` 把 `saveGeometry()` / `saveState()` 以 base64 存进
 `SettingsService`；`restore_layout()` 恢复。数据损坏 / 缺失 / 类型不对一律
@@ -161,7 +173,7 @@ sequenceDiagram
 `report_error`，不崩。组合根可在构造后显式 `restore_layout()`；壳层关闭时
 自动 `save_layout()`。「视图 → 重置布局」清掉两个 key 并把所有面板放回默认位置。
 
-## 8. 对工具的零信任策略
+## 9. 对工具的零信任策略
 
 壳层假设工具代码随时会抛异常：
 
@@ -176,16 +188,17 @@ sequenceDiagram
 错误统一走 `report_error(message, detail="")`：写 ERROR 日志（出现在日志面板）
 + 状态栏临时消息（5 秒），绝不弹模态框打断用户。
 
-## 9. 设置 key 表
+## 10. 设置 key 表
 
 | key | 类型 | 写入者 | 含义 |
 | --- | --- | --- | --- |
 | `shell.geometry` | str（base64） | 壳层 | 主窗口几何（`saveGeometry()`） |
 | `shell.state` | str（base64） | 壳层 | 停靠布局（`saveState()`） |
+| `shell.theme` | str | 用户切换主题 | `"light"` / `"dark"` / `"system"` |
 
 工具自己的 key 必须带 `<tool_id>.` 前缀（见[插件开发指南](plugins.md)）。
 
-## 10. 已知边界
+## 11. 已知边界
 
 * offscreen / 无窗口管理器环境下 `restoreGeometry` 的尺寸会被屏幕裁剪，
   布局往返测试断言的是**停靠安排**而非像素几何。

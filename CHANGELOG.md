@@ -3,6 +3,43 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。每一条都写清"做了什么"与"为什么"。
 
+## [0.4.0] - 2026-12-10
+
+主题与四个新工具：网络调试、固件分析（ELF/map）、RTT 终端、HCI 日志；并对照 DapStudio
+补齐了 RTT 设置/通道过滤与固件版本对比。
+
+### 新增
+
+- **主题**：「视图 → 主题」浅色 / 深色 / 跟随系统。平台显示层一套 QPalette + QSS 模板，
+  进程级应用、面板不重建；SYSTEM 跟随 `colorSchemeChanged`；`shell.theme` 持久化，
+  写失败只上报不阻止切换。自绘图表/接收区保持白底文档式画布。
+- **网络调试（`socket`）**：TCP 客户端、TCP 服务端（一次一个活动客户端、断开后继续监听）、
+  UDP；文本/HEX、时间戳、自动滚动、清屏。服务端与 UDP 绑定只允许回环地址，客户端连接/
+  监听/绑定全部由用户点击触发。一条 `socket-worker` + 有界命令队列/桥接。
+- **固件分析（`firmware`）**：ELF32/ELF64（段、节、符号、build-id、符号大小 Top）与
+  GNU ld map（内存区、输出段、符号）解析；概览/内存/符号三页，过滤/排序，5000 行截断提示。
+  64 MiB 上限，`firmware-worker` 解析，不在 GUI 线程。
+- **RTT 终端（`rtt`）**：经 GDB Server（J-Link / pyOCD / OpenOCD）接入 SEGGER RTT；
+  扫描 RAM 找控制块，兼容官方与简化描述符布局、32/64 位；上/下行环形缓冲读写；
+  文本/HEX、时间戳、自动滚动、通道表。`rtt-worker` 独占 GDB socket，不直接占用探针。
+- **HCI 日志（`hci`）**：Android btsnoop 解析（时间戳、方向、丢包），H4 命令/事件/ACL/
+  SCO/ISO 解码，常用 opcode/事件/LE Meta 名称、地址、L2CAP 头；类型/方向/文本过滤，
+  5000 行表格 + 详情 hex，`hci-worker` 解析。
+- **工具快捷键**：Ctrl+6 网络调试 / Ctrl+7 固件分析 / Ctrl+8 RTT / Ctrl+9 HCI（连同
+  Ctrl+1…5 的内置工具）。
+- **[与 DapStudio 的对比](docs/dapstudio-comparison.md)**：记录能力矩阵、EGT 的取舍与仍需
+  真机/依赖的缺口。
+
+### 验证
+
+- 全量 __TEST_COUNT__ 条测试通过（pytest 退出码 0），ruff 0；导出目录全量 pytest 通过。
+- 四个新工具全部离线测试：socket 用 loopback TCP/UDP 与假 transport；firmware/HCI 用
+  `struct` 构造 ELF/btsnoop；RTT 用合成 RTT 内存与 loopback fake GDB Server；无真实端口。
+- PyInstaller 0.4.0 重建并跑三条冻结冒烟（版本 / crc 插件 / demo）。
+- 未上真机：真实网络设备、真实 J-Link/GDB Server、真实 Android 抓包、真实厂商 ELF/map
+  大样本；DapStudio 的直接 CMSIS-DAP 烧录/调试、SWO/ITM、MQTT/Modbus/CAN/EtherCAT、
+  SystemView、内置 MCP 仍未实现（见对比文档）。
+
 ## [0.3.4] - 2026-12-10
 
 体验优化：绘图能真正用触控板放大/滑动、全量视图不再卡；串口并排时不再把窗口撑爆；

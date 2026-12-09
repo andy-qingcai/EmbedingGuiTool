@@ -106,7 +106,17 @@ def test_production_mode_also_offers_virtual_ports(tmp_path: Path, monkeypatch) 
 
 def test_registry_holds_the_builtin_and_the_discovered_tool(services: AppServices) -> None:
     ids = {module.descriptor.id for module in services.registry.all()}
-    assert {"serial", "ppk2", "plot", "heatmap", "crc"} <= ids
+    assert {
+        "serial",
+        "ppk2",
+        "plot",
+        "heatmap",
+        "socket",
+        "firmware",
+        "rtt",
+        "hci",
+        "crc",
+    } <= ids
     assert services.discovery_issues == ()
 
 

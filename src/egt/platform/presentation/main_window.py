@@ -64,6 +64,10 @@ TOOL_SHORTCUTS = {
     "plot": "Ctrl+3",
     "heatmap": "Ctrl+4",
     "crc": "Ctrl+5",
+    "socket": "Ctrl+6",
+    "firmware": "Ctrl+7",
+    "rtt": "Ctrl+8",
+    "hci": "Ctrl+9",
 }
 
 _AREA_MAP: dict[PaneArea, Qt.DockWidgetArea] = {

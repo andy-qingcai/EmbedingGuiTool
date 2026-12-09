@@ -70,18 +70,52 @@ HEATMAP_DISPLAY_APPLICATION_MODULES = frozenset(
         "egt.tools.heatmap.application.ports",
     }
 )
+SOCKET_DISPLAY_APPLICATION_MODULES = frozenset(
+    {
+        "egt.tools.socket.application.facade",
+        "egt.tools.socket.application.dtos",
+        "egt.tools.socket.application.ports",
+    }
+)
+FIRMWARE_DISPLAY_APPLICATION_MODULES = frozenset(
+    {
+        "egt.tools.firmware.application.facade",
+        "egt.tools.firmware.application.dtos",
+        "egt.tools.firmware.application.ports",
+    }
+)
+RTT_DISPLAY_APPLICATION_MODULES = frozenset(
+    {
+        "egt.tools.rtt.application.facade",
+        "egt.tools.rtt.application.dtos",
+        "egt.tools.rtt.application.ports",
+    }
+)
+HCI_DISPLAY_APPLICATION_MODULES = frozenset(
+    {
+        "egt.tools.hci.application.facade",
+        "egt.tools.hci.application.dtos",
+        "egt.tools.hci.application.ports",
+    }
+)
 #: Tool contexts whose display may reach only the listed application modules.
 DISPLAY_APPLICATION_MODULES = {
     "serial": SERIAL_DISPLAY_APPLICATION_MODULES,
     "ppk2": PPK2_DISPLAY_APPLICATION_MODULES,
     "plot": PLOT_DISPLAY_APPLICATION_MODULES,
     "heatmap": HEATMAP_DISPLAY_APPLICATION_MODULES,
+    "socket": SOCKET_DISPLAY_APPLICATION_MODULES,
+    "firmware": FIRMWARE_DISPLAY_APPLICATION_MODULES,
+    "rtt": RTT_DISPLAY_APPLICATION_MODULES,
+    "hci": HCI_DISPLAY_APPLICATION_MODULES,
 }
 
 #: Tools whose parsing, storing and drawing are standard-library work: such a
 #: context takes no outside help but Qt, and its processing stage knows no other
 #: tool (its adapters are the only bridge to one).
-STANDARD_LIBRARY_TOOLS = frozenset({"plot", "heatmap"})
+STANDARD_LIBRARY_TOOLS = frozenset(
+    {"plot", "heatmap", "socket", "firmware", "rtt", "hci"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,9 +335,23 @@ def test_index_sees_the_real_code(index: Index) -> None:
         "ppk2",
         "plot",
         "heatmap",
+        "socket",
+        "firmware",
+        "rtt",
+        "hci",
         "crc",
     }
-    for context in ("platform", "serial", "ppk2", "plot", "heatmap"):
+    for context in (
+        "platform",
+        "serial",
+        "ppk2",
+        "plot",
+        "heatmap",
+        "socket",
+        "firmware",
+        "rtt",
+        "hci",
+    ):
         assert set(LAYERS) <= layers_by_context[context], f"{context} lacks a layer"
     assert len(index.imports) > 150
 
@@ -427,6 +475,24 @@ def test_plot_display_depends_only_on_the_facade(index: Index) -> None:
     _assert_clean(
         violations,
         "the plot presentation may import only facade/dtos/ports from its application layer",
+    )
+
+
+@pytest.mark.parametrize("context", ["socket", "firmware", "rtt", "hci"])
+def test_new_tool_display_depends_only_on_its_facade(index: Index, context: str) -> None:
+    """The new tools' display layers know their facade, not the runtime behind it."""
+    violations = _display_reaching_past_the_facade(index, context)
+    _assert_clean(
+        violations,
+        f"the {context} presentation may import only facade/dtos/ports from its "
+        "application layer",
+    )
+
+
+@pytest.mark.parametrize("context", ["socket", "firmware", "rtt", "hci"])
+def test_new_tools_need_no_third_party_library_but_qt(index: Index, context: str) -> None:
+    _assert_no_third_party_but_qt(
+        index, context, "parsing, protocol handling and drawing use stdlib + Qt"
     )
 
 

@@ -5,18 +5,17 @@
 ## 这是什么
 
 EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）。
-一个工具无关的工作台外壳 + N 个工具。当前工具：**串口调试**（多串口同时收发）、**功耗分析 PPK2**（Nordic PPK2 电流采集、落盘 npz）、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线：缩放、滚动窗口、改颜色；读串口会话要经过串口工具发布的门面/适配器，自己不占有端口）、**热图**（串口会话 / 文件 → 二进制定长帧的方格热图，逐帧回放；同样经串口门面取数、帧数据不过桥、按序号取帧）。
-**PPK2、真实串口、绘图与热图的真实数据源都还没有上过真机**——涉及它们的"应该能工作"都只是 mock 上成立。
+一个工具无关的工作台外壳 + N 个工具。当前工具：**串口调试**（多串口同时收发）、**功耗分析 PPK2**、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线）、**热图**（二进制定长帧 → 方格热图与回放）、**网络调试**（TCP client/server、UDP；服务端只绑回环）、**固件分析**（ELF / GNU ld map）、**RTT 终端**（经 GDB Server 接入 SEGGER RTT）、**HCI 日志**（Android btsnoop 解码）。外壳另有**浅色 / 深色 / 跟随系统**主题。
+**PPK2、真实串口、绘图/热图的真实数据源、RTT 真实探针、网络真实设备都还没有上过真机**；固件/HCI 解析只用合成样本验证过。涉及它们的"应该能工作"都只是 mock / 合成数据上成立。
 
 ## 铁律（高于一切）
 
-**数据的载入 / 处理 / 显示必须分离解耦。** 数据流单向：串口 `DataChunk → StreamRecord → str`；PPK2 `bytes → SampleBatch → 曲线 / 文本`；绘图 `RawChunk → RowBatch → 曲线`；热图 `RawChunk → FrameNotice / FrameData → 方格热图`。
+**数据的载入 / 处理 / 显示必须分离解耦。** 数据流单向：串口 `DataChunk → StreamRecord → str`；PPK2 `bytes → SampleBatch → 曲线 / 文本`；绘图 `RawChunk → RowBatch → 曲线`；热图 `RawChunk → FrameNotice / FrameData → 方格热图`；网络 `socket bytes → NetMessage → 文本`；固件 `文件 → ElfReport/MapReport → 表格`；RTT `GDB 内存 → RttDataEvent → 终端`；HCI `btsnoop bytes → HciRecord → 表格`。
 
 - 领域层纯 Python，零第三方依赖；Qt 只准出现在 `presentation` 与组合根。
 - pyserial 只准出现在工具的 `infrastructure`（串口：`egt/tools/serial/infrastructure`；PPK2：`egt/tools/ppk2/infrastructure`）；numpy **只准**出现在 `egt/tools/ppk2/infrastructure`。
-绘图与热图上下文**只准** import PyQt6 这一个第三方库（`test_plot_needs_no_third_party_library_but_qt`、
-  `test_heatmap_needs_no_third_party_library_but_qt`）。
-- 显示层对应用层只准 import `facade` / `dtos` / `ports`（四个工具都是，各有具名守卫测试）。
+绘图、热图、网络调试、固件分析、RTT、HCI 六个上下文**只准** import PyQt6 这一个第三方库（各有 `test_*_needs_no_third_party_library_but_qt`）。
+- 显示层对应用层只准 import `facade` / `dtos` / `ports`（九个上下文都是，各有具名守卫测试）。
 - 平台永不 import 工具；工具之间只准到达对方的 `domain` / `application`。绘图与热图的 `domain` / `application`
   连这个也不准：串口门面只在串口工具发布的适配器（`serial/application/serial_source.py`）里被认识，
   绘图/热图的 `infrastructure/serial_source.py` 只是给它加工具名的薄包装（`test_plot_processing_knows_no_other_tool`、
@@ -34,6 +33,9 @@ EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具�
 - **自检脚本默认不打开任何真实端口**（串口要 `--port`，PPK2 探测候选口要 `--discover`）；这条承诺由 `tests/integration/test_probe_scripts.py` 钉住。
 - **采样数据一律落盘**到 `<workspace>/sessions/<工具>_<时间戳>/`；界面与日志只引用路径 + 摘要。网络服务只绑 127.0.0.1。绘图与热图工具自己不落盘，但经串口服务打开的会话默认落盘（适配器用 `capture=True`）。
 - **绘图与热图工具的「打开串口…」同样会翻转 DTR / RTS**：端口是请串口服务打开的（对话框里写着这句），这是这两个工具唯一的硬件动作；关掉的是它自己打开的会话，旁听的会话不动。热图激活失败时演示不打开任何端口（`tests/gui/test_app_smoke.py::test_heatmap_demo_opens_no_port_when_the_tool_fails_to_show`）。
+- **网络调试会打开 socket**：TCP client 连接、TCP server 监听、UDP 绑定都只由用户点击触发；**服务端与 UDP 绑定只允许回环地址**（127.0.0.1 / localhost / ::1），客户端可以连用户输入的任意地址。测试只用 loopback 与假 transport，绝不访问外网。
+- **RTT 终端经 GDB Server 访问目标，不直接占用探针**：连接、扫描、开始接收、发送都只由用户点击触发；扫描会经 GDB 更新 up 缓冲 `RdOff`，发送会写目标 down 缓冲。未在真实 J-Link / pyOCD / OpenOCD 上验证；不要把"连接到 GDB Server"写成"已接管探针"。
+- **固件分析与 HCI 日志只读文件**：64 MiB 上限，不写目标、不碰探针。
 - **Qt 槽里不得让异常逃出**：全仓库没有 `sys.excepthook`，槽里未处理的异常 = SIGABRT。会失败的调用（写设置、调别的服务）在槽里要自己兜住，并报告到界面或日志（`tests/gui/plot/test_view.py::TestSettings`、`tests/gui/heatmap/test_view.py::TestSettings`、`tests/gui/{serial,plot,heatmap}/test_open_dialog.py`、`tests/integration/test_app_wiring.py` 的关机次序测试）。面板构造时**不得**写设置；进程内测试只能证明异常没逃出槽，"程序没结束"由独立进程的真实入口测试证明。
 
 ## 常用命令
@@ -106,6 +108,12 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 
 **绘图**：全应用一个绘图服务、一条 `plot-worker` 线程，独占行流水线、入口队列与权威行存储。字节在**串口工具的**会话工作线程上到达：适配器回调只入有界队列（256 块）就返回。一把**不可重入**的锁守着队列、状态与快照，锁内绝不调监听器、绝不进串口源。GUI 线程经 `PlotBridge`（512 事件 + 40 ms 定时器）收事件。详见 [plot-core.md](docs/plot-core.md) §7。
 
+**网络调试**：一条 `socket-worker` 线程独占 transport、状态机与有界命令队列（32 条）；监听器在锁外调用，GUI 经 `SocketBridge`（256 事件 + 40 ms）收事件。关闭面板/停用先断连接再停线程。详见 [docs/socket-tool.md](docs/socket-tool.md)。
+
+**固件分析 / HCI 日志**：各一条 `firmware-worker` / `hci-worker` 线程负责文件读取与解析，GUI 经各自的有界桥接收快照；文件上限 64 MiB，解析不在 GUI 线程。
+
+**RTT**：一条 `rtt-worker` 线程独占 GDB socket 与轮询循环；连接/扫描/流式读取只在用户动作后开始，GUI 经 `RttBridge` 收通道数据与状态。详见 [docs/rtt-tool.md](docs/rtt-tool.md)。
+
 **热图**：全应用一个热图服务、一条 `heatmap-worker` 线程，独占帧流水线、帧历史与文件读取。字节同样在**串口工具的**会话工作线程上到达：适配器回调只入有界队列（256 块）就返回。同一把**不可重入**的锁守队列、状态与快照，锁内绝不调监听器、绝不进串口源；监听器只收到序号，显示侧按序号 `read_frame` 取帧。GUI 线程经 `HeatmapBridge`（256 事件 + 40 ms 定时器）收事件。关机次序固定为 绘图 → 热图 → 串口 → PPK2（`AppServices.shutdown()`，`aboutToQuit` 只接这一处）。详见 [heatmap-core.md](docs/heatmap-core.md) §6 与 [ADR-0012](docs/adr/0012-heatmap-fixed-frames-worker-thread-tabbed-strip.md)。
 
 锁规则与关机次序都有测试钉住：`tests/unit/plot/test_runtime.py::test_no_lock_is_held_while_a_listener_runs`、
@@ -119,7 +127,7 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 - 全部离线可跑；**绝不打开真实串口**，尤其不要碰 `/dev/cu.debug-console` 与 `/dev/cu.Bluetooth-Incoming-Port` 这类系统端口。真机验证只走 `scripts/probe_device.py` / `scripts/probe_ppk2.py`，且要打开的端口必须由用户点名（`--port`；PPK2 探测候选口另需用户同意 `--discover`）。**不要自行加参数去碰真实端口。**
 - **测试里不要枚举宿主机的真实端口**：`comports()` 一律打桩。注意 `Ppk2Gateway` 默认的候选口提供器是它自己模块里 import 的 `candidate_ports`——替换调用方脚本里的同名函数对它无效，要把 `candidates=` 显式传进去。
 - GUI 测试用 pytest-qt（`qtbot`）+ offscreen；表示层测试用 Fake 门面（`tests/gui/serial/fake_api.py`、`tests/gui/ppk2/fake_api.py`），不接真服务。无界面的端到端测试用 `tests/support/fake_transport.py`、`tests/support/fake_probe.py` 或 `sim://`。
-- **替身必须与真身逐格对拍**：新增或修改门面方法时，在 `tests/gui/serial/test_fake_parity.py` / `tests/gui/ppk2/test_fake_parity.py` 的表里加一行，并同步 Fake 的守卫（替身比真身宽松**或**更严都会让界面代码沿错误的路径通过测试）。四个对拍文件：`tests/gui/{serial,ppk2,plot,heatmap}/test_fake_parity.py`。
+- **替身必须与真身逐格对拍**：新增或修改门面方法时，在对应 `test_fake_parity.py` 的表里加一行，并同步 Fake 的守卫（替身比真身宽松**或**更严都会让界面代码沿错误的路径通过测试）。对拍文件：`tests/gui/{serial,ppk2,plot,heatmap,socket,firmware,rtt,hci}/test_fake_parity.py`。
 - 真实入口（`cli.main()`，内含 `app.exec()`）用**子进程**跑；确需进程内跑事件循环的测试打 `app_exec` 标记，由 `tests/gui/conftest.py` 强制排到最后——`exec()` 返回之后 `qtbot` 不再派发事件。
 - 每个模块覆盖 正常 / 边界 / 失败；等待用轮询 helper（≤3 s），不用固定 sleep。pytest 的 `request` 是保留夹具名，`parametrize` 的参数不要叫它。
 - 任何随数据增长的缓冲都要有上限并在超限时显式标记。
@@ -152,6 +160,11 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 | [docs/crc-tool.md](docs/crc-tool.md) | CRC 插件（最小可用插件参考实现） |
 | [docs/plot-tool.md](docs/plot-tool.md) · [plot-core](docs/plot-core.md) · [plot-infrastructure](docs/plot-infrastructure.md) | 绘图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器 |
 | [docs/heatmap-tool.md](docs/heatmap-tool.md) · [heatmap-core](docs/heatmap-core.md) · [heatmap-infrastructure](docs/heatmap-infrastructure.md) | 热图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器与 `sim://matrix` |
+| [docs/socket-tool.md](docs/socket-tool.md) | 网络调试：TCP client/server、UDP、回环绑定策略、线程模型 |
+| [docs/firmware-tool.md](docs/firmware-tool.md) | 固件分析：ELF32/64、GNU ld map、符号/内存表 |
+| [docs/rtt-tool.md](docs/rtt-tool.md) | RTT 终端：GDB Server、控制块布局、通道读写、真机未验证边界 |
+| [docs/hci-tool.md](docs/hci-tool.md) | HCI 日志：btsnoop、H4 解码、过滤与详情 |
+| [docs/dapstudio-comparison.md](docs/dapstudio-comparison.md) | 与 DapStudio 的能力对比、EGT 的取舍与后续缺口 |
 | [docs/sources.md](docs/sources.md) | 共享字节源内核：DTO / 端口 / 文件适配器 / 串口消费套件 / 端点对话框 |
 | [docs/packaging.md](docs/packaging.md) | 打包：方案对比（PyInstaller / Nuitka / …）、构建、冒烟、签名与分发限制 |
 | [docs/NOTES.md](docs/NOTES.md) · [docs/LEARNINGS.md](docs/LEARNINGS.md) | 怪癖与坑 · 反思日志 |
