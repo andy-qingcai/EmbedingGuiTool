@@ -18,12 +18,25 @@ from pathlib import Path
 from PyInstaller.utils.hooks import copy_metadata
 
 ROOT = Path(SPECPATH).parent
+sys.path.insert(0, str(ROOT / "packaging"))
+from plugin_discovery import installed_plugin_targets  # noqa: E402
+
 VERSION = re.search(
     r'__version__ = "([^"]+)"', (ROOT / "src" / "egt" / "__init__.py").read_text()
 ).group(1)
 
-datas = copy_metadata("egt")  # the entry points (egt.tools -> crc) live here
-hiddenimports = ["egt.plugins.crc.module"]
+# Every egt.tools entry point installed at build time: metadata (the entry
+# point table) and module (hidden import - nothing imports the plugin
+# statically). On a frozen app, runtime plugin installation is not possible;
+# this is the whole plugin story for the bundle.
+datas = []
+hiddenimports = []
+copied = set()
+for target in installed_plugin_targets():
+    if target.distribution not in copied:
+        datas += copy_metadata(target.distribution)
+        copied.add(target.distribution)
+    hiddenimports.append(target.module)
 
 a = Analysis(
     [str(ROOT / "packaging" / "egt_entry.py")],

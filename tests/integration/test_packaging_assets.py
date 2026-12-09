@@ -10,6 +10,7 @@ optional dependency declaration.
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,21 +25,38 @@ def load_script(name: str):
     return module
 
 
-def test_the_frozen_entry_point_uses_the_real_cli() -> None:
-    from egt.app import cli
-
+def load_entry():
     path = ROOT / "packaging" / "egt_entry.py"
     spec = importlib.util.spec_from_file_location("egt_frozen_entry", path)
     assert spec is not None and spec.loader is not None
     entry = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(entry)
-    assert entry.main is cli.main
+    return entry
+
+
+def test_the_frozen_entry_point_uses_the_real_cli() -> None:
+    from egt.app import cli
+
+    assert load_entry().main is cli.main
+
+
+def test_a_windowed_build_gets_std_streams_where_python_has_none(monkeypatch) -> None:
+    # PyInstaller's console=False on Windows starts with sys.stdout / stderr
+    # set to None; ``--version`` and the startup error path write to them.
+    entry = load_entry()
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    entry.ensure_std_streams()
+    assert sys.stdout is not None and sys.stderr is not None
+    sys.stdout.write("")  # the null device accepts writes
+    sys.stderr.write("")
 
 
 def test_the_spec_collects_the_entry_point_metadata_and_the_crc_plugin() -> None:
     spec = (ROOT / "packaging" / "EGT.spec").read_text(encoding="utf-8")
-    assert 'copy_metadata("egt")' in spec  # entry points travel with the bundle
-    assert "egt.plugins.crc.module" in spec  # dynamically imported: a hidden import
+    assert "installed_plugin_targets()" in spec  # every entry point at build time
+    assert "copy_metadata(target.distribution)" in spec  # its entry-point table travels
+    assert "hiddenimports.append(target.module)" in spec  # its module is imported dynamically
     assert "BUNDLE(" in spec and "COLLECT(" in spec
 
 
@@ -56,6 +74,14 @@ def test_the_smoke_script_finds_the_platform_artifact() -> None:
     assert binary.parent.name == "MacOS" or binary.name in {"EGT", "EGT.exe"}
 
 
+def test_the_smoke_script_does_not_assume_a_console() -> None:
+    # A windowed Windows build prints nowhere: the version check accepts empty
+    # output, and the crc check reads the log file instead of stderr.
+    source = (ROOT / "scripts" / "smoke_binary.py").read_text(encoding="utf-8")
+    assert '(version.stdout or version.stderr or "")' in source
+    assert "已激活工具 crc" in source
+
+
 def test_pyinstaller_is_an_optional_packaging_dependency_only() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "[project.optional-dependencies]" in text
@@ -63,3 +89,41 @@ def test_pyinstaller_is_an_optional_packaging_dependency_only() -> None:
     assert "pyinstaller" in packaging.lower()
     runtime = text.split("[project.optional-dependencies]", 1)[0]
     assert "pyinstaller" not in runtime.lower()  # not shipped with the app
+
+
+def test_installed_entry_points_become_plugin_targets() -> None:
+    import importlib.util
+
+    path = ROOT / "packaging" / "plugin_discovery.py"
+    spec = importlib.util.spec_from_file_location("plugin_discovery", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    import sys
+
+    sys.modules[spec.name] = module  # dataclasses look the module up while decorating
+    spec.loader.exec_module(module)
+
+    class Dist:
+        name = "acme-egt"
+
+    class EntryPoint:
+        value = "acme_tool.module:AcmeTool"
+        dist = Dist()
+
+    class Bare:
+        value = "solo.module:Tool"
+        dist = None
+
+    targets = module.installed_plugin_targets([EntryPoint(), EntryPoint(), Bare()])
+    assert [(t.distribution, t.module) for t in targets] == [
+        ("acme-egt", "acme_tool.module"),
+        ("egt", "solo.module"),
+    ]
+
+
+def test_the_ci_workflow_covers_tests_and_frozen_builds_on_the_three_platforms() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "ubuntu-latest" in workflow and "windows-latest" in workflow
+    assert "macos-14" in workflow
+    assert "scripts/build_binary.py" in workflow and "scripts/smoke_binary.py" in workflow
+    assert "python -m pytest -q" in workflow

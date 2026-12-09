@@ -24,6 +24,9 @@ DIST = ROOT / "dist"
 BUILD = ROOT / "build" / "pyinstaller"
 SPEC = ROOT / "packaging" / "EGT.spec"
 
+sys.path.insert(0, str(ROOT / "packaging"))
+from plugin_discovery import installed_plugin_targets  # noqa: E402
+
 
 def _size(path: Path) -> str:
     """Disk size of an artifact, counting every real file once (symlinks skipped)."""
@@ -72,6 +75,8 @@ def main() -> int:
         str(BUILD),
         str(SPEC),
     ]
+    plugins = installed_plugin_targets()
+    print("plugins:", ", ".join(f"{p.distribution}:{p.module}" for p in plugins) or "(none)")
     print("building:", " ".join(command))
     completed = subprocess.run(command, cwd=ROOT, check=False)
     if completed.returncode != 0:

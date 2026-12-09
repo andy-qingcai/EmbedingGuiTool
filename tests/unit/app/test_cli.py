@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import logging
 
 import pytest
 
 from egt.app import cli
 from egt.app.bootstrap import ENV_EXIT_AFTER_MS
+
+
+@pytest.fixture(autouse=True)
+def _isolated_log_dir(monkeypatch, tmp_path) -> None:
+    """``main`` now writes a log file; never the developer's real data directory."""
+    monkeypatch.setenv("EGT_LOG_DIR", str(tmp_path / "logs"))
 
 
 class TestParser:
@@ -39,6 +46,30 @@ class TestHelpers:
     def test_split_tool_ids_tolerates_blanks(self) -> None:
         assert cli.split_tool_ids(" serial, crc ,,") == ("serial", "crc")
         assert cli.split_tool_ids("") == ()
+
+    def test_open_tools_log_success_and_both_kinds_of_failure(self, caplog) -> None:
+        class Window:
+            def __init__(self) -> None:
+                self.activated: list[str] = []
+
+            def activate_tool(self, tool_id: str) -> None:
+                if tool_id == "ghost":
+                    raise KeyError(tool_id)
+                if tool_id != "empty":
+                    self.activated.append(tool_id)
+
+            def active_tools(self) -> tuple[str, ...]:
+                return tuple(self.activated)
+
+        window = Window()
+        with caplog.at_level(logging.INFO, logger="egt.app.cli"):
+            cli._activate_open_tools(window, ["ghost", "crc", "empty"])
+
+        # One broken tool does not stop the next; a pane-less tool is a defect.
+        assert window.activated == ["crc"]
+        assert "无法激活工具 ghost" in caplog.text
+        assert "已激活工具 crc" in caplog.text
+        assert "工具 empty 激活后没有可显示的面板" in caplog.text
 
     def test_exit_hook_reads_only_non_negative_integers(self) -> None:
         assert cli.exit_after_ms_from_environ({ENV_EXIT_AFTER_MS: "500"}) == 500

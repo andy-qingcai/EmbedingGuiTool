@@ -217,6 +217,7 @@ def test_the_real_entry_point_runs_the_demo_and_exits_cleanly(tmp_path: Path) ->
         **os.environ,
         "EGT_EXIT_AFTER_MS": "1800",
         "EGT_CONFIG_DIR": str(tmp_path / "config"),  # never the user's real settings
+        "EGT_LOG_DIR": str(tmp_path / "logs"),
         "QT_QPA_PLATFORM": "offscreen",
     }
     for name in ("EGT_OPEN", "EGT_WORKSPACE", "EGT_DEMO"):
@@ -232,6 +233,8 @@ def test_the_real_entry_point_runs_the_demo_and_exits_cleanly(tmp_path: Path) ->
     assert completed.returncode == 0, completed.stderr[-2000:]
     assert "启动失败" not in completed.stderr
     assert (tmp_path / "config").is_dir()
+    log_file = tmp_path / "logs" / "egt.log"
+    assert log_file.is_file() and log_file.stat().st_size > 0  # a GUI launch would still log
 
     captures = list((tmp_path / "sessions").glob("serial_*/*.log"))
     assert len(captures) == 4  # three serial devices and the heatmap's matrix device
@@ -444,6 +447,7 @@ def _entry_env(config_dir: Path) -> dict[str, str]:
     env = {
         **os.environ,
         "EGT_CONFIG_DIR": str(config_dir),  # never the user's real settings
+        "EGT_LOG_DIR": str(config_dir.parent / "logs"),
         "QT_QPA_PLATFORM": "offscreen",
     }
     for name in ("EGT_OPEN", "EGT_WORKSPACE", "EGT_DEMO"):

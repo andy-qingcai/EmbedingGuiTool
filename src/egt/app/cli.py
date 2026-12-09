@@ -26,6 +26,8 @@ from egt.app.bootstrap import (
     setup_logging,
 )
 from egt.app.demo import start_demo
+from egt.platform.presentation.main_window import MainWindow
+from egt.shared.logging_setup import default_log_file
 
 _LOG = logging.getLogger(__name__)
 
@@ -130,13 +132,32 @@ class QuitThroughWindow(QObject):
         return False
 
 
+def _activate_open_tools(window: MainWindow, tool_ids: Sequence[str]) -> None:
+    """Activate the requested tools; one missing tool must not stop the rest.
+
+    Success is logged at INFO so a frozen windowed build (which has no stderr)
+    still leaves evidence in the log file that an entry-point plugin loaded and
+    produced a pane.
+    """
+    for tool_id in tool_ids:
+        try:
+            window.activate_tool(tool_id)
+        except Exception as exc:  # noqa: BLE001 - one missing tool must not stop the rest
+            _LOG.error("无法激活工具 %s: %s", tool_id, exc)
+            continue
+        if tool_id in window.active_tools():
+            _LOG.info("已激活工具 %s", tool_id)
+        else:
+            _LOG.error("工具 %s 激活后没有可显示的面板", tool_id)
+
+
 def run(
     options: AppServices,
     *,
     open_tools: Sequence[str] = (),
     demo: bool = False,
     exit_after_ms: int | None = None,
-    on_ready: Callable[[object], None] | None = None,
+    on_ready: Callable[[object], None] = None,
 ) -> int:
     """Show the main window and run the Qt event loop until the user quits.
 
@@ -160,11 +181,7 @@ def run(
 
     app.aboutToQuit.connect(stop_everything)
     window.show()
-    for tool_id in open_tools:
-        try:
-            window.activate_tool(tool_id)
-        except Exception as exc:  # noqa: BLE001 - one missing tool must not stop the rest
-            _LOG.error("无法激活工具 %s: %s", tool_id, exc)
+    _activate_open_tools(window, open_tools)
     if demo:
         start_demo(window, options)
     if on_ready is not None:
@@ -176,8 +193,12 @@ def run(
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    setup_logging(log_level_from(args.log_level or os.environ.get(ENV_LOG_LEVEL)))
+    setup_logging(
+        log_level_from(args.log_level or os.environ.get(ENV_LOG_LEVEL)),
+        log_file=default_log_file(),
+    )
     mock, demo = resolve_modes(args)
+    _LOG.info("EGT %s 启动（%s）", __version__, "演示/模拟后端" if mock else "生产后端")
     try:
         services = build_services(mock=mock, workspace_dir=args.workspace)
         return run(
