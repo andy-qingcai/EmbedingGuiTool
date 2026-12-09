@@ -13,9 +13,13 @@ Rows narrower than a pixel are aggregated into pixel columns before drawing
 spikes survive), so a full 200k-row store repaints in about the cost of a small
 window.
 
-Interaction: wheel zooms X around the cursor, Ctrl+wheel zooms Y around the
-cursor, dragging with the left button pans both axes. Any of these stops
-following the newest rows; :meth:`LineChart.set_follow` resumes it.
+Interaction: the wheel zooms X around the cursor, Ctrl+wheel zooms Y around the
+cursor, dragging with the left button pans both axes. A trackpad's two-finger
+slide arrives as pixel deltas (no wheel angle): it pans in pixels, the way the
+same mouse motion would. A pinch arrives as a native zoom gesture (X only,
+around the gesture) and a two-finger pan as a native pan gesture. A double
+click in the plot restores the automatic view. Any of these stops following the
+newest rows; :meth:`LineChart.set_follow` resumes it.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QEvent, QPoint, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QWidget
 
@@ -41,6 +45,16 @@ MIN_SPAN = 4.0
 _MAX_DRAWN_COLUMNS = 2000
 #: Longest series name shown in the hover readout.
 _NAME_WIDTH = 16
+#: Bounds on the factor one native zoom gesture may ask for (a trackpad can
+#: report a large first value; the view is never thrown past these).
+_GESTURE_ZOOM_MIN = 0.2
+_GESTURE_ZOOM_MAX = 5.0
+#: The gesture value is ``factor - 1``: clamp it so ``1 / (1 + value)`` stays
+#: finite and inside the bounds above before the factor is clamped anyway.
+_GESTURE_VALUE_MIN = -0.8
+_GESTURE_VALUE_MAX = 4.0
+
+_HINT = "滚轮缩放 · 触控板双指滑动平移 · 捏合缩放 · Ctrl+滚轮缩放 Y · 双击复位"
 
 _BACKGROUND = QColor("#ffffff")
 _GRID = QColor(0, 0, 0, 26)
@@ -148,6 +162,8 @@ class LineChart(QWidget):
         self._view_listeners: list[Callable[[], None]] = []
         self.setMinimumSize(240, 140)
         self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setToolTip(_HINT)
 
     # ---- inputs ------------------------------------------------------------------
 
@@ -666,6 +682,69 @@ class LineChart(QWidget):
 
     # ---- interaction -----------------------------------------------------------------
 
+    def _pan_pixels(self, dx: float, dy: float) -> bool:
+        """Move the view as a mouse drag of ``(dx, dy)`` pixels would.
+
+        The row range moves against the horizontal delta and the value range
+        with the vertical one, so the content follows the fingers. Trackpad
+        pixel scrolling and native pan gestures share this; no data, no frame
+        or a zero/ill-finite delta is a no-op. Returns whether the view moved.
+        """
+        frame = self._frame
+        if frame is None or not self.has_data:
+            return False
+        if not (math.isfinite(dx) and math.isfinite(dy)) or (dx == 0 and dy == 0):
+            return False
+        x0, x1 = self.range_x()
+        span = x1 - x0
+        if span <= 0:
+            return False
+        rows = dx / max(1, frame.width) * span
+        self._manual = self._clamp_range(x0 - rows, x1 - rows)
+        y_range = self.range_y()
+        if y_range is not None:
+            y_span = y_range[1] - y_range[0]
+            if y_span > 0:
+                shift = dy / max(1, frame.height) * y_span
+                self._y_manual = (y_range[0] + shift, y_range[1] + shift)
+        self._stop_following()
+        self._view_changed()
+        return True
+
+    def _handle_native_gesture(self, event) -> bool:
+        """Zoom or pan for a trackpad gesture inside the plot; False hands it on."""
+        kind = event.gestureType()
+        if kind not in (
+            Qt.NativeGestureType.ZoomNativeGesture,
+            Qt.NativeGestureType.PanNativeGesture,
+        ):
+            return False
+        position = event.position()
+        if not self._inside_plot(position.x(), position.y()) or not self.has_data:
+            return False
+        if kind == Qt.NativeGestureType.ZoomNativeGesture:
+            value = float(event.value())
+            if not math.isfinite(value):
+                return False
+            value = min(max(value, _GESTURE_VALUE_MIN), _GESTURE_VALUE_MAX)
+            factor = min(max(1.0 / (1.0 + value), _GESTURE_ZOOM_MIN), _GESTURE_ZOOM_MAX)
+            frame = self._frame
+            anchor = 0.5
+            if frame is not None and frame.width > 0:
+                anchor = (position.x() - frame.left) / frame.width
+            self.zoom_x(factor, anchor)
+        else:
+            delta = event.delta()
+            if not self._pan_pixels(delta.x(), delta.y()):
+                return False
+        event.accept()
+        return True
+
+    def event(self, event) -> bool:  # noqa: N802 - Qt override
+        if event.type() == QEvent.Type.NativeGesture and self._handle_native_gesture(event):
+            return True
+        return super().event(event)
+
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
         position = event.position()
         if event.button() is Qt.MouseButton.LeftButton and self._inside_plot(
@@ -674,6 +753,7 @@ class LineChart(QWidget):
             x0, x1 = self.range_x()
             y_range = self.range_y() or (0.0, 1.0)
             self._drag = _Drag(position.toPoint(), x0, x1, y_range[0], y_range[1])
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
         super().mousePressEvent(event)
@@ -697,20 +777,46 @@ class LineChart(QWidget):
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
         if event.button() is Qt.MouseButton.LeftButton:
             self._drag = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
             event.accept()
             return
         super().mouseReleaseEvent(event)
 
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt override
+        position = event.position()
+        if event.button() is Qt.MouseButton.LeftButton and self._inside_plot(
+            position.x(), position.y()
+        ):
+            self._drag = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.reset_zoom()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
         self._set_hover(None)
 
     def wheelEvent(self, event) -> None:  # noqa: N802 - Qt override
+        position = event.position()
+        if not self._inside_plot(position.x(), position.y()) or not self.has_data:
+            super().wheelEvent(event)
+            return
+        # A trackpad slide carries pixels and no wheel angle: it pans, so the
+        # content follows the fingers, and the wheel angle (when a device
+        # reports both) does not additionally zoom.
+        pixels = event.pixelDelta()
+        if not pixels.isNull():
+            if self._pan_pixels(pixels.x(), pixels.y()):
+                event.accept()
+                return
         delta = event.angleDelta().y()
-        if delta == 0 or self._store is None or self._store.row_count == 0:
+        if delta == 0:
+            event.ignore()
             return
         factor = 1 / 1.25 if delta > 0 else 1.25
         frame = self._frame
-        position = event.position()
         width = frame.width if frame is not None else 1
         anchor_x = (position.x() - _MARGIN_LEFT) / max(1, width)
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
