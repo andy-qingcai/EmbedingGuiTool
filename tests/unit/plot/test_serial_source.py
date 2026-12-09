@@ -21,7 +21,7 @@ from egt.tools.serial.application.ports import PortScanError
 from egt.tools.serial.domain.config import SerialConfig
 from egt.tools.serial.domain.errors import ConfigError, PortInUseError, SessionNotFoundError
 from egt.tools.serial.domain.session import SessionState, SessionStatsSnapshot
-from egt.tools.serial.domain.stream import Direction, RecordKind
+from egt.tools.serial.domain.stream import Direction, FramingMode, RecordKind
 from tests.support.fake_serial_api import DEFAULT_ENDPOINT as ENDPOINT
 from tests.support.fake_serial_api import DEFAULT_SESSION_ID as SESSION_ID
 from tests.support.fake_serial_api import FakeSerialApi
@@ -76,6 +76,19 @@ class TestSessions:
 
     def test_an_empty_service_offers_nothing(self, api, source) -> None:
         assert source.sessions() == []
+
+    @pytest.mark.parametrize(
+        ("framing", "line_framed"),
+        [(FramingMode.LINE, True), (FramingMode.CHUNK, False)],
+        ids=["line", "chunk"],
+    )
+    def test_whether_whole_lines_arrive_is_part_of_the_offered_session(
+        self, api, source, framing, line_framed
+    ) -> None:
+        # The plot cannot know if its first bytes are the tail of a line unless
+        # the session's framing says so.
+        api.snapshots = [snapshot(framing=framing)]
+        assert source.sessions()[0].line_framed is line_framed
 
 
 class TestListPorts:
@@ -243,6 +256,13 @@ class TestSessionChanged:
         source.subscribe(listener)
         api.emit_session_changed(snapshot(state=SessionState.OPENING))
         assert listener.changed[0].is_open is True
+
+    def test_the_framing_travels_with_every_announcement(self, api, source) -> None:
+        listener = RecordingListener()
+        source.subscribe(listener)
+        api.emit_session_changed(snapshot(framing=FramingMode.CHUNK))
+        api.emit_session_changed(snapshot(framing=FramingMode.LINE))
+        assert [info.line_framed for info in listener.changed] == [False, True]
 
     @pytest.mark.parametrize(
         ("state", "expected_open"),

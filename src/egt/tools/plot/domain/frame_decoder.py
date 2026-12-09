@@ -208,6 +208,16 @@ class FrameDecoder:
         """Bytes buffered while waiting for the rest of a frame (or a look-ahead)."""
         return len(self._buf)
 
+    @property
+    def holds_frame(self) -> bool:
+        """Whether a whole frame sits in the buffer, held back for a look-ahead.
+
+        True only while the stream is not known to be aligned: once it is, a
+        complete frame is returned at once. Bytes of a frame still arriving do
+        not count - a flush would release nothing, the frame must first arrive.
+        """
+        return len(self._buf) >= self._layout.frame_length
+
     def feed(self, data: bytes) -> list[Frame]:
         """Add the next chunk of the stream; return the frames completed by it.
 

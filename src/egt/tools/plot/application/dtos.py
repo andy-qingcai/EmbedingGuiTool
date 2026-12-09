@@ -42,6 +42,10 @@ class SourceInfo:
     encoding: str = "utf-8"
     #: Why the source cannot be used, when that is known (a failed open, a lost port).
     error: str | None = None
+    #: SERIAL: the session hands over whole lines (its framing is LINE), so what
+    #: arrives first is a complete line. Otherwise the first bytes may be the
+    #: tail of a line that began before the plot read this source.
+    line_framed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

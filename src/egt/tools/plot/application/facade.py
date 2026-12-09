@@ -19,6 +19,8 @@ Threading contract
   return quickly and must not touch widgets.
 * ``snapshot`` / ``read_rows`` / ``list_serial_ports`` / ``is_endpoint_busy`` /
   ``shutdown`` block briefly and are safe from any thread.
+* Every request above raises ``RuntimeError`` once the service is shut down;
+  ``snapshot``, ``read_rows`` and the two port queries keep answering.
 * Raw bytes arrive from the serial service on *its* worker threads, right inside
   that session's pipeline: the adapter only enqueues them into a bounded queue.
   A chunk that does not fit is dropped and counted (``dropped_chunks``); the
@@ -33,7 +35,8 @@ bridge overflows it rebuilds that copy with ``read_rows``.
 
 The tool never owns a serial port: ``open_serial`` asks the serial service to
 open a session and the plot reads it like any other. Nothing here acts on
-hardware beyond that open.
+hardware beyond that open - and the close of what it opened: the session is
+closed at ``detach``, when another source replaces it, and at ``shutdown``.
 """
 
 from __future__ import annotations
@@ -81,7 +84,9 @@ class PlotApi(Protocol):
         """Read an existing serial session (one from ``snapshot().sources``).
 
         Replaces the current source. Raises ``SourceNotFoundError`` for an
-        unknown id. Only bytes that arrive from now on are seen.
+        unknown id. Only bytes that arrive from now on are seen - and a session
+        that delivers raw chunks may be read from the middle of a line: what
+        comes before its first line break is skipped, never parsed as a value.
         """
 
     def open_serial(
@@ -91,8 +96,9 @@ class PlotApi(Protocol):
 
         Returns the source id at once; the port is opened asynchronously and a
         failure is reported through the snapshot's ``error``. The session is
-        this tool's: ``detach`` (and ``shutdown``) close it. Replaces the
-        current source. Raises ``SourceError`` for a malformed endpoint.
+        this tool's: ``detach``, the next source that replaces it and
+        ``shutdown`` close it. Replaces the current source. Raises
+        ``SourceError`` for a malformed endpoint.
         """
 
     def load_file(self, path: str, *, encoding: str = "utf-8") -> None:

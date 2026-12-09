@@ -28,7 +28,7 @@ from egt.tools.serial.application.ports import PortScanError
 from egt.tools.serial.domain.config import SerialConfig
 from egt.tools.serial.domain.errors import ConfigError, PortInUseError, SessionNotFoundError
 from egt.tools.serial.domain.session import SessionState
-from egt.tools.serial.domain.stream import Direction, RecordKind, StreamRecord
+from egt.tools.serial.domain.stream import Direction, FramingMode, RecordKind, StreamRecord
 
 #: Sessions in these states are alive: they deliver bytes now, or are about to.
 #: ERROR / CLOSING / CLOSED sessions are not offered to the plot.
@@ -54,6 +54,7 @@ def _to_source_info(snapshot: SessionSnapshot) -> SourceInfo:
         is_open=snapshot.state in _ALIVE_STATES,
         encoding=snapshot.encoding,
         error=error,
+        line_framed=snapshot.framing is FramingMode.LINE,
     )
 
 

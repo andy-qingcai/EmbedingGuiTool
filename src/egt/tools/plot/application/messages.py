@@ -19,6 +19,10 @@ def source_failed(name: str, reason: str) -> str:
     return f"数据源不可用：{name}：{reason}"
 
 
+def owned_session_close_failed(name: str, reason: str) -> str:
+    return f"关闭绘图打开的串口会话失败：{name}：{reason}（可在串口工具里手动关闭）"
+
+
 def serial_open_failed(endpoint: str, reason: str) -> str:
     return f"串口 {endpoint} 打开失败：{reason}"
 
@@ -29,6 +33,18 @@ def serial_port_busy(endpoint: str) -> str:
 
 def serial_endpoint_invalid(endpoint: str, reason: str) -> str:
     return f"串口地址无效：{endpoint}（{reason}）"
+
+
+def serial_endpoint_required() -> str:
+    return "串口地址不能为空"
+
+
+def serial_endpoint_not_text(received: object) -> str:
+    return f"串口地址必须是文本，收到 {received!r}"
+
+
+def serial_source_unavailable() -> str:
+    return "绘图工具没有可用的串口服务"
 
 
 def port_scan_failed(reason: str) -> str:
@@ -62,6 +78,18 @@ def not_a_file(name: str) -> str:
     return f"不是一个文件：{name}"
 
 
+def file_path_required() -> str:
+    return "文件路径不能为空"
+
+
+def file_path_not_text(received: object) -> str:
+    return f"文件路径必须是文本，收到 {received!r}"
+
+
+def file_source_unavailable() -> str:
+    return "绘图工具没有可用的文件来源"
+
+
 def chunks_dropped(count: int) -> str:
     return (
         f"数据到达过快，已丢弃 {count} 块原始数据：曲线在丢弃处断开"
@@ -71,3 +99,7 @@ def chunks_dropped(count: int) -> str:
 
 def worker_busy(waited_s: float) -> str:
     return f"退出时绘图线程未在 {waited_s:g} 秒内结束，已放弃等待"
+
+
+def service_closed() -> str:
+    return "绘图服务已关闭"
