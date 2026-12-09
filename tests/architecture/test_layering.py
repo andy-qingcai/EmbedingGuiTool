@@ -50,9 +50,19 @@ PLOT_DISPLAY_APPLICATION_MODULES = frozenset(
         "egt.tools.plot.application.ports",
     }
 )
+# The same for the PPK2 display. Its facade is the one place the pane asks for
+# anything (states, measurements, the commands that touch the DUT's supply).
+PPK2_DISPLAY_APPLICATION_MODULES = frozenset(
+    {
+        "egt.tools.ppk2.application.facade",
+        "egt.tools.ppk2.application.dtos",
+        "egt.tools.ppk2.application.ports",
+    }
+)
 #: Tool contexts whose display may reach only the listed application modules.
 DISPLAY_APPLICATION_MODULES = {
     "serial": SERIAL_DISPLAY_APPLICATION_MODULES,
+    "ppk2": PPK2_DISPLAY_APPLICATION_MODULES,
     "plot": PLOT_DISPLAY_APPLICATION_MODULES,
 }
 
@@ -235,6 +245,10 @@ def import_allowed(importer: Location, imp: Import) -> bool:
     if importer.kind == "tool" and target.kind == "plugin":
         return False  # built-in tools never depend on plugins
     # Another tool/plugin: only its published language (domain + application)...
+    if importer.context == "plot" and importer.layer in ("domain", "application"):
+        # ...and the plot's processing stage not even that: it takes bytes and
+        # returns rows, and the adapters are the only bridge to another tool.
+        return False
     if importer.layer == "presentation" and importer.context in DISPLAY_APPLICATION_MODULES:
         # ...but a display bound to its own facade goes through that facade, always.
         return False
@@ -358,12 +372,37 @@ def test_serial_display_depends_only_on_the_facade(index: Index) -> None:
     )
 
 
+def test_ppk2_display_depends_only_on_the_facade(index: Index) -> None:
+    """The PPK2 display asks its facade, not the runtime behind it."""
+    violations = _display_reaching_past_the_facade(index, "ppk2")
+    _assert_clean(
+        violations,
+        "the ppk2 presentation may import only facade/dtos/ports from its application layer",
+    )
+
+
 def test_plot_display_depends_only_on_the_facade(index: Index) -> None:
     """The plot display knows the PlotApi facade, not the runtime behind it."""
     violations = _display_reaching_past_the_facade(index, "plot")
     _assert_clean(
         violations,
         "the plot presentation may import only facade/dtos/ports from its application layer",
+    )
+
+
+def test_plot_processing_knows_no_other_tool(index: Index) -> None:
+    """Parsing, storing and the worker depend on nothing outside the plot and the kernel."""
+    violations = _violations(
+        index,
+        lambda loc, imp: loc.context == "plot"
+        and loc.layer in ("domain", "application")
+        and _is_egt(imp.target)
+        and locate(imp.target).context not in ("plot", "shared"),
+    )
+    _assert_clean(
+        violations,
+        "the plot domain/application may import only stdlib, the shared kernel and the plot "
+        "itself: serial sessions and files arrive through the adapters",
     )
 
 
@@ -463,6 +502,12 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         ("egt.tools.serial.presentation.bridge", "egt.platform.application.registry", False),
         ("egt.tools.serial.presentation.bridge", "egt.plugins.crc.domain.crc", False),
         ("egt.tools.serial", "egt.tools.serial.presentation.module", True),
+        # ppk2 display: the same three modules, nothing behind the facade
+        ("egt.tools.ppk2.presentation.view", "egt.tools.ppk2.application.facade", True),
+        ("egt.tools.ppk2.presentation.bridge", "egt.tools.ppk2.application.dtos", True),
+        ("egt.tools.ppk2.presentation.view", "egt.tools.ppk2.application.ports", True),
+        ("egt.tools.ppk2.presentation.view", "egt.tools.ppk2.application.runtime", False),
+        ("egt.tools.ppk2.presentation.bridge", "egt.tools.serial.application.facade", False),
         # plot display: facade/dtos/ports only, like the serial display; it reads
         # the serial tool through the plot facade and never further
         ("egt.tools.plot.presentation.view", "PyQt6.QtWidgets", True),
@@ -492,6 +537,14 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         ("egt.tools.plot.presentation.view", "egt.tools.serial.presentation.bridge", False),
         ("egt.tools.plot.presentation.view", "egt.tools.serial.infrastructure.virtual", False),
         ("egt.tools.plot.presentation.view", "egt.platform.application.registry", False),
+        # plot domain/application: the plot and the shared kernel, not one other context
+        ("egt.tools.plot.application.pipeline", "egt.shared.clock", True),
+        ("egt.tools.plot.domain.store", "egt.tools.plot.application.dtos", False),
+        ("egt.tools.plot.application.runtime", "egt.tools.plot.domain.store", True),
+        ("egt.tools.plot.application.runtime", "egt.tools.serial.domain.stream", False),
+        ("egt.tools.plot.application.service", "egt.tools.serial.application.facade", False),
+        ("egt.tools.plot.domain.parsing", "egt.tools.ppk2.domain.model", False),
+        ("egt.tools.plot.application.runtime", "egt.platform.domain.tools", False),
         # plot infrastructure: the adapter is the one place that knows the serial facade
         (
             "egt.tools.plot.infrastructure.serial_source",
