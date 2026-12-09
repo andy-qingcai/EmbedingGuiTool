@@ -345,6 +345,26 @@ class TestFrameNumbering:
         assert stored is not None and stored.index == 0
         assert env.current_snapshot().total == 2  # the same bytes, split the same way
 
+    def test_a_frame_spec_that_applies_clears_the_last_failure(self) -> None:
+        # ``HeatmapSnapshot.error`` is kept until the next action succeeds.
+        env = make_env()
+        env.claim("s1")
+        env.runtime.post_set_spec(SPEC_PLAIN)
+        snapshot_where(env, lambda s: s.spec == SPEC_PLAIN)
+        env.deliver("s1", plain(1) + plain(2))
+        snapshot_where(env, lambda s: s.total == 2)
+        assert env.serial is not None
+        env.serial.emit_changed(
+            SourceInfo("s1", SourceKind.SERIAL, "dev", is_open=False, error="设备已拔出")
+        )
+        snapshot_where(env, lambda s: s.error == "设备已拔出")
+        before = env.current_snapshot().revision
+        env.runtime.post_set_spec(SPEC_PLAIN)  # applied again: the same bytes, the same frames
+        snapshot = snapshot_where(
+            env, lambda s: s.revision > before and s.spec == SPEC_PLAIN and s.error is None
+        )
+        assert snapshot.total == 2
+
     def test_clear_forgets_the_frames_and_keeps_the_source(self) -> None:
         env = make_env()
         env.claim("s1")

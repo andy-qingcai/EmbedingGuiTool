@@ -600,6 +600,7 @@ class HeatmapRuntime:
                 return
             self._pipeline.rebuild(item.spec)
             self._reset_event_bookkeeping_locked()
+            self._error = None  # an action that worked: the last failure is history
             self._structural_dirty = True
 
     def _apply_clear(self) -> None:
