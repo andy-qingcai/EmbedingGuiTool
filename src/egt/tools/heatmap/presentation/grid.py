@@ -13,6 +13,7 @@ anything of the application layer: the pane hands it the frame on show.
 
 from __future__ import annotations
 
+import math
 from functools import cache
 
 from PyQt6.QtCore import QPoint, QRect, QSize, Qt, pyqtSignal
@@ -173,7 +174,10 @@ class HeatGridView(QWidget):
         """Spread the colours over the frame's own limits (``auto``) or over fixed ones.
 
         A fixed range clips: values beyond its limits take the end colours.
+        Non-finite limits raise ``ValueError`` here, not later inside a paint.
         """
+        if not (math.isfinite(minimum) and math.isfinite(maximum)):
+            raise ValueError(f"range limits must be finite, got {minimum!r}..{maximum!r}")
         self._auto_range = bool(auto)
         self._minimum = float(minimum)
         self._maximum = float(maximum)
@@ -221,11 +225,17 @@ class HeatGridView(QWidget):
             self._leave_cells()
             return
         self._hover = cell
-        if self._frame is not None:
+        frame = self._frame
+        if frame is not None:
             row, column = cell
-            self.cell_hovered.emit(
-                row, column, float(self._frame.cells[row * self._frame.cols + column])
-            )
+            if row >= frame.rows or column >= frame.cols:  # defensive: never index a mismatch
+                self._leave_cells()
+                return
+            self.cell_hovered.emit(row, column, float(frame.cells[row * frame.cols + column]))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self._layout = None  # the cached cell size belongs to the old geometry
+        super().resizeEvent(event)
 
     # ---- internals ----------------------------------------------------------------------
 
@@ -244,6 +254,11 @@ class HeatGridView(QWidget):
         return self._layout
 
     def _rebuild(self) -> None:
+        # Another frame can have another shape: the layout cached for the old
+        # one must never be used to map a point into the new one (hovering a
+        # stale 24 x 32 layout over a 2 x 2 frame indexed out of range).
+        self._layout = None
+        self._hover = None
         frame = self._frame
         if frame is None:
             self._image = None

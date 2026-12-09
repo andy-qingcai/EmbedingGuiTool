@@ -56,7 +56,16 @@ class HeatmapToolModule(ToolModule):
             self.deactivate()
         self._active = True
         self._host = host
+        try:
+            self._start(host)
+        except Exception:
+            # Whatever was started (a bridge, a subscription, a pane) is taken
+            # down again: a failed activation must not leave a timer running on
+            # a listener nobody owns until the app quits.
+            self.deactivate()
+            raise
 
+    def _start(self, host: ToolHost) -> None:
         bridge = HeatmapBridge()
         bridge.frames_arrived.connect(self._on_frames)
         bridge.snapshot_changed.connect(self._on_snapshot)
@@ -148,21 +157,27 @@ class HeatmapToolModule(ToolModule):
 
     # ---- bridge dispatch (GUI thread) ------------------------------------------------
 
+    def _forward(self, name: str, payload: object) -> None:
+        """Hand one bridge event to the pane; a pane defect is logged, not fatal."""
+        pane = self._pane
+        if pane is None:
+            return
+        try:
+            getattr(pane, name)(payload)
+        except Exception:  # noqa: BLE001 - this runs inside a Qt slot
+            _LOGGER.exception("热图面板处理 %s 失败", name)
+
     def _on_frames(self, notice: FrameNotice) -> None:
-        if self._pane is not None:
-            self._pane.apply_notice(notice)
+        self._forward("apply_notice", notice)
 
     def _on_snapshot(self, snapshot: HeatmapSnapshot) -> None:
-        if self._pane is not None:
-            self._pane.apply_snapshot(snapshot)
+        self._forward("apply_snapshot", snapshot)
 
     def _on_stats(self, snapshot: HeatmapSnapshot) -> None:
-        if self._pane is not None:
-            self._pane.apply_stats(snapshot)
+        self._forward("apply_stats", snapshot)
 
     def _on_overflow(self, dropped: int) -> None:
-        if self._pane is not None:
-            self._pane.show_overflow(dropped)
+        self._forward("show_overflow", dropped)
 
     # ---- introspection ----------------------------------------------------------------
 

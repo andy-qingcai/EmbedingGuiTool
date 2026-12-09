@@ -124,9 +124,6 @@ class _Real:
         )
         self.settle()
 
-    def model_frames(self, count: int) -> None:
-        pass  # the real service split them out of the file itself
-
     def close_elsewhere(self, source_id: str) -> None:
         assert self.serial is not None
         self._closed_elsewhere += 1
@@ -147,9 +144,17 @@ class _Real:
 class _Fake:
     """``FakeHeatmapApi`` behind the same operations."""
 
-    def __init__(self, *, with_serial: bool, max_frames: int = MAX_FRAMES) -> None:
+    def __init__(
+        self,
+        *,
+        with_serial: bool,
+        max_frames: int = MAX_FRAMES,
+        file_contents: dict[str, bytes] | None = None,
+    ) -> None:
         self.has_serial = with_serial
-        self.api = FakeHeatmapApi(with_serial=with_serial, max_frames=max_frames)
+        self.api = FakeHeatmapApi(
+            with_serial=with_serial, max_frames=max_frames, file_contents=file_contents
+        )
         self.stopped = False
 
     def prepare(self) -> None:
@@ -168,11 +173,6 @@ class _Fake:
     def push_frames(self, source_id: str, count: int) -> None:
         for number in range(count):
             self.api.feed(QUAD, timestamp_ns=_T0 + number)
-
-    def model_frames(self, count: int) -> None:
-        """Stand in for the frames the real service split out of a file."""
-        for number in range(count):
-            self.api.feed(FRAME64, timestamp_ns=_T0 + number)
 
     def close_elsewhere(self, source_id: str) -> None:
         self.api.lose_source()
@@ -226,7 +226,6 @@ def _state_owned(stack: _Stack, files: _Files) -> None:
 def _state_file(stack: _Stack, files: _Files) -> None:
     stack.api.load_file(str(files.binary))
     stack.settle()
-    stack.model_frames(3)  # the default spec: three 64-byte frames
 
 
 def _state_closed_elsewhere(stack: _Stack, files: _Files) -> None:
@@ -290,6 +289,8 @@ _CHANGING: tuple[tuple[str, _Request], ...] = (
     ("attach_blank", lambda api, env: api.attach_serial("")),
     ("attach_not_a_str", lambda api, env: api.attach_serial(7)),
     ("open_new", lambda api, env: api.open_serial(env.endpoint)),
+    ("open_a_device_port", lambda api, env: api.open_serial("COM9")),
+    ("open_the_same_device_port_again", lambda api, env: api.open_serial("COM9")),
     ("open_blank", lambda api, env: api.open_serial("   ")),
     ("open_not_a_str", lambda api, env: api.open_serial(None)),
     ("open_bad_baudrate", lambda api, env: api.open_serial(env.endpoint, baudrate=0)),
@@ -354,13 +355,27 @@ def _settled_shape(snapshot: HeatmapSnapshot) -> str:
     )
 
 
+def _counters_shape(snapshot: HeatmapSnapshot) -> str:
+    """What the counters say: a request's effect on the stream, not just on the source."""
+    return (
+        f"total={snapshot.total} retained={snapshot.retained}"
+        f" first={snapshot.first_index} dropped={snapshot.dropped_frames}"
+        f" gaps={snapshot.gaps} skipped={snapshot.skipped_bytes}"
+        f" chunks={snapshot.dropped_chunks}"
+    )
+
+
 def _after(stack: _Stack) -> str:
     """The state a request left behind.
 
     Whether the source failed is left out: a load's outcome is asynchronous,
     and the fake has no file system to learn it from.
     """
-    return f"{_state_shape(stack.api.snapshot(), with_error=False)} closed={stack.closed}"
+    snapshot = stack.api.snapshot()
+    return (
+        f"{_state_shape(snapshot, with_error=False)}"
+        f" {_counters_shape(snapshot)} closed={stack.closed}"
+    )
 
 
 @dataclass
@@ -385,7 +400,7 @@ def test_the_fake_answers_like_the_service(state: str, with_serial: bool, tmp_pa
     binary.write_bytes(FRAME64 * 3)
     files = _Files(binary=binary, missing=tmp_path / "missing.bin")
     real = _Real(with_serial=with_serial)
-    fake = _Fake(with_serial=with_serial)
+    fake = _Fake(with_serial=with_serial, file_contents={str(binary): FRAME64 * 3})
     try:
         for stack in (real, fake):
             stack.prepare()

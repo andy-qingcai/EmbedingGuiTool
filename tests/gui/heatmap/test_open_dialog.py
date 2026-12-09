@@ -56,6 +56,30 @@ class TestFields:
         assert dialog.endpoint == "COM3"
         assert dialog.label is None
 
+    def test_a_very_long_baudrate_is_refused_without_a_slot_exception(self, qtbot) -> None:
+        # 3.11+ refuses to convert very long digit strings; the conversion used
+        # to run inside a Qt slot, where that exception aborts the process.
+        dialog = make_dialog(qtbot)
+        dialog.endpoint_edit.setText("COM3")
+        dialog.baud_combo.setEditText("9" * 5000)
+        assert dialog.baudrate is None
+        assert "波特率" in dialog.error_label.text()
+
+    def test_a_stored_baudrate_of_the_wrong_shape_is_ignored(self, qtbot) -> None:
+        settings = SettingsService(
+            CountingStore(
+                {
+                    SETTINGS_PREFIX + "endpoint": {"not": "text"},
+                    SETTINGS_PREFIX + "baudrate": "9" * 5000,
+                    SETTINGS_PREFIX + "label": 5,
+                }
+            )
+        )
+        dialog = make_dialog(qtbot, settings=settings)
+        assert dialog.endpoint == ""
+        assert dialog.label is None
+        assert dialog.baudrate == 115200  # the default, not a 5000-digit number
+
     def test_a_baudrate_must_be_a_positive_integer(self, qtbot) -> None:
         dialog = make_dialog(qtbot)
         dialog.endpoint_edit.setText("COM3")

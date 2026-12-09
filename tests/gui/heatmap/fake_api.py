@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import threading
 import time
-from array import array
 from dataclasses import replace
 
 from egt.tools.heatmap.application import messages
@@ -58,39 +57,6 @@ QUAD = b"\x01\x02\x03\x04"
 SPEC_QUAD = FrameSpec(rows=2, cols=2, cell_format="B")
 #: One frame of the default spec: 8 x 8 uint8, no header.
 FRAME64 = bytes(range(64))
-
-
-def make_frame(
-    index: int,
-    values: list[float] | None = None,
-    *,
-    rows: int = 2,
-    cols: int = 2,
-    after_gap: bool = False,
-) -> FrameData:
-    """A valid 2 x 2 FrameData (other shapes: give ``rows * cols`` values)."""
-    cells = array("d", [1.0, 2.0, 3.0, 4.0] if values is None else values)
-    low, high = cell_range(cells) or (None, None)
-    return FrameData(
-        index=index,
-        timestamp_ns=_FIXED_TS_NS + index * 1_000_000,
-        rows=rows,
-        cols=cols,
-        cells=cells,
-        minimum=low,
-        maximum=high,
-        after_gap=after_gap,
-    )
-
-
-def make_notice(latest: int = 3, first: int = 0) -> FrameNotice:
-    """A FrameNotice: ``latest + 1`` frames so far, the oldest held is ``first``."""
-    return FrameNotice(first_index=first, latest=latest, total=latest + 1)
-
-
-def make_snapshot(**overrides: object) -> HeatmapSnapshot:
-    """A valid snapshot with test-friendly defaults."""
-    return HeatmapSnapshot(revision=1, **overrides)  # type: ignore[arg-type]
 
 
 def serial_info(
@@ -136,9 +102,13 @@ class FakeHeatmapApi:
         with_file: bool = True,
         max_frames: int = MAX_FRAMES,
         max_bytes: int = MAX_STORE_BYTES,
+        file_contents: dict[str, bytes] | None = None,
     ) -> None:
         self.with_serial = with_serial
         self.with_file = with_file
+        #: What a path holds, for tests that want a load to produce frames
+        #: (the fake has no file system; an unknown path loads nothing).
+        self.file_contents: dict[str, bytes] = dict(file_contents or {})
         self.sources: list[SourceInfo] = []
         self.ports: list[SourcePort] = []
         self.busy: set[str] = set()
@@ -161,6 +131,11 @@ class FakeHeatmapApi:
         self.shutdown_calls = 0
         self._listeners: list[HeatmapListener] = []
         self._revision = 0
+        #: Device endpoint -> the source id holding it (virtual ones are shareable).
+        self._held_endpoints: dict[str, str] = {}
+        #: The newest total the fake has sent a notice for (a notice is only sent
+        #: when frames actually grew, as the worker does).
+        self._noticed_total = 0
         self._lock = threading.RLock()
         self._next_id = 0
 
@@ -185,6 +160,7 @@ class FakeHeatmapApi:
                 self.owned = owned
             if spec is not None:
                 self.pipeline.rebuild(spec)  # what the worker does for a new spec
+                self._noticed_total = 0
             if error is not ...:
                 self.error = error  # type: ignore[assignment]
             if loading is not None:
@@ -217,13 +193,6 @@ class FakeHeatmapApi:
             added = self.pipeline.feed(data, timestamp_ns=timestamp_ns)
         if notify:
             self._emit_frames()
-        return len(added)
-
-    def finish_stream(self) -> int:
-        """End of the stream: release the frame held back for a look-ahead."""
-        with self._lock:
-            added = self.pipeline.finish()
-        self._emit_frames()
         return len(added)
 
     def finish_loading(self, error: str | None = None) -> HeatmapSnapshot:
@@ -266,8 +235,10 @@ class FakeHeatmapApi:
             self.owned = self.owned and released is None  # our own session stays ours
             self.source = info
             self.error = None
+            self.loading = False  # a switch ends a load in progress, as the worker
             self.dropped_chunks = 0
             self.pipeline.start_over()
+            self._noticed_total = 0
         self._publish("on_snapshot")
 
     def open_serial(
@@ -281,11 +252,13 @@ class FakeHeatmapApi:
             raise SourceError(messages.serial_endpoint_not_text(endpoint))
         if not endpoint.strip():
             raise SourceError(messages.serial_endpoint_required())
+        if label is not None and not isinstance(label, str):
+            raise SourceError(messages.serial_label_not_text(label))
         try:  # the serial tool's own rules, as the real adapter applies them
             config = SerialConfig(endpoint=endpoint, baudrate=baudrate, label=label)
         except ConfigError as exc:
             raise SourceError(messages.serial_endpoint_invalid(endpoint, str(exc))) from exc
-        if not config.is_virtual and endpoint.strip() in self.busy:
+        if not config.is_virtual and (endpoint in self.busy or endpoint in self._held_endpoints):
             # A device port has one owner - the serial service's rule, which the
             # real adapter reports as a SourceError. Virtual ones may be shared.
             raise SourceError(messages.serial_port_busy(endpoint))
@@ -305,9 +278,13 @@ class FakeHeatmapApi:
             self.source = info
             self.owned = True
             self.error = None
+            self.loading = False  # a switch ends a load in progress, as the worker
             self.dropped_chunks = 0
             self.pipeline.start_over()
-            self.opened.append((endpoint.strip(), baudrate, label))
+            self._noticed_total = 0
+            if not config.is_virtual:
+                self._held_endpoints[config.endpoint] = source_id
+            self.opened.append((config.endpoint, config.baudrate, config.label))
         self._publish("on_snapshot")
         return source_id
 
@@ -327,10 +304,19 @@ class FakeHeatmapApi:
             self.source = file_info(path)
             self.owned = False
             self.error = None
-            self.loading = True
             self.dropped_chunks = 0
             self.pipeline.start_over()
+            self._noticed_total = 0
+            data = self.file_contents.get(path)
+            if data is None:
+                self.loading = True  # a path whose content this fake does not know
+            else:
+                self.loading = False
+                if data:
+                    self.pipeline.feed(data, timestamp_ns=_FIXED_TS_NS)
+                self.pipeline.finish()
         self._publish("on_snapshot")
+        self._emit_frames()
 
     def detach(self) -> None:
         self.requests.append("detach")
@@ -356,6 +342,7 @@ class FakeHeatmapApi:
         with self._lock:
             self.pipeline.rebuild(spec)
             self.error = None
+            self._noticed_total = 0
         self._publish("on_snapshot")
 
     def clear(self) -> None:
@@ -365,6 +352,7 @@ class FakeHeatmapApi:
             self.pipeline.clear()
             self.error = None
             self.dropped_chunks = 0
+            self._noticed_total = 0
         self._publish("on_snapshot")
 
     def snapshot(self) -> HeatmapSnapshot:
@@ -386,6 +374,7 @@ class FakeHeatmapApi:
                 latest_timestamp_ns=latest.timestamp_ns if latest is not None else None,
                 gaps=stats.gaps,
                 skipped_bytes=stats.skipped_bytes,
+                retained_dropped_bytes=stats.retained_dropped_bytes,
                 dropped_chunks=self.dropped_chunks,
                 sources=tuple(self._alive_sessions()),
                 loading=self.loading,
@@ -473,9 +462,17 @@ class FakeHeatmapApi:
             return None
         if self.source.source_id == next_source_id:
             return None
-        self.closed.append(self.source.source_id)
-        self._mark_closed(self.source.source_id)
-        return self.source.source_id
+        closed = self.source.source_id
+        self.closed.append(closed)
+        self._mark_closed(closed)
+        self._forget_endpoint(closed)
+        return closed
+
+    def _forget_endpoint(self, source_id: str) -> None:
+        """A closed session no longer holds its device port."""
+        for endpoint, holder in list(self._held_endpoints.items()):
+            if holder == source_id:
+                del self._held_endpoints[endpoint]
 
     def _mark_closed(self, source_id: str) -> None:
         """A closed session is no longer alive: not listed, not attachable."""
@@ -489,11 +486,15 @@ class FakeHeatmapApi:
             raise RuntimeError(messages.service_closed())
 
     def _emit_frames(self) -> None:
-        """A frame notice, then the counters - the order the worker dispatches them."""
+        """A frame notice, then the counters - the order the worker dispatches them.
+
+        Nothing grew, nothing is said: the worker only notices frames it appended.
+        """
         with self._lock:
             store = self.pipeline.store
-            if not store.total:
+            if store.total <= self._noticed_total:
                 return
+            self._noticed_total = store.total
             notice = FrameNotice(
                 first_index=store.first_index, latest=store.total - 1, total=store.total
             )

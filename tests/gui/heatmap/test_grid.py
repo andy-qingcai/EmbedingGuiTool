@@ -250,6 +250,14 @@ class TestPixels:
         assert pixel(view, *centre(layout, 0, 2)) == WHITE
         assert pixel(view, *centre(layout, 0, 3)) == WHITE  # 300 is above it
 
+    def test_a_non_finite_range_is_refused_at_the_setter(self, qtbot) -> None:
+        shown = frame([0.0, 255.0, 0.0, 255.0], 2, 2)
+        view = make_view(qtbot, shown)
+        for minimum, maximum in ((NAN, 1.0), (0.0, math.inf)):
+            with pytest.raises(ValueError):
+                view.set_range(minimum=minimum, maximum=maximum, auto=False)
+        assert view.shown_range == (0.0, 255.0)  # nothing changed
+
     def test_the_automatic_range_can_be_chosen_again(self, qtbot) -> None:
         shown = frame([0.0, 100.0, 200.0, 300.0], 1, 4)
         view = make_view(qtbot, shown)
@@ -456,6 +464,21 @@ class TestHover:
         hover(view, 200, 150)
         assert seen == []
 
+    def test_a_new_frame_shape_does_not_use_the_old_layout(self, qtbot) -> None:
+        # Applying a 2 x 2 spec over a 24 x 32 picture: before the next paint,
+        # a point inside the old cells must not be read through the old layout
+        # (row 17, column 29 indexed a 4-cell frame: IndexError -> abort).
+        big = frame([255.0] * (24 * 32), 24, 32)
+        small = frame([1.0, 2.0, 3.0, 4.0], 2, 2)
+        view = make_view(qtbot, big)
+        old_layout = layout_of(view, big)
+        view.set_frame(small)
+        seen: list[tuple[int, int, float]] = []
+        view.cell_hovered.connect(lambda row, column, value: seen.append((row, column, value)))
+        hover(view, *centre(old_layout, 0, 0))  # inside the old cells, outside the new ones
+        hover(view, *centre(layout_of(view, small), 1, 1))  # the new layout works
+        assert seen == [(1, 1, 4.0)]
+
     def test_cell_at_agrees_with_the_layout_before_the_first_paint(self, qtbot) -> None:
         shown = frame([1.0] * 16, 4, 4)
         view = HeatGridView()
@@ -490,4 +513,7 @@ class TestCost:
             view.set_frame(other)
             view.grab()
             costs.append(time.perf_counter() - started)
-        assert statistics.median(costs) < 0.016  # 60 frames per second leave time to spare
+        # 30 frames per second leaves 33 ms; the measured median is about 2 ms on
+        # this machine - loose enough for a loaded CI, tight enough to fail if the
+        # per-frame work ever becomes per-pixel Python again.
+        assert statistics.median(costs) < 0.033

@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import threading
 
+from PyQt6 import sip
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -96,11 +97,11 @@ class OpenSerialDialog(QDialog):
         for preset in BAUDRATES:
             self.baud_combo.addItem(str(preset))
         self.baud_combo.setCurrentText(str(DEFAULT_BAUDRATE))
-        self.baud_combo.editTextChanged.connect(lambda _text: self._validate())
+        self.baud_combo.editTextChanged.connect(self._validate)
 
         self.label_edit = QLineEdit()
         self.label_edit.setPlaceholderText("可选：数据源栏里显示的名字")
-        self.label_edit.textChanged.connect(lambda _text: self._validate())
+        self.label_edit.textChanged.connect(self._validate)
 
         self.busy_label = QLabel()
         self.busy_label.setWordWrap(True)
@@ -148,8 +149,21 @@ class OpenSerialDialog(QDialog):
     @property
     def baudrate(self) -> int | None:
         """The typed baudrate, or ``None`` when it is not a positive integer."""
-        text = self.baud_combo.currentText().strip()
-        return int(text) if text.isdigit() and int(text) > 0 else None
+        return self._parse_baudrate(self.baud_combo.currentText())
+
+    @staticmethod
+    def _parse_baudrate(text: str) -> int | None:
+        """A positive integer within nine digits; the digit limit keeps ``int`` safe.
+
+        Python refuses to convert very long digit strings (3.11+), and the
+        conversion used to run inside a Qt slot: a pasted number took the
+        whole application down.
+        """
+        text = text.strip()
+        if not text.isdigit() or len(text) > 9:
+            return None
+        value = int(text)
+        return value if value > 0 else None
 
     @property
     def label(self) -> str | None:
@@ -171,10 +185,21 @@ class OpenSerialDialog(QDialog):
         super().accept()
 
     def _restore(self) -> None:
-        self.endpoint_edit.setText(str(self._settings.get(SETTINGS_PREFIX + "endpoint", "") or ""))
-        self.label_edit.setText(str(self._settings.get(SETTINGS_PREFIX + "label", "") or ""))
-        baudrate = self._settings.get(SETTINGS_PREFIX + "baudrate", DEFAULT_BAUDRATE)
-        self.baud_combo.setCurrentText(str(baudrate if baudrate else DEFAULT_BAUDRATE))
+        # A settings file is the user's to edit: a value of the wrong shape is
+        # taken as absent, never a reason for the dialog to fail.
+        endpoint = self._settings.get(SETTINGS_PREFIX + "endpoint", "")
+        self.endpoint_edit.setText(endpoint if isinstance(endpoint, str) else "")
+        label = self._settings.get(SETTINGS_PREFIX + "label", "")
+        self.label_edit.setText(label if isinstance(label, str) else "")
+        stored = self._settings.get(SETTINGS_PREFIX + "baudrate", DEFAULT_BAUDRATE)
+        baudrate = (
+            self._parse_baudrate(stored)
+            if isinstance(stored, str)
+            else stored
+            if isinstance(stored, int) and not isinstance(stored, bool) and stored > 0
+            else None
+        )
+        self.baud_combo.setCurrentText(str(baudrate or DEFAULT_BAUDRATE))
 
     def _save(self) -> None:
         """Remember the request; it holds for this run even where it cannot be saved."""
@@ -223,9 +248,11 @@ class OpenSerialDialog(QDialog):
             try:
                 ports = self._api.list_serial_ports()
             except Exception as exc:  # noqa: BLE001 - every failure must be visible
-                self.ports_failed.emit(str(exc))
+                if not sip.isdeleted(self):  # the dialog may be gone by now
+                    self.ports_failed.emit(str(exc))
             else:
-                self.ports_loaded.emit(ports)
+                if not sip.isdeleted(self):
+                    self.ports_loaded.emit(ports)
 
         threading.Thread(target=work, daemon=True, name="heatmap-port-scan").start()
 

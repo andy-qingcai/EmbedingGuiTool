@@ -113,14 +113,19 @@ def default_serial_picker(
 ) -> SerialRequest | None:
     """The production port dialog (never used in tests)."""
     dialog = OpenSerialDialog(api, settings, parent)
-    if dialog.exec() != QDialog.DialogCode.Accepted:
-        return None
-    return (dialog.endpoint, dialog.baudrate or 115200, dialog.label)
+    try:
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return (dialog.endpoint, dialog.baudrate or 115200, dialog.label)
+    finally:
+        dialog.deleteLater()  # each visit must not leave a dialog (and its scan thread) behind
 
 
 def _styled(text: str, color: str) -> QLabel:
     label = QLabel(text)
-    label.setWordWrap(True)
+    # One line: a long failure must not push the strip (and the window) taller.
+    # The full text stays in the label and in its tooltip.
+    label.setWordWrap(False)
     palette = label.palette()
     palette.setColor(QPalette.ColorRole.WindowText, QColor(color))
     label.setPalette(palette)
@@ -144,7 +149,12 @@ def describe_layout(layout: FrameLayout) -> str:
 
 
 def _is_number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)  # a 400-digit JSON int overflows the float conversion
+    except OverflowError:
+        return False
 
 
 def _scrollable(page: QWidget) -> QScrollArea:
@@ -661,7 +671,9 @@ class HeatmapPane(QWidget):
         self._shown_frame = frame
         self.grid.set_frame(frame)
         self.hover_label.setText("")
-        if self._error_from_frame_read:  # the next frame came: that failure is over
+        if self._error_from_frame_read and not self._error_from_snapshot:
+            # The next frame came: *that* failure is over. A failure the
+            # snapshot is still reporting is somebody else's and stays.
             self._hide_error()
         if frame.after_gap:
             self.show_notice("这一帧之前有数据空洞：中间的帧丢失了")
@@ -814,6 +826,11 @@ class HeatmapPane(QWidget):
             f"数据空洞 {snapshot.gaps:,}；丢弃块 {snapshot.dropped_chunks:,}（入口队列装不下，"
             "中间的帧丢失了）。",
         ]
+        if snapshot.retained_dropped_bytes:
+            lines.append(
+                f"重建窗口只覆盖最近保留的原始字节：更早的 "
+                f"{snapshot.retained_dropped_bytes:,} 字节已不在窗口内，改帧格式无法重切它们。"
+            )
         try:
             lines.append(describe_layout(frame_layout(snapshot.spec)))
         except FrameSpecError:
@@ -827,6 +844,7 @@ class HeatmapPane(QWidget):
     def _show_error(self, text: str, *, from_snapshot: bool = False) -> None:
         self._error_from_snapshot = from_snapshot
         self.error_label.setText(text)
+        self.error_label.setToolTip(text)
         self.error_label.show()
 
     def _hide_error(self) -> None:
@@ -838,6 +856,7 @@ class HeatmapPane(QWidget):
     def show_notice(self, text: str) -> None:
         """Something worth knowing for a few seconds (amber, above the error)."""
         self.notice_label.setText(text)
+        self.notice_label.setToolTip(text)
         self.notice_label.show()
         self._notice_timer.start()
 
@@ -868,10 +887,26 @@ class HeatmapPane(QWidget):
         if source_id is None or source_id == self._current_source_id():
             return
         self._auto_play = False
-        self._request(lambda: self._api.attach_serial(str(source_id)), "连接会话")
+        if not self._request(lambda: self._api.attach_serial(str(source_id)), "连接会话"):
+            self._restore_session_selection()
+
+    def _restore_session_selection(self) -> None:
+        """Point the combo at the source actually read (or the placeholder)."""
+        current = self._current_source_id()
+        index = self.session_combo.findData(current) if current is not None else 0
+        self.session_combo.blockSignals(True)
+        try:
+            self.session_combo.setCurrentIndex(max(0, index))
+        finally:
+            self.session_combo.blockSignals(False)
 
     def _on_open_serial_clicked(self) -> None:
-        request = self._serial_picker(self, self._api, self._settings)
+        try:
+            request = self._serial_picker(self, self._api, self._settings)
+        except Exception as exc:  # noqa: BLE001 - a dialog defect must not end the app
+            _LOG.exception("打开串口对话框失败：%s", exc)
+            self._show_error(f"打开串口对话框失败：{exc}")
+            return
         if request is None:
             return
         endpoint, baudrate, label = request

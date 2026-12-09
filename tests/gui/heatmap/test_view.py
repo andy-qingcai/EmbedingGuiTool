@@ -13,8 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import pytest
-from PyQt6.QtCore import QPoint, Qt
-from PyQt6.QtWidgets import QApplication, QScrollArea, QWidget
+from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PyQt6.QtWidgets import QApplication, QDialog, QScrollArea, QWidget
 
 from egt.platform.application.settings import SettingsService
 from egt.tools.heatmap.application import messages
@@ -155,7 +155,9 @@ def click(qtbot, widget: QWidget) -> None:
 
 def choose_session(harness: Harness, source_id: str) -> None:
     combo = harness.pane.session_combo
-    combo.activated.emit(combo.findData(source_id))
+    index = combo.findData(source_id)
+    combo.setCurrentIndex(index)  # what the popup does before it emits activated
+    combo.activated.emit(index)
 
 
 def use_quads(api: FakeHeatmapApi) -> None:
@@ -180,6 +182,22 @@ def quads_pane(qtbot, count: int = 0, **pane_keywords: object) -> Harness:
 def load_file(harness: Harness, path: str = "/tmp/a.bin") -> None:
     harness.files.append(path)
     harness.pane.open_file_button.click()
+
+
+def test_a_port_dialog_does_not_outlive_its_use(qtbot, monkeypatch) -> None:
+    # Each visit used to leave a hidden dialog (and, until its scan ended, a
+    # thread) under the pane, all holding the api and the settings.
+    from egt.tools.heatmap.presentation.open_dialog import OpenSerialDialog
+    from egt.tools.heatmap.presentation.view import default_serial_picker
+
+    monkeypatch.setattr(OpenSerialDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    parent.show()
+    for _ in range(2):
+        assert default_serial_picker(parent, FakeHeatmapApi(), SettingsService()) is None
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert parent.findChildren(QDialog) == []
 
 
 def test_the_wire_keeps_the_pane_alive_by_no_cycle(qtbot) -> None:
@@ -325,6 +343,16 @@ class TestFramesOnShow:
             "帧 2（保留 2，淘汰 0） · 跳过 0 字节 · 空洞 0 · 丢弃块 0"
         )
 
+    def test_the_status_page_says_when_a_rebuild_cannot_cover_everything(self, qtbot) -> None:
+        from egt.tools.heatmap.application.dtos import HeatmapSnapshot
+
+        harness = make_pane(qtbot)
+        harness.pane.apply_stats(
+            HeatmapSnapshot(revision=2, total=9, retained=9, retained_dropped_bytes=12345)
+        )
+        page = harness.pane.status_page.text()
+        assert "12,345" in page and "重建窗口" in page
+
     def test_without_any_data_the_status_page_says_so(self, qtbot) -> None:
         harness = make_pane(qtbot)
         assert harness.pane.status_page.text() == "还没有数据。"
@@ -377,6 +405,7 @@ class TestSourceControls:
         harness.api.sources.clear()  # it closed before the click landed
         choose_session(harness, "s1")
         assert harness.pane.error_text == messages.source_not_found("s1")
+        assert harness.pane.session_combo.currentData() is None  # not the vanished one
 
     def test_a_device_port_another_session_holds_is_refused_and_nothing_is_opened(
         self, qtbot
@@ -615,6 +644,18 @@ class TestDisplayOptions:
         pane.maximum_spin.setValue(3.0)
         assert "量程为空" in pane.notice_text
 
+    def test_a_range_value_beyond_float_is_ignored(self, qtbot) -> None:
+        # 400-digit integers load from JSON fine and overflow float(): the value
+        # is taken as absent instead of keeping the pane from being built.
+        settings = SettingsService(
+            CountingStore({SETTING_RANGE: {"auto": False, "minimum": 10**400, "maximum": 10}})
+        )
+        harness = make_pane(qtbot, settings=settings)
+        pane = harness.pane
+        assert pane.auto_range_check.isChecked() is False
+        assert pane.minimum_spin.value() == 0.0  # the huge value was ignored
+        assert pane.maximum_spin.value() == 10.0
+
     def test_settings_restore_the_display_and_write_nothing(self, qtbot) -> None:
         store = CountingStore(
             {
@@ -768,6 +809,20 @@ class TestPlayback:
 
 
 class TestErrors:
+    def test_a_successful_frame_read_does_not_hide_a_snapshot_error(self, qtbot) -> None:
+        harness = quads_pane(qtbot)
+        pane = harness.pane
+        harness.api.read_frame_error = RuntimeError("读不出")
+        feed(harness.api, 1)
+        assert "读取第 0 帧失败" in pane.error_text
+        harness.api.read_frame_error = None
+        harness.api.seed(error="会话已关闭")  # the snapshot's failure is in charge now
+        assert pane.error_text == "会话已关闭"
+        feed(harness.api, 1, start=1)  # a good frame: the read failure is over
+        assert pane.error_text == "会话已关闭"  # ...but the snapshot still says so
+        harness.api.seed(error=None)
+        assert pane.error_text == ""
+
     def test_a_snapshot_error_is_shown_until_an_action_succeeds(self, qtbot) -> None:
         harness = make_pane(qtbot)
         harness.api.seed(error="串口 COM9 打开失败：busy")
@@ -900,18 +955,19 @@ class TestLayout:
             show_page(pane, index)
             heights.append(pane.minimumSizeHint().height())
         assert len(set(heights)) == 1  # no page is allowed to grow the pane
-        assert heights[0] <= 240
+        assert heights[0] <= 260  # 234 measured; the margin is for other fonts
 
     def test_a_tall_status_text_does_not_grow_the_pane_either(self, qtbot) -> None:
         harness = quads_pane(qtbot, 3)
         pane = harness.pane
         show_page(pane, 2)
         assert "最新一帧到达" in pane.status_page.text()
-        assert pane.minimumSizeHint().height() <= 240
+        assert pane.minimumSizeHint().height() <= 260
 
-    def test_the_test_size_shows_every_page_whole_without_scrolling(self, qtbot) -> None:
+    def test_the_size_hint_shows_every_page_whole_without_scrolling(self, qtbot) -> None:
         harness = quads_pane(qtbot, 2)
-        pane = harness.pane  # 760 x 420: about the strip's size hint cut in half
+        pane = harness.pane
+        pane.resize(pane.sizeHint())  # what the dock gives a strip with room
         for index, area_name, fields in PAGES:
             show_page(pane, index)
             area = getattr(pane, area_name)
@@ -933,6 +989,15 @@ class TestLayout:
                 assert area.widget().width() <= area.viewport().width(), pane.side_tabs.tabText(
                     index
                 )
+
+    def test_a_long_error_does_not_grow_the_pane(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        baseline = harness.pane.minimumSizeHint().height()
+        harness.api.seed(error="很长的错误说明，" * 40)  # hundreds of characters
+        assert harness.pane.error_text
+        # One line (and a tooltip), not the whole paragraph stacked in the strip.
+        assert harness.pane.error_label.wordWrap() is False
+        assert harness.pane.minimumSizeHint().height() <= baseline + 40
 
     def test_in_the_smallest_strip_the_pages_scroll_away_from_what_matters(self, qtbot) -> None:
         harness = quads_pane(qtbot, 1)

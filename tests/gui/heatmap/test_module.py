@@ -40,6 +40,23 @@ def flush_deletes() -> None:
 
 
 class TestActivation:
+    def test_a_failed_activation_takes_down_what_it_started(self, monkeypatch) -> None:
+        # A pane that cannot be built (a corrupt setting, a platform defect):
+        # the bridge and the api subscription must not outlive the attempt.
+        import egt.tools.heatmap.presentation.module as module_module
+
+        class BrokenPane:
+            def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+                raise RuntimeError("pane cannot be built")
+
+        monkeypatch.setattr(module_module, "HeatmapPane", BrokenPane)
+        api = FakeHeatmapApi()
+        module = HeatmapToolModule(api)
+        with pytest.raises(RuntimeError):
+            module.activate(FakeToolHost())
+        assert api.listener_count() == 0
+        assert module.bridge is None and module.pane is None
+
     def test_descriptor(self) -> None:
         module = activate(FakeHeatmapApi(), FakeToolHost())
         descriptor = module.descriptor
@@ -168,6 +185,27 @@ class TestActivation:
 
 
 class TestBridgeDispatch:
+    def test_a_pane_that_raises_on_an_event_does_not_reach_the_event_loop(
+        self, caplog, monkeypatch
+    ) -> None:
+        import logging
+
+        api = FakeHeatmapApi()
+        use_quads(api)
+        module = activate(api, FakeToolHost())
+        pane = module.pane
+        assert pane is not None
+
+        def boom(_notice: object) -> None:
+            raise RuntimeError("pane bug")
+
+        monkeypatch.setattr(pane, "apply_notice", boom)
+        assert module.bridge is not None
+        module.bridge.on_frames(FrameNotice(first_index=0, latest=0, total=1))
+        with caplog.at_level(logging.ERROR, logger="egt.tools.heatmap.presentation.module"):
+            module.bridge._flush()  # noqa: SLF001 - the dispatch, under test
+        assert "热图面板处理" in caplog.text and "apply_notice" in caplog.text
+
     def test_frames_from_a_worker_thread_reach_the_pane(self, qtbot) -> None:
         api = FakeHeatmapApi()
         use_quads(api)
