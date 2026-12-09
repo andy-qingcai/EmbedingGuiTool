@@ -12,9 +12,9 @@ Checks, in this order:
 3. ``--demo`` runs all four tools on the simulated endpoints and exits 0,
    recording four serial sessions, one PPK2 npz and a non-empty log file.
 
-``QT_QPA_PLATFORM=offscreen`` and temporary ``EGT_CONFIG_DIR`` / ``EGT_LOG_DIR``
-keep it away from the user's settings, logs and screen; the demo itself
-implies ``EGT_MOCK=1`` and never opens a hardware port.
+``QT_QPA_PLATFORM=offscreen``, ``EGT_MOCK=1`` and temporary ``EGT_CONFIG_DIR`` /
+``EGT_LOG_DIR`` / workspace keep it away from the user's settings, logs, screen
+and hardware; no step can open a real port.
 
 A frozen windowed app (Windows ``console=False``) prints nowhere; every check
 therefore treats empty console output as normal and relies on exit codes,
@@ -64,6 +64,7 @@ def base_env() -> dict[str, str]:
     return {
         **os.environ,
         "QT_QPA_PLATFORM": "offscreen",
+        "EGT_MOCK": "1",
         "EGT_EXIT_AFTER_MS": "1800",
     }
 
@@ -104,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
         work = Path(tmp)
         crc = run(
             binary,
-            ["--open", "crc"],
+            ["--open", "crc", "--workspace", str(work)],
             env={
                 **base_env(),
                 "EGT_CONFIG_DIR": str(work / "cfg"),

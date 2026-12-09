@@ -60,7 +60,7 @@ Python 3.14.7 上 `--version` 冷启动更快（0.16–0.18 s vs 0.24–0.35 s�
 
 | 项 | PyInstaller | Nuitka（A/B） |
 |---|---|---|
-| 产物 | `dist/EGT.app` / `dist/EGT` 约 **83 MB** | `dist-nuitka/egt_entry.app` 约 **92 MB**（脚本按去重 inode 统计；`du` 88 MB），另有约 286 MB 构建目录 |
+| 产物 | `dist/EGT.app` / `dist/EGT` 约 **83 MB** | `dist-nuitka/egt_entry.app` 约 **92 MB**（脚本按去重 inode 统计；`du` 88 MB），整个 `dist-nuitka/` 约 295 MB（其中构建目录约 203 MB） |
 | `--version` | `egt 0.3.3`，冷启动约 **0.24–0.35 s**（两次测量） | `egt 0.3.3`，冷启动约 **0.16–0.18 s** |
 | `--open crc` | 退出码 0；日志文件含 `已激活工具 crc` | 退出码 0；同一日志证据 |
 | `--demo` | 退出码 0；4 组串口日志 + 1 个 npz + 非空日志文件 | 退出码 0；同样 4 + 1 + 日志 |
@@ -106,7 +106,7 @@ PyInstaller。
   Linux 先装 Qt offscreen 需要的系统库；
 * `package`：同一三平台，`pip install -e ".[dev,packaging]"` → `scripts/build_binary.py` →
   `scripts/smoke_binary.py` → 上传 `dist/` 产物；
-* 全部 offscreen + mock，不打开真实端口；构建产物不签名。
+* 全部 offscreen + mock，不打开真实端口；构建产物不做 Developer ID 签名/公证（macOS 上为 ad-hoc 签名）。
 
 真正跑通前，不要在 README 里声称 CI 绿；本机验证仍以“导出目录全量 pytest + 两条本机构建冒烟”
 为准。

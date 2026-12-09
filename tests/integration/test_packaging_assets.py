@@ -52,7 +52,7 @@ def test_a_windowed_build_gets_std_streams_where_python_has_none(monkeypatch) ->
     sys.stderr.write("")
 
 
-def test_the_spec_collects_the_entry_point_metadata_and_the_crc_plugin() -> None:
+def test_the_spec_collects_entry_point_metadata_and_hidden_imports() -> None:
     spec = (ROOT / "packaging" / "EGT.spec").read_text(encoding="utf-8")
     assert "installed_plugin_targets()" in spec  # every entry point at build time
     assert "copy_metadata(target.distribution)" in spec  # its entry-point table travels
@@ -66,12 +66,23 @@ def test_the_build_script_targets_the_spec_and_cleans_its_artifacts() -> None:
     assert build.DIST == ROOT / "dist"
     source = (ROOT / "scripts" / "build_binary.py").read_text(encoding="utf-8")
     assert "EGT.app" in source and "PyInstaller" in source
+    assert "rmtree" in source  # a stale artifact cannot be shipped by accident
 
 
-def test_the_smoke_script_finds_the_platform_artifact() -> None:
+def test_the_smoke_script_finds_the_platform_artifact(tmp_path, monkeypatch) -> None:
     smoke = load_script("smoke_binary")
-    binary = smoke.binary_path()
-    assert binary.parent.name == "MacOS" or binary.name in {"EGT", "EGT.exe"}
+    monkeypatch.setattr(smoke, "ROOT", tmp_path)
+    dist = tmp_path / "dist"
+    if sys.platform == "darwin":
+        binary = dist / "EGT.app" / "Contents" / "MacOS" / "EGT"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("")
+        assert smoke.binary_path() == binary
+    else:
+        binary = dist / "EGT" / ("EGT.exe" if sys.platform == "win32" else "EGT")
+        binary.parent.mkdir(parents=True)
+        binary.write_text("")
+        assert smoke.binary_path() == binary
 
 
 def test_the_smoke_script_does_not_assume_a_console() -> None:
@@ -79,6 +90,7 @@ def test_the_smoke_script_does_not_assume_a_console() -> None:
     # output, and the crc check reads the log file instead of stderr.
     source = (ROOT / "scripts" / "smoke_binary.py").read_text(encoding="utf-8")
     assert '(version.stdout or version.stderr or "")' in source
+    assert '"EGT_MOCK": "1"' in source
     assert "已激活工具 crc" in source
 
 
@@ -127,3 +139,4 @@ def test_the_ci_workflow_covers_tests_and_frozen_builds_on_the_three_platforms()
     assert "macos-14" in workflow
     assert "scripts/build_binary.py" in workflow and "scripts/smoke_binary.py" in workflow
     assert "python -m pytest -q" in workflow
+    assert "package:" in workflow and "needs: test" in workflow

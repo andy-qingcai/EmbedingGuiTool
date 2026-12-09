@@ -42,7 +42,7 @@ EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具�
 cd /Users/andylos/project/embeding_gui_tool
 .venv/bin/python -m pytest -q                          # 全量测试（全离线，Qt 用 offscreen）
 .venv/bin/python -m pytest tests/architecture -q       # 只跑分层规则
-.venv/bin/ruff check src tests scripts                 # 必须 0 error
+.venv/bin/ruff check src tests scripts packaging        # 必须 0 error
 .venv/bin/python -m egt                                # 启动工作台（真实串口 + 真实 PPK2）
 .venv/bin/python -m egt --demo                         # 无硬件演示：自动打开四个模拟串口会话 + 模拟功耗测量 + 传感器会话三条曲线 + 热图矩阵回放（隐含 mock）
 EGT_MOCK=1 .venv/bin/python -m egt                     # 无硬件，只使用模拟后端（不自动打开会话）

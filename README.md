@@ -93,7 +93,7 @@ macOS arm64 实测：PyInstaller `EGT.app` 约 83 MB、`--version` 冷启动约 
 | `--demo` | `EGT_DEMO=1` | 启动后自动演示（隐含 `--mock`） |
 | `--open serial,crc,ppk2,plot` | `EGT_OPEN=serial,crc,ppk2,plot` | 启动时激活的工具 id；未知 id 只记一条错误，不影响其它工具 |
 | `--workspace DIR` | `EGT_WORKSPACE=DIR` | 数据落盘目录。默认：可写的当前目录，否则 `~/egt_workspace` |
-| `--log-level debug\|info\|warning\|error` | `EGT_LOG_LEVEL=…` | 日志级别（默认 info），同时写 stderr 与 `<用户数据目录>/logs/egt.log`（`EGT_LOG_DIR` 可覆盖）；启动时记录一行 |
+| `--log-level debug\|info\|warning\|error` | `EGT_LOG_LEVEL=…` | 日志级别（默认 info），同时写 stderr 与 `<用户数据目录>/logs/egt.log`（`EGT_LOG_DIR` 可覆盖）；启动时记录一行。窗口打开后 `egt` 命名空间固定为 info，应用内调试用「视图 → 调试日志」 |
 | —— | `EGT_CONFIG_DIR=DIR` | 设置文件所在目录。默认是各平台标准的用户配置目录下的 `EGT`；做演示或跑测试时设成临时目录，免得动到真实设置 |
 | —— | `EGT_EXIT_AFTER_MS=N` | 测试钩子：N 毫秒后自动退出 |
 | —— | `QT_QPA_PLATFORM=offscreen` | Qt 自带：不开窗口运行，用于自动化与截图 |
@@ -214,7 +214,7 @@ src/egt/
 cd /Users/andylos/project/embeding_gui_tool
 .venv/bin/python -m pytest -q                     # 全量：2901 条，全部离线
 .venv/bin/python -m pytest tests/architecture -q  # 可执行的分层规则、Python 3.10 语法、文档里的测试引用（148 条）
-.venv/bin/ruff check src tests scripts            # 必须 0 error
+.venv/bin/ruff check src tests scripts packaging   # 必须 0 error
 .venv/bin/python scripts/probe_device.py          # 串口自检：本机 5 PASS / 1 SKIP，退出码 0
 .venv/bin/python scripts/probe_ppk2.py            # PPK2 自检：本机 2 PASS / 1 SKIP，退出码 0
 ```

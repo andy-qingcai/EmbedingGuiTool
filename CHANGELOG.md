@@ -68,7 +68,7 @@
   Developer ID 签名 + 公证，本仓库没有凭据。
 - Windows/Linux 构建、Python 3.10 构建未实测；外部 entry-point 插件要打包时显式收集；
   真实串口/PPK2 在冻结包里未上真机（模拟端点与 mock 已验）。
-- 日志仍只到 stderr；Finder 启动时工作区回退到 `~/egt_workspace`（已有逻辑），配置在
+- 日志仍只到 stderr（0.3.3 起同时写轮转文件）；Finder 启动时工作区回退到 `~/egt_workspace`（已有逻辑），配置在
   `~/Library/Application Support/EGT`。
 
 ## [0.3.1] - 2026-12-10
