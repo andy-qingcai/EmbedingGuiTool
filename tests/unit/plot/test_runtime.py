@@ -232,6 +232,17 @@ class TestIngest:
         snapshot = snapshot_where(env, lambda s: s.revision > before and s.rows == 0)
         assert snapshot.parse.dropped_chunks == 0 and snapshot.error is None
 
+    def test_the_dropped_chunk_count_belongs_to_the_stream_not_to_the_source(self) -> None:
+        # Re-parsing and detaching do not bring the lost bytes back: what this
+        # stream lost stays counted until a new stream starts.
+        env = make_env(ingest_capacity=2)
+        env.claim("s1")
+        overflow_the_queue(env, "s1")
+        env.runtime.post_set_parser(ParserSpec(kind=ParseKind.KEY_VALUE))
+        env.runtime.post_detach()
+        env.drained()
+        assert env.current_snapshot().parse.dropped_chunks == 1
+
     def test_binary_idle_flush_releases_the_held_back_frame(self) -> None:
         env = make_env(idle_flush_s=0.05, batch_interval_s=0.01)
         env.claim("s1")
@@ -795,6 +806,82 @@ class TestListenersAndStop:
         assert first is not None and len(first) == READ_CHUNK_ROWS
         rest = env.runtime.read_rows(READ_CHUNK_ROWS, READ_CHUNK_ROWS + 50)
         assert rest is not None and len(rest) == 50
+
+    def test_no_lock_is_held_while_a_listener_runs(self) -> None:
+        """A listener is read back from another thread: nothing of the runtime's may block it.
+
+        The runtime's lock is deliberately not re-entrant, so taking it around
+        a callback deadlocks the worker at once. Should the lock ever become
+        re-entrant, this is the test that still says so - and quickly.
+        """
+        env = make_env()
+        env.claim("s1")
+        blocked: list[str] = []
+
+        class ReadingListener:
+            def _read_back(self, where: str) -> None:
+                done = threading.Event()
+
+                def read() -> None:
+                    env.runtime.snapshot()
+                    env.runtime.read_rows(0, 10)
+                    done.set()
+
+                threading.Thread(target=read, daemon=True).start()
+                if not done.wait(1.0):  # the runtime's lock is held around this callback
+                    blocked.append(where)
+
+            def on_rows(self, batch) -> None:  # noqa: ANN001 - PlotListener
+                self._read_back("rows")
+
+            def on_snapshot(self, snapshot) -> None:  # noqa: ANN001 - PlotListener
+                self._read_back("snapshot")
+
+            def on_stats(self, snapshot) -> None:  # noqa: ANN001 - PlotListener
+                self._read_back("stats")
+
+        env.runtime.add_listener(ReadingListener())
+        env.deliver("s1", _LINE % 1, _LINE % 2)
+        snapshot_where(env, lambda s: s.rows == 2)
+        env.drained()
+        assert blocked == []
+
+    def test_the_serial_source_is_never_asked_anything_under_the_runtimes_lock(self) -> None:
+        """The serial service calls its listeners holding its own lock.
+
+        Were the runtime to call into it holding its own, each thread could be
+        waiting for the other's. So while the worker talks to the serial source,
+        another thread must still get the runtime's lock.
+        """
+        env = make_env()
+        assert env.serial is not None
+        env.claim("s1", owned=True)
+        blocked: list[str] = []
+
+        def guarded(name: str):  # noqa: ANN202 - a wrapper around a fake's method
+            original = getattr(env.serial, name)
+
+            def call(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202 - passes through
+                done = threading.Event()
+
+                def read() -> None:
+                    env.runtime.snapshot()
+                    done.set()
+
+                threading.Thread(target=read, daemon=True).start()
+                if not done.wait(1.0):  # the runtime's lock is held around this call
+                    blocked.append(name)
+                return original(*args, **kwargs)
+
+            return call
+
+        for name in ("sessions", "close"):
+            setattr(env.serial, name, guarded(name))
+        env.claim("s2")  # releases s1: the worker closes it through the serial source
+        env.runtime.refresh_sources()  # the worker asks the serial source for its sessions
+        env.drained()
+        assert env.serial.closed == ["s1"]  # both calls really happened
+        assert blocked == []
 
     def test_bug_in_the_worker_is_contained(self, caplog: pytest.LogCaptureFixture) -> None:
         env = make_env()
