@@ -10,8 +10,8 @@ Threading contract
 * One ``heatmap-worker`` thread owns the frame pipeline (the decoder), the
   ingest queue and the authoritative :class:`~egt.tools.heatmap.domain.frame_store.FrameStore`.
   Nothing else touches them, so they need no locks; reads from other threads
-  take a frame out under the runtime's lock - the copy of at most 64 KiB of
-  bytes - and decode it outside.
+  take a frame out under the runtime's lock - a reference to immutable bytes,
+  with the layout that split it - and decode it outside.
 * ``attach_serial`` / ``open_serial`` / ``load_file`` / ``detach`` /
   ``set_spec`` / ``clear`` are asynchronous requests: arguments and
   preconditions are checked synchronously (raising), the work happens on the
@@ -144,8 +144,8 @@ class HeatmapApi(Protocol):
 
         ``None`` when the history does not hold it: not arrived yet, evicted,
         or from before the stream restarted. Raises ``ValueError`` for a
-        negative index or one that is not an integer. Blocks briefly (the copy
-        of one frame's bytes); the decoding happens outside the worker's lock.
+        negative index or one that is not an integer. Blocks briefly; the decoding
+        happens outside the worker's lock.
         """
 
     def list_serial_ports(self) -> list[SourcePort]:
