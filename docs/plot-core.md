@@ -118,7 +118,9 @@ flowchart LR
   `dropped_rows`（`TestGapsAndErrors`）。**往回追加是契约违反**，抛 `StoreError`。
 * **桶摘要**：每条曲线每 8 行留一份 first / last / min / max / 有效个数，随行到达 O(1) 维护；
   `aggregate()` 把任意行区间折叠成至多 4000 个像素列，一行一列时逐值读、多行一列时读桶——两条路径答案逐列完全相同
-  （`TestAggregate`，含与参考实现的对照）。整条曲线的最小 / 最大 / 末值也由桶重算（淘汰后 `recount`）。
+  （`TestAggregate`，含与参考实现的对照）。多行一列时，整桶用 C 层 `min`/`max`/`sum` 一次折叠（空桶用 ±inf 中性哨兵），
+  只有像素列两端的部分桶逐行读；随机范围、淘汰、迟到曲线与缺口都对拍过（`TestAggregateAgainstTheReference`）。
+  整条曲线的最小 / 最大 / 末值也由桶重算（淘汰后 `recount`）。
 * **运行中的工具有两份存储**：工作线程的权威副本与显示侧的副本，各自只属于一条线程，所以内部没有锁。
 
 ## 6. 流水线 `StreamPipeline`（`application/pipeline.py`）
