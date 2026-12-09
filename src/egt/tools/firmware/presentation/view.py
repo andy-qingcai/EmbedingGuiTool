@@ -207,8 +207,7 @@ def _delta_item(value: int | None) -> QTableWidgetItem:
 
 def _status_item(status: str) -> QTableWidgetItem:
     item = _item(COMPARE_STATUS_TEXT.get(status, status))
-    colour = {"added": GROW_COLOR, "grown": GROW_COLOR}
-    if status in colour:
+    if status in ("added", "grown"):
         item.setForeground(QColor(GROW_COLOR))
     elif status in ("removed", "shrunk"):
         item.setForeground(QColor(SHRINK_COLOR))
@@ -235,9 +234,7 @@ class FirmwarePane(QWidget):
         self._map_picker: FilePicker = map_picker or (
             lambda widget: default_file_picker(widget, "打开 MAP 文件", MAP_FILE_FILTER)
         )
-        self._baseline_picker: FilePicker = baseline_picker or (
-            lambda widget: default_file_picker(widget, "选择基线固件", ELF_FILE_FILTER)
-        )
+        self._baseline_picker: FilePicker | None = baseline_picker
         self._snapshot = FirmwareSnapshot()
         self._symbols: tuple[ElfSymbol | MapSymbol, ...] = ()
         self._symbol_kind: str | None = None
@@ -502,7 +499,15 @@ class FirmwarePane(QWidget):
     def _on_compare(self) -> None:
         # Runs inside a Qt slot: no exception may escape the process.
         try:
-            path = self._baseline_picker(self)
+            picker = self._baseline_picker
+            if picker is None:
+                # The production chooser follows the kind of the current file.
+                file_filter = (
+                    MAP_FILE_FILTER if self._snapshot.source_kind == "map" else ELF_FILE_FILTER
+                )
+                path = default_file_picker(self, "选择基线固件", file_filter)
+            else:
+                path = picker(self)
             if not path:
                 return
             self._clear_error()

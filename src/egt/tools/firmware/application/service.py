@@ -302,7 +302,7 @@ def _parse_elf_baseline(data: bytes, path: str) -> ElfReport:
         except MapError:
             raise first from None
         raise FirmwareRequestError(
-            messages.baseline_kind_mismatch("ELF", "MAP")
+            messages.baseline_kind_mismatch(path, "ELF", "MAP")
         ) from None
 
 
@@ -316,5 +316,5 @@ def _parse_map_baseline(data: bytes, path: str) -> MapReport:
         except ElfError:
             raise first from None
         raise FirmwareRequestError(
-            messages.baseline_kind_mismatch("MAP", "ELF")
+            messages.baseline_kind_mismatch(path, "MAP", "ELF")
         ) from None

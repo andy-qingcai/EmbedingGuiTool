@@ -54,7 +54,13 @@ class FirmwareSnapshot:
     ``elf`` / ``map`` hold the last report that parsed successfully and stays
     on screen while a new file is being read, or after a read failed. The
     failure is in ``error``; ``pending_path`` / ``pending_kind`` say what is
-    currently being read.
+    currently being read, and ``pending_baseline`` says that read is a
+    comparison baseline rather than the current image.
+
+    ``baseline_*`` and ``diff`` are the last successful comparison: the
+    baseline report, its path/kind and the size diff against the current
+    report. They survive a failed baseline read but are dropped by a
+    successful current load and by ``clear_baseline``.
     """
 
     revision: int = 0

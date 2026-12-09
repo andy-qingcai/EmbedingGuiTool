@@ -27,9 +27,9 @@ def baseline_path_required() -> str:
     return "请选择基线文件"
 
 
-def baseline_kind_mismatch(current: str, baseline: str) -> str:
+def baseline_kind_mismatch(path: str, current: str, baseline: str) -> str:
     return (
-        f"基线文件类型与当前固件不一致：当前是 {current}，基线看起来是 {baseline}；"
+        f"基线 {path} 的类型与当前固件不一致：当前是 {current}，基线看起来是 {baseline}；"
         "请选择同一类型的文件"
     )
 
