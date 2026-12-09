@@ -117,11 +117,13 @@ class PlotService:
         if not endpoint.strip():
             raise SourceError(messages.serial_endpoint_required())
         source_id = serial.open(endpoint, baudrate=baudrate, label=label)
+        # Alive from the request on, as the adapter reports an opening session:
+        # a failure to open is announced with its reason and ends this.
         info = SourceInfo(
             source_id=source_id,
             kind=SourceKind.SERIAL,
             display_name=(label or "").strip() or endpoint.strip(),
-            is_open=False,
+            is_open=True,
         )
         # The id is current from now on, before the worker even sees the switch.
         # A session we asked to open starts its bytes from the beginning.

@@ -37,7 +37,10 @@ class SourceInfo:
     source_id: str
     kind: SourceKind
     display_name: str
-    #: SERIAL: the session is open. A FILE source is open by definition.
+    #: SERIAL: the session is alive - opening or open, as the serial tool
+    #: reports it; False once it closed or failed. A FILE source is open by
+    #: definition. The lists of sessions (``PlotSnapshot.sources``) only ever
+    #: hold alive ones.
     is_open: bool = False
     encoding: str = "utf-8"
     #: Why the source cannot be used, when that is known (a failed open, a lost port).
