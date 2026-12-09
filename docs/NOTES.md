@@ -70,6 +70,22 @@
   返回真布尔值。
 * **pytest-qt 的 `TimeoutError` 是它自己的类**，不是内建 `TimeoutError` 的子类，
   `except TimeoutError` 接不住它。
+* **信号接不到"不能被弱引用"的对象的绑定方法上**：`@dataclass(frozen=True, slots=True)` 没有
+  `__weakref__`，`app.aboutToQuit.connect(services.shutdown)` 报的是
+  `SystemError: <class 'PyQt6.QtCore.QMetaObject.Connection'> returned a result with an exception set`
+  ——真正的原因（`TypeError: cannot create weak reference to 'AppServices' object`）被盖住了。
+  接一个普通函数或闭包即可（`egt/app/cli.py` 的 `stop_everything`）。
+* **槽里未处理的异常会结束整个程序**（qFatal → SIGABRT；本仓库没有 `sys.excepthook`）。会失败的调用
+  在槽里必须自己兜住并报告——最典型的是写设置：`SettingsService.set` 在盘不可写时抛 `SettingsError`。
+  进程内的测试只能证明"异常没有逃出槽"；"程序没有结束"要靠独立进程跑真实入口来证明
+  （`tests/gui/test_app_smoke.py` 里把设置目录 `chmod` 成只读的那一条）。
+* **回填控件前先阻塞信号**：`QSpinBox.setValue` / `QComboBox.setCurrentIndex` 会发 `valueChanged` /
+  `currentIndexChanged`，接在上面的"保存设置"槽就会在构造函数里把默认值写回去。
+* **`QSpinBox.setValue(10**12)` 抛 `OverflowError`**，不会夹到最大值。从设置文件读出来的数先在 Python
+  里夹进控件范围。
+* **嵌套子布局的 `minimumSizeHint()` 在没跑事件循环的测试里是陈旧的**：断言布局时取最内层那个控件的
+  尺寸提示（如 `side_tabs.minimumSizeHint()`），并在改完布局后多跑几次 `processEvents()`。
+* **`ruff` 的 E501 按显示宽度算**：中文按 2 计，一行中文注释比看上去更容易超。
 
 ## 4. 测试环境
 
@@ -129,6 +145,13 @@
   现在两个工具各有一份"逐格对拍"测试（`tests/gui/*/test_fake_parity.py`）钉住。
 * **文档说"架构测试强制"、测试里却没有这条规则**：numpy 曾只受"第三方库属于外层"的通用
   条款约束，判定表里甚至明写着允许图表模块导入 numpy。现在 numpy 与 pyserial 一样有专属规则。
+* **`PlotRuntime` 的锁是刻意不可重入的**（`Condition(Lock())`）：`_dispatch` 自己要取一次锁拷贝监听器
+  列表，所以谁把监听器调用包进锁里，工作线程就当场死锁。这是防线，不要换成 `RLock`；真要换，
+  至少留着 `test_no_lock_is_held_while_a_listener_runs`（它换成可重入锁之后才会派上用场）。
+* **`SeriesStore` 的曲线数有上限（32）**：一行几千列或几千个键值对就是几千条曲线。第 33 条起不入存储，
+  其数值计入 `undrawn_values`，快照的 `error` 报一次。
+* **绘图适配器开会话用 `capture=True`**：这个会话是串口工具的会话，"采样数据一律落盘"不因是谁发起的
+  打开而例外；`CaptureError` 翻成 `SourceError`，此时没有会话可关。
 
 ## 6. 环境
 
