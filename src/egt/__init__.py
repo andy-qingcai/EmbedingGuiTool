@@ -1,3 +1,3 @@
 """EGT - Embedded GUI Toolbench: a pluggable PyQt6 workbench for embedded tools."""
 
-__version__ = "0.3.3"
+__version__ = "0.3.4"
