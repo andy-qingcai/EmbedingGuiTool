@@ -95,6 +95,25 @@ class TestLineSplitting:
         assert pipeline.store.timestamp_at(0) == expected
         assert pipeline.store.value_at("T", 0) == 7.0
 
+    def test_sent_and_tool_lines_of_a_capture_log_are_not_data(self) -> None:
+        # Without this the first SYS line would be taken for the CSV header and
+        # the real header would be parsed as a data line: the names would be lost.
+        pipeline = make(ParserSpec(kind=ParseKind.DELIMITED))
+        notice = "[2026-12-09 01:39:46.023] SYS 落盘已开始".encode()
+        log = (
+            notice
+            + b"\n[2026-12-09 01:39:46.123] TX ping\n"
+            + b"[2026-12-09 01:39:46.223] RX a,b\n[2026-12-09 01:39:46.323] RX 1,2\n"
+        )
+        feed(pipeline, log)
+        assert pipeline.store.row_count == 1
+        assert pipeline.store.value_at("a", 0) == 1.0 and pipeline.store.value_at("b", 0) == 2.0
+        assert (pipeline.stats.lines, pipeline.stats.header_lines, pipeline.stats.unparsed) == (
+            2,
+            1,
+            0,
+        )
+
     def test_header_line_is_counted_and_makes_no_row(self) -> None:
         pipeline = make(ParserSpec(kind=ParseKind.DELIMITED))
         feed(pipeline, b"temp hum\n25.5 61\n")

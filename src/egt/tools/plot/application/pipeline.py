@@ -33,7 +33,12 @@ from egt.tools.plot.application.dtos import ParseStats
 from egt.tools.plot.application.messages import encoding_unknown
 from egt.tools.plot.domain.errors import ParserSpecError
 from egt.tools.plot.domain.frame_decoder import FrameDecoder, build_frame_decoder
-from egt.tools.plot.domain.parsing import LineParser, build_line_parser, split_capture_prefix
+from egt.tools.plot.domain.parsing import (
+    LineParser,
+    build_line_parser,
+    is_received_line,
+    split_capture_prefix,
+)
 from egt.tools.plot.domain.spec import ParserSpec
 from egt.tools.plot.domain.store import SeriesStore
 
@@ -430,9 +435,14 @@ class StreamPipeline:
         rows_ts: list[int],
         rows: list[dict[str, float]],
     ) -> None:
-        """Parse one terminated line; empty lines are ignored and not counted."""
+        """Parse one terminated line.
+
+        Empty lines are ignored and not counted, and so are the ``TX`` and
+        ``SYS`` lines of a capture log: what the serial tool sent or noted is
+        not what the device said, and a live session delivers RX only.
+        """
         text = line_bytes.decode(self._encoding, errors="replace")
-        if not text:
+        if not text or not is_received_line(text):
             return
         capture_ns, rest = split_capture_prefix(text)
         self._counters.lines += 1

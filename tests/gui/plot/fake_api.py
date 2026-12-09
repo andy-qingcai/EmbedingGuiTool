@@ -45,7 +45,11 @@ from egt.tools.plot.application.facade import READ_CHUNK_ROWS, PlotListener, Uns
 from egt.tools.plot.application.ports import SourceError
 from egt.tools.plot.domain.errors import SourceNotFoundError
 from egt.tools.plot.domain.frame_decoder import build_frame_decoder
-from egt.tools.plot.domain.parsing import build_line_parser, split_capture_prefix
+from egt.tools.plot.domain.parsing import (
+    build_line_parser,
+    is_received_line,
+    split_capture_prefix,
+)
 from egt.tools.plot.domain.spec import ParserSpec
 from egt.tools.plot.domain.store import SeriesStore
 from egt.tools.serial.domain.config import SerialConfig
@@ -121,7 +125,7 @@ def parse_lines(spec: ParserSpec, text: str) -> list[dict[str, float]]:
     parser = build_line_parser(spec)  # raises ParserSpecError for a bad or BINARY spec
     rows: list[dict[str, float]] = []
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if not line.strip():
+        if not line.strip() or not is_received_line(line):
             continue
         _at, rest = split_capture_prefix(line)
         result = parser.parse(rest)

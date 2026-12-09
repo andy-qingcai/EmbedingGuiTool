@@ -43,10 +43,13 @@ _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_.\-]*")
 #: What turns a key into a pair: the separator, then the value.
 _VALUE_AFTER_KEY = re.compile(rf"\s*[=:]\s*(?P<value>{_NUMBER})")
 #: Prefix of every record line in a serial-tool capture ``.log``:
-#: ``[YYYY-mm-dd HH:MM:SS.mmm] DIR text``.
+#: ``[YYYY-mm-dd HH:MM:SS.mmm] DIR text`` (group 8 is the direction).
 _CAPTURE_PREFIX = re.compile(
-    r"^\[(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?\]\s+(?:RX|TX|SYS) ?"
+    r"^\[(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?\]\s+(RX|TX|SYS) ?"
 )
+#: Directions of a capture line that carry no data of the source: what the
+#: tool sent (TX) and what the tool itself noted (SYS).
+_NOT_RECEIVED = frozenset({"TX", "SYS"})
 
 #: One series sample: ``(series name, value)``.
 SeriesValue = tuple[str, float]
@@ -120,6 +123,18 @@ def has_key_value(line: str) -> bool:
     return next(_iter_key_values(line), None) is not None
 
 
+def _capture_prefix(line: str) -> tuple[re.Match[str], int] | None:
+    """The capture prefix of ``line`` and its whole-second epoch time, if it carries one."""
+    match = _CAPTURE_PREFIX.match(line)
+    if match is None:
+        return None
+    try:
+        seconds = int(datetime(*(int(match.group(i)) for i in range(1, 7))).timestamp())
+    except ValueError:  # e.g. month 13: a look-alike prefix, not a capture line
+        return None
+    return match, seconds
+
+
 def split_capture_prefix(line: str) -> tuple[int | None, str]:
     """Strip the ``[time] DIR`` prefix of a serial-tool capture line.
 
@@ -127,16 +142,31 @@ def split_capture_prefix(line: str) -> tuple[int | None, str]:
     the line does not carry one. The capture writes local wall-clock time, so
     the prefix is read as local time as well.
     """
-    match = _CAPTURE_PREFIX.match(line)
-    if match is None:
+    found = _capture_prefix(line)
+    if found is None:
         return None, line
-    try:
-        stamp = datetime(*(int(match.group(i)) for i in range(1, 7))).timestamp()
-    except ValueError:  # e.g. month 13: a look-alike prefix, not a capture line
-        return None, line
-    fraction = match.group(7) or ""
-    nanos = int((fraction + "000000000")[:9])
-    return int(stamp) * 1_000_000_000 + nanos, line[match.end() :]
+    match, seconds = found
+    nanos = int(((match.group(7) or "") + "000000000")[:9])
+    return seconds * 1_000_000_000 + nanos, line[match.end() :]
+
+
+def capture_direction(line: str) -> str | None:
+    """``"RX"`` / ``"TX"`` / ``"SYS"`` when ``line`` is a serial-tool capture line.
+
+    A capture ``.log`` holds what the tool sent and what it noted about itself
+    next to what the device said. ``is_received_line`` tells the two apart, so
+    a log opened as a source shows the same data its session showed live.
+    """
+    found = _capture_prefix(line)
+    return None if found is None else found[0].group(8)
+
+
+def is_received_line(line: str) -> bool:
+    """False for a capture line that is not inbound data (``TX`` / ``SYS``).
+
+    True for any other line: plain data, or an ``RX`` line of a capture log.
+    """
+    return capture_direction(line) not in _NOT_RECEIVED
 
 
 def validate_text_spec(spec: ParserSpec) -> None:

@@ -35,7 +35,7 @@ from egt.tools.plot.infrastructure.file_source import FileSource
 from egt.tools.plot.infrastructure.serial_source import SerialFacadeSource
 from egt.tools.serial.application.dtos import PortInfo
 from egt.tools.serial.domain.config import SerialConfig
-from tests.gui.plot.fake_api import FakePlotApi, serial_info
+from tests.gui.plot.fake_api import FakePlotApi, parse_lines, serial_info
 from tests.support.fake_serial_api import FakeSerialApi, make_record
 
 pytestmark = pytest.mark.gui
@@ -403,6 +403,17 @@ def test_a_subscription_after_shutdown_registers_nothing_in_the_fake_either() ->
     with pytest.raises(RuntimeError):
         fake.detach()  # a request, refused like the service refuses it
     assert fake.closed == ["s1"]  # and never twice
+
+
+def test_the_fakes_line_reader_skips_sent_and_tool_lines_of_a_capture_log_like_the_pipeline() -> (
+    None
+):
+    log = (
+        "[2026-12-09 01:39:46.023] SYS 落盘已开始\n"
+        "[2026-12-09 01:39:46.123] TX ping\n"
+        "[2026-12-09 01:39:46.223] RX T=1\n"
+    )
+    assert parse_lines(ParserSpec(), log) == [{"T": 1.0}]
 
 
 def test_the_fake_offers_every_request_of_the_protocol_with_the_same_parameters() -> None:

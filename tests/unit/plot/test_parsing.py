@@ -12,6 +12,8 @@ import pytest
 from egt.tools.plot.domain.errors import ParserSpecError
 from egt.tools.plot.domain.parsing import (
     build_line_parser,
+    capture_direction,
+    is_received_line,
     key_values,
     leading_number,
     split_capture_prefix,
@@ -77,6 +79,23 @@ class TestCapturePrefix:
             stamp, rest = split_capture_prefix(f"[2026-01-02 03:04:05] {direction} hello")
             assert stamp == int(datetime(2026, 1, 2, 3, 4, 5).timestamp()) * 1_000_000_000
             assert rest == "hello"
+
+    @pytest.mark.parametrize(
+        ("line", "direction", "received"),
+        [
+            ("[2026-12-09 01:39:46.123] RX T=25.3", "RX", True),
+            ("[2026-12-09 01:39:46] TX ping\n", "TX", False),
+            ("[2026-12-09 01:39:46] SYS 已关闭 sim://sensor", "SYS", False),
+            ("T=25.3", None, True),
+            ("[DBG] 25.3", None, True),
+            ("[2026-13-09 01:39:46] RX x", None, True),  # a look-alike: no direction, still a line
+        ],
+    )
+    def test_the_direction_of_a_capture_line(self, line, direction, received) -> None:
+        # A capture log holds sent bytes and tool notices next to the data; a
+        # source made of that log must show what its session showed live.
+        assert capture_direction(line) == direction
+        assert is_received_line(line) is received
 
     @pytest.mark.parametrize(
         "line",
