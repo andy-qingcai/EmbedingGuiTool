@@ -10,6 +10,7 @@ from egt.platform.presentation.api import PaneArea
 from egt.tools.plot.domain.spec import ParseKind, ParserSpec
 from egt.tools.plot.presentation.module import PANE_ID, PANE_TITLE, PlotToolModule
 from egt.tools.plot.presentation.view import SETTING_PARSER, PlotPane
+from tests.gui.plot.conftest import keep
 from tests.gui.plot.fake_api import FakePlotApi, make_batch, serial_info
 from tests.gui.plot.fake_host import FakeToolHost
 
@@ -21,6 +22,7 @@ SAVED = ParserSpec(kind=ParseKind.REGEX, pattern=r"(?P<v>\d+)")
 def activate(qtbot, api: FakePlotApi, host: FakeToolHost) -> PlotToolModule:
     module = PlotToolModule(api)
     module.activate(host)
+    keep(module)  # deactivated by the conftest when the test ends
     if module.pane is not None:
         qtbot.addWidget(module.pane)
     return module

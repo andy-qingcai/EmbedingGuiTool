@@ -6,7 +6,9 @@ events synchronously to a small adapter that forwards them to the pane.
 
 from __future__ import annotations
 
+import gc
 import logging
+import weakref
 from dataclasses import dataclass, field
 
 import pytest
@@ -44,19 +46,36 @@ LEFT = Qt.MouseButton.LeftButton
 
 
 class Wire:
-    """What the module's bridge does, without the queue: events straight into the pane."""
+    """What the module's bridge does, without the queue: events straight into the pane.
+
+    The pane is held *weakly*, as the heatmap tests do: the pane holds the api,
+    the api its listeners, so a strong wire would close the cycle pane -> api
+    -> wire -> pane - garbage once the test lets go, and a collection inside
+    the pane's own paintEvent destroys the widget under its painter (a
+    SIGSEGV that comes and goes). ``test_the_wire_keeps_the_pane_alive_by_no_cycle``
+    pins it.
+    """
 
     def __init__(self, pane: PlotPane) -> None:
-        self.pane = pane
+        self._pane: weakref.ReferenceType[PlotPane] = weakref.ref(pane)
+
+    def _live(self) -> PlotPane | None:
+        return self._pane()
 
     def on_rows(self, batch) -> None:  # noqa: ANN001 - PlotListener
-        self.pane.apply_batch(batch)
+        pane = self._live()
+        if pane is not None:
+            pane.apply_batch(batch)
 
     def on_snapshot(self, snapshot) -> None:  # noqa: ANN001 - PlotListener
-        self.pane.apply_snapshot(snapshot)
+        pane = self._live()
+        if pane is not None:
+            pane.apply_snapshot(snapshot)
 
     def on_stats(self, snapshot) -> None:  # noqa: ANN001 - PlotListener
-        self.pane.apply_stats(snapshot)
+        pane = self._live()
+        if pane is not None:
+            pane.apply_stats(snapshot)
 
 
 @dataclass
@@ -75,16 +94,22 @@ def make_pane(
 ) -> Harness:
     harness = Harness(api=FakePlotApi(**keywords), settings=settings or SettingsService())
 
+    # The pickers close over the lists, not over the harness: the harness holds
+    # the pane, so a picker that held the harness would make pane <-> harness a
+    # cycle - garbage after the test, collected whenever, possibly mid-paint.
+    colours, requests = harness.colours, harness.colour_requests
+    files, serials = harness.files, harness.serials
+
     def colour_picker(initial: QColor) -> QColor | None:
-        harness.colour_requests.append(initial)
-        return harness.colours.pop(0) if harness.colours else None
+        requests.append(initial)
+        return colours.pop(0) if colours else None
 
     pane = PlotPane(
         harness.api,
         settings=harness.settings,
         color_picker=colour_picker,
-        file_picker=lambda _parent: harness.files.pop(0) if harness.files else None,
-        serial_picker=lambda *_args: harness.serials.pop(0) if harness.serials else None,
+        file_picker=lambda _parent: files.pop(0) if files else None,
+        serial_picker=lambda *_args: serials.pop(0) if serials else None,
     )
     harness.pane = pane
     qtbot.addWidget(pane)
@@ -94,6 +119,24 @@ def make_pane(
     if sync:
         pane.rebuild()
     return harness
+
+
+def test_the_wire_keeps_the_pane_alive_by_no_cycle(qtbot) -> None:
+    """The test wiring holds nothing strong: the pane is collectable once let go.
+
+    The pane's own Qt signal connections (a swatch lambda closes over ``self``)
+    do form cycles, so it is collected here rather than at refcount zero -
+    which is why the conftest collects at a point where nothing is painted.
+    What this test rejects is the *test wiring* keeping the pane: the wire
+    must hold it weakly, and the pickers must not close over the harness.
+    """
+    harness = make_pane(qtbot)
+    seen: weakref.ReferenceType[PlotPane] = weakref.ref(harness.pane)
+    wire = harness.api._listeners[0]  # noqa: SLF001 - the wire the harness subscribed
+    del harness
+    gc.collect()  # the pane's own signal cycles go here, at a point where nothing is painted
+    assert seen() is None  # a wire holding the pane strongly would keep it alive for ever
+    assert wire._live() is None  # noqa: SLF001
 
 
 def choose(combo, data: object) -> None:  # noqa: ANN001 - test helper
