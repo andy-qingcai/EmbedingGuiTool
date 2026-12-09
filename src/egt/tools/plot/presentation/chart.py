@@ -484,8 +484,13 @@ class LineChart(QWidget):
         slots: int,
     ) -> None:
         pen = QPen(trace.color, 1.4)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        # Flat caps and bevel joins: the path is a swarm of two-point subpaths
+        # (one min-max column plus one connector each), so round caps make the
+        # rasteriser build a cap per segment end - thousands of them - and
+        # dominate the frame. Flat caps keep the 1.4 px stroke and its
+        # geometry; only the half-pixel round ends are gone.
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.BevelJoin)
         painter.setPen(pen)
         path = QPainterPath()
         rows_per_slot = count / slots
