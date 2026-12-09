@@ -42,6 +42,16 @@ class TestLineSplitting:
         assert pipeline.store.value_at("T", 3) == 4.0
         assert pipeline.stats.lines == 4
 
+    def test_a_carriage_return_alone_ends_a_line(self) -> None:
+        # Firmware that ends its lines with "\r" only: three lines here, not one
+        # line in which the last key silently wins.
+        pipeline = make()
+        assert feed(pipeline, b"T=1\rT=2\r") == 2
+        assert pipeline.stats.lines == 2 and pipeline.stats.skipped_bytes == 0
+        columns = make(ParserSpec(kind=ParseKind.DELIMITED, header=False))
+        assert feed(columns, b"1\r2\r3\r") == 3
+        assert [columns.store.value_at("ch1", index) for index in range(3)] == [1.0, 2.0, 3.0]
+
     def test_partial_line_waits_for_its_terminator(self) -> None:
         pipeline = make()
         assert feed(pipeline, b"T=1\nT=") == 1
@@ -214,6 +224,17 @@ class TestBinary:
         assert pipeline.finish() == 1
         assert pipeline.stats.skipped_bytes == 1  # the torn byte
 
+    def test_resetting_the_partial_state_forgets_the_buffered_bytes(self) -> None:
+        # How the runtime contains a bug: nothing half-decoded survives it.
+        pipeline = make(BINARY)
+        feed(pipeline, frame(1))
+        assert pipeline.holds_pending_output is True  # held back for its look-ahead
+        pipeline.reset_partial_state()
+        assert pipeline.holds_pending_output is False
+        feed(pipeline, frame(2) + frame(3))
+        assert pipeline.store.row_count == 2  # frames 2 and 3; frame 1 never reappears
+        assert pipeline.store.value_at("f1", 0) == 2.0 and pipeline.store.value_at("f1", 1) == 3.0
+
 
 # ---- retention and rebuild --------------------------------------------------------
 
@@ -287,6 +308,18 @@ class TestRetentionAndRebuild:
         # Without the trim, the torn head "0123456789abcdef" would match the regex.
         assert count == 1
         assert pipeline.store.value_at("T", 0) == 1.0
+
+    def test_a_stream_without_one_terminator_yields_nothing_at_a_rebuild(self) -> None:
+        # Everything retained is the tail of a line. Kept at the rebuild, it
+        # would wait for a terminator and then be parsed as the head of the
+        # first whole line behind it.
+        pipeline = make(ParserSpec(kind=ParseKind.DELIMITED, header=False))
+        feed(pipeline, b"12 34")
+        pipeline.mark_stream_incomplete()
+        assert pipeline.rebuild(ParserSpec(kind=ParseKind.DELIMITED, header=False)) == 0
+        feed(pipeline, b"\n56 78\n")
+        assert pipeline.store.row_count == 1
+        assert pipeline.store.value_at("ch1", 0) == 56.0
 
     def test_a_new_source_is_read_with_a_parser_that_has_seen_nothing(self) -> None:
         pipeline = make(ParserSpec(kind=ParseKind.DELIMITED))

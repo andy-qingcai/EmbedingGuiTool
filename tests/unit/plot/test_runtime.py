@@ -121,6 +121,16 @@ def snapshot_where(env: Env, predicate, timeout_s: float = 2.0) -> PlotSnapshot:
     return env.current_snapshot()
 
 
+def overflow_the_queue(env: Env, source_id: str) -> None:
+    """Park the worker so a burst of three chunks hits the two-slot queue at once."""
+    parked, release = threading.Event(), threading.Event()
+    env.runtime.post(lambda: (parked.set(), release.wait(2.0)))
+    assert parked.wait(1.0)
+    env.deliver(source_id, _LINE % 1, _LINE % 2, _LINE % 3)
+    release.set()
+    snapshot_where(env, lambda s: s.parse.dropped_chunks == 1)
+
+
 # ---- idle and events ----------------------------------------------------------------
 
 
@@ -184,6 +194,43 @@ class TestIngest:
         values = list(batch.values[0])
         assert values[0] == 1.0 and values[1] == 2.0 and math.isnan(values[2]) and values[3] == 8.0
         assert env.current_snapshot().error is not None  # the drop is reported
+
+    def test_a_series_past_the_stores_limit_is_not_kept_and_it_is_said(self) -> None:
+        # A device that prints a new key on every line would otherwise open a
+        # series per line, each a column over every row.
+        env = make_env()
+        env.claim("s1")
+        env.deliver("s1", "".join(f"k{index}=1\n" for index in range(40)).encode())
+        snapshot = snapshot_where(env, lambda s: s.rows == 40 and s.undrawn_values == 8)
+        assert len(snapshot.series) == 32  # the store's limit; k32 .. k39 are not in it
+        assert snapshot.error is not None and "曲线数量超过上限 32" in snapshot.error
+
+    def test_the_dropped_chunk_count_starts_over_with_a_new_source(self) -> None:
+        env = make_env(ingest_capacity=2)
+        env.claim("s1")
+        overflow_the_queue(env, "s1")
+        env.claim("s2")
+        env.deliver("s2", _LINE % 7)
+        snapshot = snapshot_where(env, lambda s: s.source.source_id == "s2" and s.rows == 1)
+        assert snapshot.parse.dropped_chunks == 0  # nothing of this stream was lost
+        assert snapshot.error is None
+
+    def test_the_dropped_chunk_count_starts_over_with_a_loaded_file(self) -> None:
+        env = make_env(ingest_capacity=2, files={"/data/a.log": lines(3)})
+        env.claim("s1")
+        overflow_the_queue(env, "s1")
+        env.runtime.post_load("/data/a.log", "utf-8")
+        snapshot = snapshot_where(env, lambda s: not s.loading and s.rows == 3)
+        assert snapshot.parse.dropped_chunks == 0 and snapshot.error is None
+
+    def test_the_dropped_chunk_count_starts_over_with_a_clear(self) -> None:
+        env = make_env(ingest_capacity=2)
+        env.claim("s1")
+        overflow_the_queue(env, "s1")
+        before = env.current_snapshot().revision
+        env.runtime.post_clear()
+        snapshot = snapshot_where(env, lambda s: s.revision > before and s.rows == 0)
+        assert snapshot.parse.dropped_chunks == 0 and snapshot.error is None
 
     def test_binary_idle_flush_releases_the_held_back_frame(self) -> None:
         env = make_env(idle_flush_s=0.05, batch_interval_s=0.01)
@@ -279,6 +326,30 @@ class TestSourceSwitch:
         env.serial.emit_changed(info)
         snapshot_where(env, lambda s: any(item.source_id == "sess-a" for item in s.sources))
         assert any(item.source_id == "sess-a" for item in env.current_snapshot().sources)
+
+    def test_an_event_of_another_session_leaves_the_current_source_alone(self) -> None:
+        env = make_env()
+        env.claim("s1")
+        env.deliver("s1", _LINE % 1)
+        snapshot_where(env, lambda s: s.rows == 1)
+        assert env.serial is not None
+        # Another session of the serial tool dies while s1 is being read. Taken
+        # for ours, it would announce itself as the source, bring its error and
+        # switch the decoding of s1's bytes to its encoding.
+        env.serial.emit_changed(
+            SourceInfo(
+                "s2",
+                SourceKind.SERIAL,
+                "s2",
+                is_open=False,
+                encoding="latin-1",
+                error="设备丢失",
+            )
+        )
+        env.deliver("s1", _LINE % 2)
+        snapshot = snapshot_where(env, lambda s: s.rows == 2)
+        assert snapshot.source.source_id == "s1" and snapshot.error is None
+        assert tuple(stats.name for stats in snapshot.series) == ("T",)
 
     def test_reopened_source_clears_the_stale_error(self) -> None:
         env = make_env()
@@ -472,6 +543,24 @@ class TestFileLoad:
         assert snapshot.error is None  # a clean cancellation, not a failure
         assert snapshot.rows < 200  # the load stopped early
         assert env.files.yielded_chunks <= 4
+
+    def test_a_detach_queued_during_a_load_stops_the_load_at_the_next_chunk(self) -> None:
+        gate = threading.Event()
+
+        def block_on_fourth_chunk(index: int) -> None:
+            if index == 3:
+                gate.wait(3.0)
+
+        env = make_env(files={"/data/big.log": lines(200)}, chunk_size=32)
+        env.files.on_chunk = block_on_fourth_chunk
+        env.runtime.post_load("/data/big.log", "utf-8")
+        snapshot_where(env, lambda s: s.loading)
+        env.runtime.post_detach()  # queued while the worker sits inside the load
+        gate.set()
+        snapshot_where(env, lambda s: s.source is None and not s.loading)
+        env.drained()
+        assert env.files.yielded_chunks <= 5  # read on to the end: about 47 chunks
+        assert env.current_snapshot().error is None  # stopping is not a failure
 
 
 # ---- sessions the tool opened ----------------------------------------------------------

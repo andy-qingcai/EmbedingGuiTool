@@ -10,7 +10,7 @@ Threading contract
 * One ``plot-worker`` thread owns the stream pipeline (parsers, decoders), the
   ingest queue and the authoritative :class:`SeriesStore`. Nothing else touches
   them, so they need no locks; reads from other threads copy under the
-  service's lock, in bounded chunks.
+  runtime's lock, in bounded chunks.
 * ``attach_serial`` / ``open_serial`` / ``load_file`` / ``detach`` /
   ``set_parser`` / ``clear`` are asynchronous requests: arguments and
   preconditions are checked synchronously (raising), the work happens on the
@@ -122,6 +122,10 @@ class PlotApi(Protocol):
         Raises ``ParserSpecError`` synchronously for an unusable spec; the
         current rows are kept then. Otherwise rows restart at 0 once the worker
         has re-parsed what it kept of the stream (a few MB at most).
+
+        The specification runs on the worker for every line from now on. The
+        built-in kinds take time proportional to the length of a line; a REGEX
+        of the user's own that backtracks badly takes as long as it takes.
         """
 
     def clear(self) -> None:
@@ -149,5 +153,7 @@ class PlotApi(Protocol):
         """Stop the worker, close a session this tool opened, drop every listener.
 
         Idempotent; safe to call again. ``timeout_s`` bounds the wait for the
-        worker; one that outlives it stays alive as a daemon thread.
+        worker; one that outlives it stays alive as a daemon thread. A close
+        that fails here has no listener left to tell: it is logged for the
+        workbench log and put into ``snapshot().error``.
         """

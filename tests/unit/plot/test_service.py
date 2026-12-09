@@ -367,3 +367,20 @@ class TestShutdown:
             release.set()
         assert any("绘图线程" in record.getMessage() for record in caplog.records)
         assert serial.closed == [source_id]  # closed "whatever the thread did"
+
+    def test_a_close_that_fails_at_shutdown_is_logged_and_kept_in_the_snapshot(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The worker is gone and with it every listener: the workbench log and
+        # ``snapshot()`` are the only places left that can tell.
+        service, serial, _files, _listener = make_service()
+        assert serial is not None
+        source_id = service.open_serial("/dev/cu.fakeA", label="bench")
+        wait_snapshot(service, lambda s: s.owned is True)
+        serial.close_error = RuntimeError("driver refused")
+        with caplog.at_level(logging.ERROR):
+            service.shutdown()  # returns: an exception here would escape aboutToQuit
+        assert serial.closed == [source_id]
+        error = service.snapshot().error
+        assert error is not None and "关闭绘图打开的串口会话失败" in error and "bench" in error
+        assert any("关闭绘图打开的串口会话失败" in record.getMessage() for record in caplog.records)

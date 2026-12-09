@@ -47,7 +47,7 @@ class SerialSourcePort(Protocol):
     """
 
     def sessions(self) -> list[SourceInfo]:
-        """Every session the serial service has, open or not. Blocks briefly."""
+        """The alive sessions (opening or open), in the service's creation order. Blocks briefly."""
 
     def list_ports(self) -> list[SourcePort]:
         """Serial ports a session could be opened on (an enumeration, nothing is opened)."""

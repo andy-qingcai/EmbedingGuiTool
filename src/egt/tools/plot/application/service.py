@@ -226,10 +226,12 @@ class PlotService:
                 break
             try:
                 self._serial_source.close(released.source_id)
-            except Exception:
-                _LOG.exception(
-                    "plot service: closing the owned session %s failed", released.source_id
-                )
+            except Exception as exc:  # noqa: BLE001 - nothing is listening any more
+                # No listener is left and the pane is usually gone: the sentence
+                # goes to the workbench log, and to the snapshot for whoever reads it.
+                failure = messages.owned_session_close_failed(released.display_name, str(exc))
+                _LOG.error("%s", failure, exc_info=True)
+                self._runtime.note_failure(failure)
         self._runtime.drop_listeners()
         if not ended:
             _LOG.warning(messages.worker_busy(timeout_s))

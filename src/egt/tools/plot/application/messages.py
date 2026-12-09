@@ -97,6 +97,13 @@ def chunks_dropped(count: int) -> str:
     )
 
 
+def series_capped(limit: int, undrawn: int) -> str:
+    return (
+        f"曲线数量超过上限 {limit}：多出的曲线不显示，已有 {undrawn} 个数值没有画出来"
+        "（换一种解析方式，或让设备只输出要观察的量）"
+    )
+
+
 def worker_busy(waited_s: float) -> str:
     return f"退出时绘图线程未在 {waited_s:g} 秒内结束，已放弃等待"
 

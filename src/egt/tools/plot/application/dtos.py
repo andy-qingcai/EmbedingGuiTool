@@ -81,7 +81,12 @@ class SeriesStats:
 
 @dataclass(frozen=True, slots=True)
 class ParseStats:
-    """What the processing stage did with the bytes it was given."""
+    """What the processing stage did with the bytes of the current source so far.
+
+    The counters start again with every new source, ``clear`` and ``set_parser``
+    (except ``dropped_chunks``, which a rebuild keeps: the bytes were lost all
+    the same).
+    """
 
     lines: int = 0  # text lines handed to the parser
     header_lines: int = 0  # ...of which named the columns
@@ -106,6 +111,9 @@ class PlotSnapshot:
     #: Rows still held by the worker's store (the ring drops the oldest past its capacity).
     retained: int = 0
     dropped_rows: int = 0
+    #: Values that came for a series past the store's limit (``MAX_SERIES``): they
+    #: are in no series, so they are not drawn. Zero until a series was refused.
+    undrawn_values: int = 0
     parse: ParseStats = field(default_factory=ParseStats)
     #: Serial sessions one may attach to (live when the snapshot was made).
     sources: tuple[SourceInfo, ...] = ()

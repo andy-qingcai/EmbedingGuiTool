@@ -182,6 +182,7 @@ class PlotRuntime:
         self._idle_flush_armed = False
         self._structural_dirty = False
         self._published_key: tuple[object, ...] | None = None
+        self._capped_announced = False  # the store refused a series and it was said once
         self._snapshot = PlotSnapshot(revision=0)
         self._thread = threading.Thread(target=self._run, name="plot-worker", daemon=True)
         self._thread.start()
@@ -333,6 +334,17 @@ class PlotRuntime:
                 pending.append(_Released(self._owned_id, name or self._owned_id))
                 self._owned_id = None
             return pending
+
+    def note_failure(self, text: str) -> None:
+        """Publish a failure found once the worker had stopped.
+
+        The shutdown path closes a session this tool opened after the worker is
+        gone, so no listener is left to hear of a close that fails: ``snapshot()``
+        keeps answering, and that is where it goes.
+        """
+        with self._cond:
+            self._error = text
+            self._build_snapshot_locked()
 
     @property
     def loops(self) -> int:
@@ -499,6 +511,7 @@ class PlotRuntime:
             self._owned_id = info.source_id if item.owned and info is not None else None
             self._error = None
             self._loading = False
+            self._dropped_chunks = 0  # the counters belong to the stream that just ended
             self._pipeline.start_over()
             if self._starts_mid_line(info, item.stream_complete):
                 self._pipeline.mark_stream_incomplete()
@@ -548,6 +561,7 @@ class PlotRuntime:
             self._owned = False
             self._error = None
             self._loading = True
+            self._dropped_chunks = 0  # the counters belong to the stream that just ended
             self._pipeline.start_over()
             self._apply_encoding_locked(item.encoding)
             self._reset_parse_bookkeeping_locked()
@@ -611,6 +625,7 @@ class PlotRuntime:
             self._pipeline.clear()
             self._reset_parse_bookkeeping_locked()
             self._error = None
+            self._dropped_chunks = 0
             self._structural_dirty = True
 
     def _release_locked(self, next_source_id: str | None) -> None:
@@ -651,8 +666,12 @@ class PlotRuntime:
         try:
             self._serial_source.close(released.source_id)
         except Exception as exc:  # noqa: BLE001 - reported through the snapshot
-            _LOG.exception("plot worker: closing the owned session %s failed", released.source_id)
-            return _messages.owned_session_close_failed(released.display_name, str(exc))
+            failure = _messages.owned_session_close_failed(released.display_name, str(exc))
+            # The sentence goes to the workbench log as well: the snapshot only
+            # reaches a pane that is still listening, and a close that fails
+            # after the pane went away has no other way to the user.
+            _LOG.error("%s", failure, exc_info=True)
+            return failure
         return None
 
     @staticmethod
@@ -667,11 +686,12 @@ class PlotRuntime:
         return not info.line_framed
 
     def _reset_parse_bookkeeping_locked(self) -> None:
-        """Row numbering restarts at 0: batches and deadlines follow."""
+        """Row numbering restarts at 0: batches, deadlines and the cap notice follow."""
         self._batched_until = 0
         self._last_batch_ns = 0
         self._stats_dirty = False
         self._idle_flush_armed = False
+        self._capped_announced = False
 
     def _apply_encoding_locked(self, encoding: str) -> None:
         try:
@@ -740,6 +760,7 @@ class PlotRuntime:
         with self._cond:
             if self._stop:
                 return
+            self._announce_capped_locked()
             key = self._structural_key_locked()
             if self._structural_dirty or key != self._published_key:
                 snapshot = self._build_snapshot_locked()
@@ -772,6 +793,19 @@ class PlotRuntime:
             self._dispatch("on_rows", batch)
         if stats is not None:
             self._dispatch("on_stats", stats)
+
+    def _announce_capped_locked(self) -> None:
+        """Say it once when the store stopped taking series: what is not drawn must be said.
+
+        The count stays visible in every snapshot (``undrawn_values``); the
+        sentence yields to an error that is already on show.
+        """
+        store = self._pipeline.store
+        if store.series_full and not self._capped_announced:
+            self._capped_announced = True
+            self._structural_dirty = True
+            if self._error is None:
+                self._error = _messages.series_capped(store.max_series, store.undrawn_values)
 
     def _structural_key_locked(self) -> tuple[object, ...]:
         """What makes a snapshot structural (row growth alone does not)."""
@@ -810,6 +844,7 @@ class PlotRuntime:
             rows=store.end_index,
             retained=store.row_count,
             dropped_rows=store.dropped_rows,
+            undrawn_values=store.undrawn_values,
             parse=parse,
             sources=self._sources,
             loading=self._loading,
