@@ -27,3 +27,7 @@ class MapError(FirmwareError):
         self.line = line
         text = message if line is None else f"{message}（第 {line} 行）"
         super().__init__(text)
+
+
+class DiffError(FirmwareError):
+    """Two reports cannot be compared (different kinds, or a broken delta)."""

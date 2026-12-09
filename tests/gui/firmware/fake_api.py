@@ -19,9 +19,25 @@ from egt.tools.firmware.application import messages
 from egt.tools.firmware.application.dtos import FirmwareSnapshot
 from egt.tools.firmware.application.facade import FirmwareListener, Unsubscribe
 from egt.tools.firmware.application.ports import FirmwareRequestError
+from egt.tools.firmware.domain.diff import FirmwareDiff, compare_elf
 from egt.tools.firmware.domain.elf import parse_elf
 from egt.tools.firmware.domain.report import ElfReport, MapReport
 from tests.unit.firmware.elf_fixture import BUILD_ID, build_elf
+
+_DIFF_BASELINE_SYMBOLS = [
+    ("", 0, 0, 0, 0, 0),
+    ("main", 0x1000, 0x18, 1, 2, 1),
+    ("helper", 0x1018, 0x08, 0, 2, 1),
+    ("counter", 0x2000, 0x04, 1, 1, 2),
+    ("external", 0, 0, 1, 2, 0),
+]
+_DIFF_CURRENT_SYMBOLS = [
+    ("", 0, 0, 0, 0, 0),
+    ("main", 0x1000, 0x20, 1, 2, 1),
+    ("helper", 0x1018, 0x04, 0, 2, 1),
+    ("new_func", 0x1020, 0x10, 1, 2, 1),
+    ("external", 0, 0, 1, 2, 0),
+]
 
 
 def elf_report(path: str = "/tmp/fw.elf") -> ElfReport:
@@ -55,6 +71,36 @@ def map_snapshot(
     return replace(snapshot, **changes)  # type: ignore[arg-type]
 
 
+def elf_diff(path: str = "/tmp/fw.elf", baseline_path: str = "/tmp/old.elf") -> FirmwareDiff:
+    """A diff with a grown/shrunk/added/removed symbol and a grown .text."""
+    baseline = parse_elf(
+        build_elf(symbols=_DIFF_BASELINE_SYMBOLS, text_size=0x10), path=baseline_path
+    )
+    current = parse_elf(
+        build_elf(symbols=_DIFF_CURRENT_SYMBOLS, text_size=0x30), path=path
+    )
+    return compare_elf(baseline, current)
+
+
+def elf_diff_snapshot(
+    path: str = "/tmp/fw.elf", baseline_path: str = "/tmp/old.elf", **changes: object
+) -> FirmwareSnapshot:
+    diff = elf_diff(path, baseline_path)
+    snapshot = FirmwareSnapshot(
+        revision=2,
+        source_path=path,
+        source_kind="elf",
+        elf=parse_elf(build_elf(symbols=_DIFF_CURRENT_SYMBOLS, text_size=0x30), path=path),
+        baseline_path=baseline_path,
+        baseline_kind="elf",
+        baseline_elf=parse_elf(
+            build_elf(symbols=_DIFF_BASELINE_SYMBOLS, text_size=0x10), path=baseline_path
+        ),
+        diff=diff,
+    )
+    return replace(snapshot, **changes)  # type: ignore[arg-type]
+
+
 class FakeFirmwareApi:
     """``FirmwareApi`` stand-in with recording and a manual event pump."""
 
@@ -62,24 +108,45 @@ class FakeFirmwareApi:
         self._snapshot = snapshot or FirmwareSnapshot()
         self._listeners: list[FirmwareListener] = []
         self.loaded: list[tuple[str, str]] = []
+        self.compared: list[str] = []
+        self.clear_baseline_calls = 0
         self.load_error: Exception | None = None
+        self.compare_error: Exception | None = None
         self.shutdown_called = False
         self.shutdown_args: list[float] = []
 
     # ---- requests ------------------------------------------------------------------
     def load_elf(self, path: str) -> None:
-        self._record("elf", path)
+        self._record("elf", path, messages.path_required())
 
     def load_map(self, path: str) -> None:
-        self._record("map", path)
+        self._record("map", path, messages.path_required())
 
-    def _record(self, kind: str, path: str) -> None:
+    def compare(self, path: str) -> None:
         if self.shutdown_called:
             raise RuntimeError(messages.service_closed())
         if not isinstance(path, str):
             raise FirmwareRequestError(messages.path_not_text(path))
         if not path.strip():
-            raise FirmwareRequestError(messages.path_required())
+            raise FirmwareRequestError(messages.baseline_path_required())
+        if self._snapshot.elf is None and self._snapshot.map is None:
+            raise FirmwareRequestError(messages.baseline_needs_current())
+        self.compared.append(path)
+        if self.compare_error is not None:
+            raise self.compare_error
+
+    def clear_baseline(self) -> None:
+        if self.shutdown_called:
+            raise RuntimeError(messages.service_closed())
+        self.clear_baseline_calls += 1
+
+    def _record(self, kind: str, path: str, empty_message: str) -> None:
+        if self.shutdown_called:
+            raise RuntimeError(messages.service_closed())
+        if not isinstance(path, str):
+            raise FirmwareRequestError(messages.path_not_text(path))
+        if not path.strip():
+            raise FirmwareRequestError(empty_message)
         self.loaded.append((kind, path))
         if self.load_error is not None:
             raise self.load_error
@@ -123,6 +190,8 @@ class FakeFirmwareApi:
 __all__ = [
     "BUILD_ID",
     "FakeFirmwareApi",
+    "elf_diff",
+    "elf_diff_snapshot",
     "elf_report",
     "elf_snapshot",
     "map_snapshot",

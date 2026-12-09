@@ -1,21 +1,23 @@
-"""The dockable firmware pane: file buttons, source label, three tabs.
+"""The dockable firmware pane: file buttons, source label, four tabs.
 
 Everything data-related goes through the injected
 :class:`~egt.tools.firmware.application.facade.FirmwareApi`; this widget never
 opens or parses a file, and it holds no domain state of its own beyond the
 snapshot it was handed.
 
-The three tabs are the three questions an embedded developer asks of a build:
+The four tabs are the four questions an embedded developer asks of a build:
 
 * 概览 - what kind of image is it, where does it start, how big is it, which
   symbols take the space;
 * 内存 - program headers and sections (or the map's memory regions and
   sections) with address, size and permissions;
 * 符号 - every named symbol, filterable and sortable, capped at
-  :data:`SYMBOL_ROW_LIMIT` rows with an explicit truncation notice.
+  :data:`SYMBOL_ROW_LIMIT` rows with an explicit truncation notice;
+* 对比 - the current image against a baseline file: totals, section growth and
+  the symbols that grew or disappeared.
 
 Failures raised by ``api.*`` are shown verbatim in a red label. The pane never
-writes settings; there are none yet.
+writes settings and never reads a file when it is constructed.
 """
 
 from __future__ import annotations
@@ -44,9 +46,13 @@ from PyQt6.QtWidgets import (
 from egt.tools.firmware.application.dtos import (
     ElfReport,
     ElfSymbol,
+    FirmwareDiff,
     FirmwareSnapshot,
     MapReport,
     MapSymbol,
+    SectionDelta,
+    SymbolDelta,
+    TotalDelta,
 )
 from egt.tools.firmware.application.facade import FirmwareApi
 
@@ -55,12 +61,32 @@ _LOG = logging.getLogger(__name__)
 ERROR_COLOR = "#cf222e"
 NOTE_COLOR = "#9a6700"
 EMPTY_COLOR = "#6e7781"
+#: Growth is the release-check warning; shrinkage is the good news. Neither
+#: colour is the only carrier: every status cell also says "↑ 增长" / "↓ 缩小".
+GROW_COLOR = "#cf222e"
+SHRINK_COLOR = "#1a7f37"
 
 SYMBOL_ROW_LIMIT = 5000
 TOP_SYMBOL_LIMIT = 20
 
 ELF_FILE_FILTER = "ELF 文件 (*.elf *.axf *.out *.o);;所有文件 (*)"
 MAP_FILE_FILTER = "MAP 文件 (*.map *.txt);;所有文件 (*)"
+
+COMPARE_STATUS_TEXT = {
+    "added": "＋ 新增",
+    "removed": "－ 删除",
+    "grown": "↑ 增长",
+    "shrunk": "↓ 缩小",
+    "same": "＝ 不变",
+}
+
+TOTAL_LABELS = {
+    "alloc": "ALLOC 合计",
+    "code": "代码（EXEC）",
+    "data": "数据（可写）",
+    "bss": "BSS（NOBITS）",
+    "total": "段合计",
+}
 
 FilePicker = Callable[[QWidget], str | None]
 
@@ -96,6 +122,17 @@ def format_size(value: int | None) -> str:
     if value is None:
         return "—"
     return f"{value:,} B"
+
+
+def format_delta(value: int | None) -> str:
+    """A signed size change: ``+16 B``, ``-8 B``, ``0 B``; ``—`` when unknown."""
+    if value is None:
+        return "—"
+    if value > 0:
+        return f"+{value:,} B"
+    if value < 0:
+        return f"-{abs(value):,} B"
+    return "0 B"
 
 
 def format_flags(names: Sequence[str]) -> str:
@@ -153,6 +190,31 @@ def _item(text: str) -> QTableWidgetItem:
     return item
 
 
+def _delta_colour(value: int | None) -> str | None:
+    if value is None or value == 0:
+        return None
+    return GROW_COLOR if value > 0 else SHRINK_COLOR
+
+
+def _delta_item(value: int | None) -> QTableWidgetItem:
+    item = _NumberItem(format_delta(value), -1 - (2**62) if value is None else value)
+    item.setToolTip(format_delta(value))
+    colour = _delta_colour(value)
+    if colour is not None:
+        item.setForeground(QColor(colour))
+    return item
+
+
+def _status_item(status: str) -> QTableWidgetItem:
+    item = _item(COMPARE_STATUS_TEXT.get(status, status))
+    colour = {"added": GROW_COLOR, "grown": GROW_COLOR}
+    if status in colour:
+        item.setForeground(QColor(GROW_COLOR))
+    elif status in ("removed", "shrunk"):
+        item.setForeground(QColor(SHRINK_COLOR))
+    return item
+
+
 class FirmwarePane(QWidget):
     """One pane for an ELF or MAP file, with overview, memory and symbol tabs."""
 
@@ -162,6 +224,7 @@ class FirmwarePane(QWidget):
         *,
         elf_picker: FilePicker | None = None,
         map_picker: FilePicker | None = None,
+        baseline_picker: FilePicker | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -172,9 +235,13 @@ class FirmwarePane(QWidget):
         self._map_picker: FilePicker = map_picker or (
             lambda widget: default_file_picker(widget, "打开 MAP 文件", MAP_FILE_FILTER)
         )
+        self._baseline_picker: FilePicker = baseline_picker or (
+            lambda widget: default_file_picker(widget, "选择基线固件", ELF_FILE_FILTER)
+        )
         self._snapshot = FirmwareSnapshot()
         self._symbols: tuple[ElfSymbol | MapSymbol, ...] = ()
         self._symbol_kind: str | None = None
+        self._diff_symbols: tuple[SymbolDelta, ...] = ()
         self._build_ui()
         self._show_empty()
 
@@ -185,6 +252,12 @@ class FirmwarePane(QWidget):
         self.open_elf_button.clicked.connect(self._on_open_elf)
         self.open_map_button = QPushButton("打开 MAP…")
         self.open_map_button.clicked.connect(self._on_open_map)
+        self.compare_button = QPushButton("对比基线…")
+        self.compare_button.clicked.connect(self._on_compare)
+        self.clear_baseline_button = QPushButton("清除基线")
+        self.clear_baseline_button.clicked.connect(self._on_clear_baseline)
+        self.compare_button.setEnabled(False)
+        self.clear_baseline_button.setEnabled(False)
 
         self.source_label = QLabel("未加载文件")
         self.source_label.setTextInteractionFlags(
@@ -199,6 +272,8 @@ class FirmwarePane(QWidget):
         top_row = QHBoxLayout()
         top_row.addWidget(self.open_elf_button)
         top_row.addWidget(self.open_map_button)
+        top_row.addWidget(self.compare_button)
+        top_row.addWidget(self.clear_baseline_button)
         top_row.addSpacing(8)
         top_row.addWidget(self.source_label, 1)
         top_row.addWidget(self.status_label)
@@ -207,6 +282,7 @@ class FirmwarePane(QWidget):
         self.tabs.addTab(self._build_overview_page(), "概览")
         self.tabs.addTab(self._build_memory_page(), "内存")
         self.tabs.addTab(self._build_symbols_page(), "符号")
+        self.tabs.addTab(self._build_compare_page(), "对比")
 
         layout = QVBoxLayout(self)
         layout.addLayout(top_row)
@@ -316,6 +392,66 @@ class FirmwarePane(QWidget):
         layout.addWidget(self.symbols_content, 1)
         return page
 
+    def _build_compare_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.compare_empty = _styled(
+            "先加载当前固件，再选择基线。", EMPTY_COLOR
+        )
+        self.compare_empty.setWordWrap(True)
+        layout.addWidget(self.compare_empty)
+
+        self.compare_content = QWidget()
+        content = QVBoxLayout(self.compare_content)
+        sources = QFormLayout()
+        self.diff_current_value = _value_label()
+        self.diff_current_value.setWordWrap(True)
+        self.diff_baseline_value = _value_label()
+        self.diff_baseline_value.setWordWrap(True)
+        sources.addRow(QLabel("当前固件"), self.diff_current_value)
+        sources.addRow(QLabel("基线"), self.diff_baseline_value)
+        content.addLayout(sources)
+
+        self.diff_counts_label = QLabel("")
+        self.diff_counts_label.setWordWrap(True)
+        content.addWidget(self.diff_counts_label)
+
+        content.addWidget(QLabel("总量对比"))
+        self.diff_totals_table = _table(["总量", "基线", "当前", "变化"])
+        self.diff_totals_table.setMaximumHeight(150)
+        content.addWidget(self.diff_totals_table)
+
+        content.addWidget(QLabel("Top 增长符号"))
+        self.diff_top_table = _table(["名称", "增长"])
+        self.diff_top_table.setMaximumHeight(150)
+        content.addWidget(self.diff_top_table)
+
+        content.addWidget(QLabel("段变化"))
+        self.diff_section_table = _table(["名称", "基线", "当前", "变化", "状态"])
+        self.diff_section_table.setMaximumHeight(220)
+        content.addWidget(self.diff_section_table)
+
+        filter_row = QHBoxLayout()
+        filter_row.addWidget(QLabel("符号过滤"))
+        self.diff_filter_edit = QLineEdit()
+        self.diff_filter_edit.setPlaceholderText("按名称过滤…")
+        self.diff_filter_edit.textChanged.connect(self._on_diff_filter_changed)
+        self.diff_symbol_count_label = QLabel("共 0 个符号")
+        filter_row.addWidget(self.diff_filter_edit, 1)
+        filter_row.addWidget(self.diff_symbol_count_label)
+        content.addLayout(filter_row)
+        self.diff_symbol_note_label = _styled("", NOTE_COLOR)
+        self.diff_symbol_note_label.setWordWrap(True)
+        content.addWidget(self.diff_symbol_note_label)
+        self.diff_symbol_table = _table(
+            ["名称", "基线大小", "当前大小", "变化", "状态"]
+        )
+        self.diff_symbol_table.setSortingEnabled(True)
+        content.addWidget(self.diff_symbol_table, 1)
+
+        layout.addWidget(self.compare_content, 1)
+        return page
+
     # ---- user actions -----------------------------------------------------------------
 
     def _on_open_elf(self) -> None:
@@ -356,6 +492,36 @@ class FirmwarePane(QWidget):
             _LOG.exception("firmware: filtering symbols failed")
             self._show_error("过滤符号失败（详见日志）")
 
+    def _on_diff_filter_changed(self, _text: str) -> None:
+        try:
+            self._render_diff_symbols()
+        except Exception:  # noqa: BLE001 - a Qt slot
+            _LOG.exception("firmware: filtering compared symbols failed")
+            self._show_error("过滤对比符号失败（详见日志）")
+
+    def _on_compare(self) -> None:
+        # Runs inside a Qt slot: no exception may escape the process.
+        try:
+            path = self._baseline_picker(self)
+            if not path:
+                return
+            self._clear_error()
+            self.status_label.setText("正在读取基线…")
+            self._api.compare(path)
+        except Exception as exc:  # noqa: BLE001 - reported in the pane
+            _LOG.exception("firmware: choosing a baseline failed")
+            self.status_label.clear()
+            self._show_error(f"读取基线失败：{exc}" if str(exc) else "读取基线失败")
+
+    def _on_clear_baseline(self) -> None:
+        try:
+            self._api.clear_baseline()
+            self.status_label.clear()
+            self._clear_error()
+        except Exception as exc:  # noqa: BLE001 - reported in the pane
+            _LOG.exception("firmware: clearing the baseline failed")
+            self._show_error(str(exc) or "清除基线失败")
+
     # ---- state in ---------------------------------------------------------------------
 
     @pyqtSlot(object)
@@ -377,15 +543,28 @@ class FirmwarePane(QWidget):
         else:
             self._clear_error()
         self._update_source(snapshot)
+        self._update_actions(snapshot)
         if snapshot.elf is not None:
             self._apply_elf(snapshot.elf)
         elif snapshot.map is not None:
             self._apply_map(snapshot.map)
         else:
             self._show_empty()
+        self._apply_diff(snapshot)
+
+    def _update_actions(self, snapshot: FirmwareSnapshot) -> None:
+        has_current = snapshot.elf is not None or snapshot.map is not None
+        self.compare_button.setEnabled(has_current and not snapshot.loading)
+        self.clear_baseline_button.setEnabled(
+            snapshot.baseline_path is not None and not snapshot.loading
+        )
 
     def _update_source(self, snapshot: FirmwareSnapshot) -> None:
         if snapshot.loading:
+            if snapshot.pending_baseline:
+                # The current file stays on screen; only the baseline is read.
+                self.status_label.setText("正在读取基线…")
+                return
             self.status_label.setText("正在读取…")
             if snapshot.pending_path:
                 self.source_label.setText(f"正在读取：{snapshot.pending_path}")
@@ -610,6 +789,157 @@ class FirmwarePane(QWidget):
             self.symbol_table.setItem(row, 4, _item("—"))
             self.symbol_table.setItem(row, 5, _item(symbol.section or "—"))
 
+    # ---- comparison -------------------------------------------------------------------
+
+    def _apply_diff(self, snapshot: FirmwareSnapshot) -> None:
+        diff = snapshot.diff
+        if diff is None:
+            self._clear_diff()
+            has_current = snapshot.elf is not None or snapshot.map is not None
+            self.compare_empty.setText(
+                "已加载当前固件；点击上方「对比基线…」选择要比较的基线文件。"
+                if has_current
+                else "先加载当前固件，再选择基线。"
+            )
+            self.compare_empty.show()
+            self.compare_content.hide()
+            return
+        self.compare_empty.hide()
+        self.compare_content.show()
+        self._fill_diff(diff, snapshot)
+
+    def _clear_diff(self) -> None:
+        self._diff_symbols = ()
+        for table in (
+            self.diff_totals_table,
+            self.diff_top_table,
+            self.diff_section_table,
+            self.diff_symbol_table,
+        ):
+            table.setRowCount(0)
+        self.diff_counts_label.clear()
+        self.diff_symbol_count_label.setText("共 0 个符号")
+        self.diff_symbol_note_label.clear()
+        self.diff_current_value.setText("—")
+        self.diff_baseline_value.setText("—")
+
+    def _fill_diff(self, diff: FirmwareDiff, snapshot: FirmwareSnapshot) -> None:
+        current = snapshot.source_path or diff.summary.current_path or "—"
+        baseline = snapshot.baseline_path or diff.summary.baseline_path or "—"
+        self.diff_current_value.setText(current)
+        self.diff_current_value.setToolTip(current)
+        self.diff_baseline_value.setText(baseline)
+        self.diff_baseline_value.setToolTip(baseline)
+
+        counts = diff.summary.symbol_counts
+        self.diff_counts_label.setText(
+            f"符号：新增 {counts.added} · 删除 {counts.removed} · "
+            f"增长 {counts.grown} · 缩小 {counts.shrunk} · 不变 {counts.same}"
+        )
+        self._fill_totals(diff.summary.totals)
+        self._fill_top_growth(diff.summary.top_growth)
+        self._fill_sections(diff.sections)
+
+        self._diff_symbols = diff.symbols
+        self.diff_filter_edit.blockSignals(True)
+        self.diff_filter_edit.clear()
+        self.diff_filter_edit.blockSignals(False)
+        self._render_diff_symbols()
+
+    def _fill_totals(self, totals: Sequence[TotalDelta]) -> None:
+        table = self.diff_totals_table
+        table.setRowCount(0)
+        table.setRowCount(len(totals))
+        for row, total in enumerate(totals):
+            table.setItem(row, 0, _item(TOTAL_LABELS.get(total.name, total.name)))
+            table.setItem(
+                row, 1, _NumberItem(format_size(total.baseline), total.baseline)
+            )
+            table.setItem(
+                row, 2, _NumberItem(format_size(total.current), total.current)
+            )
+            table.setItem(row, 3, _delta_item(total.delta))
+
+    def _fill_top_growth(self, symbols: Sequence[SymbolDelta]) -> None:
+        table = self.diff_top_table
+        table.setRowCount(0)
+        table.setRowCount(len(symbols))
+        for row, symbol in enumerate(symbols):
+            table.setItem(row, 0, _item(symbol.name))
+            table.setItem(row, 1, _delta_item(symbol.delta))
+
+    def _fill_sections(self, sections: Sequence[SectionDelta]) -> None:
+        table = self.diff_section_table
+        table.setRowCount(0)
+        table.setRowCount(len(sections))
+        for row, section in enumerate(sections):
+            table.setItem(row, 0, _item(section.name))
+            table.setItem(
+                row, 1, _NumberItem(format_size(section.baseline_size), section.baseline_size)
+            )
+            table.setItem(
+                row, 2, _NumberItem(format_size(section.current_size), section.current_size)
+            )
+            table.setItem(row, 3, _delta_item(section.delta))
+            table.setItem(row, 4, _status_item(section.status))
+
+    def _render_diff_symbols(self) -> None:
+        query = self.diff_filter_edit.text().strip().lower()
+        symbols = self._diff_symbols
+        filtered = (
+            [symbol for symbol in symbols if query in symbol.name.lower()]
+            if query
+            else list(symbols)
+        )
+        rows = filtered[:SYMBOL_ROW_LIMIT]
+        table = self.diff_symbol_table
+        table.setSortingEnabled(False)
+        table.setRowCount(0)
+        table.setRowCount(len(rows))
+        for row, symbol in enumerate(rows):
+            self._fill_diff_symbol_row(row, symbol)
+        table.setSortingEnabled(True)
+
+        shown = len(rows)
+        self.diff_symbol_count_label.setText(
+            f"显示 {shown} / {len(filtered)}（共 {len(symbols)} 个符号）"
+            if query
+            else f"共 {len(symbols)} 个符号"
+        )
+        if len(filtered) > SYMBOL_ROW_LIMIT:
+            self.diff_symbol_note_label.setText(
+                f"结果超过 {SYMBOL_ROW_LIMIT} 行，只显示前 {SYMBOL_ROW_LIMIT} 行；"
+                "请用名称过滤缩小范围。"
+            )
+        elif not symbols:
+            self.diff_symbol_note_label.setText("没有可比较的符号。")
+        elif query and not filtered:
+            self.diff_symbol_note_label.setText("没有名称匹配的符号。")
+        else:
+            self.diff_symbol_note_label.setText("")
+
+    def _fill_diff_symbol_row(self, row: int, symbol: SymbolDelta) -> None:
+        table = self.diff_symbol_table
+        table.setItem(row, 0, _item(symbol.name))
+        table.setItem(
+            row,
+            1,
+            _NumberItem(
+                format_size(symbol.baseline_size),
+                -1 if symbol.baseline_size is None else symbol.baseline_size,
+            ),
+        )
+        table.setItem(
+            row,
+            2,
+            _NumberItem(
+                format_size(symbol.current_size),
+                -1 if symbol.current_size is None else symbol.current_size,
+            ),
+        )
+        table.setItem(row, 3, _delta_item(symbol.delta))
+        table.setItem(row, 4, _status_item(symbol.status))
+
     # ---- empty / error ----------------------------------------------------------------
 
     def _show_empty(self) -> None:
@@ -630,6 +960,9 @@ class FirmwarePane(QWidget):
             table.setRowCount(0)
         self.symbol_count_label.setText("共 0 个符号")
         self.symbol_note_label.clear()
+        self._clear_diff()
+        self.compare_content.hide()
+        self.compare_empty.show()
 
     def _show_error(self, message: str) -> None:
         self.error_label.setText(message)

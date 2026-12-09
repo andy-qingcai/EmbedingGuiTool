@@ -27,8 +27,18 @@ def build_elf(
     machine: int | None = None,
     build_id: bytes | None = BUILD_ID,
     with_segments: bool = True,
+    symbols: list[tuple[str, int, int, int, int, int]] | None = None,
+    text_size: int = 0x20,
+    data_size: int = 0x10,
+    bss_size: int = 0x40,
 ) -> bytes:
-    """A valid ELF image of the requested class/endianness."""
+    """A valid ELF image of the requested class/endianness.
+
+    ``symbols`` overrides the default table with ``(name, value, size, bind,
+    type, section index)`` rows; the empty first entry is the caller's duty.
+    ``text_size`` / ``data_size`` / ``bss_size`` change the three allocated
+    sections so tests can grow or shrink an image between two builds.
+    """
     if bits not in (32, 64):
         raise ValueError("bits must be 32 or 64")
     end = "<" if little else ">"
@@ -57,7 +67,7 @@ def build_elf(
         name_offsets[name] = len(shstrtab)
         shstrtab += name.encode() + b"\0"
 
-    symbols = [
+    symbols = symbols if symbols is not None else [
         # (name, value, size, bind, type, section index)
         ("", 0, 0, 0, 0, 0),  # the mandatory empty first entry
         ("main", 0x1000, 0x18, 1, 2, 1),
@@ -107,8 +117,8 @@ def build_elf(
         )
 
     blobs: dict[str, bytes] = {
-        ".text": b"\x11" * 0x20,
-        ".data": b"\x22" * 0x10,
+        ".text": b"\x11" * text_size,
+        ".data": b"\x22" * data_size,
         ".symtab": symtab,
         ".strtab": strtab,
         ".shstrtab": shstrtab,
@@ -118,9 +128,9 @@ def build_elf(
 
     section_specs: list[tuple[str, int, int, int, int, int, int, int, int]] = [
         # (name, type, flags, addr, size, link, info, align, entsize)
-        (".text", 1, 0x6, 0x1000, 0x20, 0, 0, 4, 0),
-        (".data", 1, 0x3, 0x2000, 0x10, 0, 0, 4, 0),
-        (".bss", 8, 0x3, 0x2010, 0x40, 0, 0, 4, 0),
+        (".text", 1, 0x6, 0x1000, text_size, 0, 0, 4, 0),
+        (".data", 1, 0x3, 0x2000, data_size, 0, 0, 4, 0),
+        (".bss", 8, 0x3, 0x2010, bss_size, 0, 0, 4, 0),
         (".symtab", 2, 0, 0, len(symtab), 5, 3, 4, symsize),
         (".strtab", 3, 0, 0, len(strtab), 0, 0, 1, 0),
         (".shstrtab", 3, 0, 0, len(shstrtab), 0, 0, 1, 0),

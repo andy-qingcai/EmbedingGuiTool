@@ -22,13 +22,18 @@ from egt.tools.firmware.application.ports import (
     FileReadError,
     FirmwareRequestError,
 )
+from egt.tools.firmware.domain.diff import compare_elf, compare_map
 from egt.tools.firmware.domain.elf import parse_elf
+from egt.tools.firmware.domain.errors import ElfError, MapError
 from egt.tools.firmware.domain.map import parse_map
+from egt.tools.firmware.domain.report import ElfReport, MapReport
 
 _LOG = logging.getLogger(__name__)
 
 _KIND_ELF = "elf"
 _KIND_MAP = "map"
+_JOB_BASELINE = "baseline"
+_JOB_CLEAR = "clear"
 
 
 class FirmwareService:
@@ -56,6 +61,34 @@ class FirmwareService:
     def load_map(self, path: str) -> None:
         self._post(path, _KIND_MAP)
 
+    def compare(self, path: str) -> None:
+        self._require_running()
+        if not isinstance(path, str):
+            raise FirmwareRequestError(messages.path_not_text(path))
+        if not path.strip():
+            raise FirmwareRequestError(messages.baseline_path_required())
+        snapshot = self.snapshot()
+        if snapshot.elf is not None:
+            kind = _KIND_ELF
+        elif snapshot.map is not None:
+            kind = _KIND_MAP
+        else:
+            raise FirmwareRequestError(messages.baseline_needs_current())
+        self._publish(
+            loading=True,
+            pending_path=path,
+            pending_kind=kind,
+            pending_baseline=True,
+            error=None,
+        )
+        self._queue.put((_JOB_BASELINE, path))
+
+    def clear_baseline(self) -> None:
+        self._require_running()
+        # A queued job keeps the request order: a comparison posted earlier
+        # finishes first, then its baseline is dropped.
+        self._queue.put((_JOB_CLEAR, ""))
+
     def _post(self, path: str, kind: str) -> None:
         self._require_running()
         if not isinstance(path, str):
@@ -66,6 +99,7 @@ class FirmwareService:
             loading=True,
             pending_path=path,
             pending_kind=kind,
+            pending_baseline=False,
             error=None,
         )
         self._queue.put((kind, path))
@@ -118,9 +152,14 @@ class FirmwareService:
                 if self._closed:
                     return
             kind, path = job
-            self._process(kind, path)
+            if kind == _JOB_CLEAR:
+                self._process_clear()
+            elif kind == _JOB_BASELINE:
+                self._process_baseline(path)
+            else:
+                self._process_load(kind, path)
 
-    def _process(self, kind: str, path: str) -> None:
+    def _process_load(self, kind: str, path: str) -> None:
         try:
             data = self._reader.read(path)
             if kind == _KIND_ELF:
@@ -129,11 +168,19 @@ class FirmwareService:
                     loading=False,
                     pending_path=None,
                     pending_kind=None,
+                    pending_baseline=False,
                     error=None,
                     source_path=path,
                     source_kind=_KIND_ELF,
                     elf=report,
                     map=None,
+                    # The stored comparison describes the old image; a new
+                    # current report invalidates it.
+                    baseline_path=None,
+                    baseline_kind=None,
+                    baseline_elf=None,
+                    baseline_map=None,
+                    diff=None,
                 )
             else:
                 report = parse_map(data, path=path)
@@ -141,30 +188,88 @@ class FirmwareService:
                     loading=False,
                     pending_path=None,
                     pending_kind=None,
+                    pending_baseline=False,
                     error=None,
                     source_path=path,
                     source_kind=_KIND_MAP,
                     elf=None,
                     map=report,
+                    baseline_path=None,
+                    baseline_kind=None,
+                    baseline_elf=None,
+                    baseline_map=None,
+                    diff=None,
                 )
         except FileReadError as exc:
             # The adapter's message already names the path and the reason.
-            self._publish(
-                loading=False,
-                pending_path=None,
-                pending_kind=None,
-                error=str(exc),
-            )
+            self._fail(str(exc))
         except Exception as exc:  # noqa: BLE001 - the worker must survive a bad file
             _LOG.exception("firmware service: reading %s failed", path)
+            self._fail(messages.load_failed(path, str(exc)))
+
+    def _process_baseline(self, path: str) -> None:
+        try:
+            current = self.snapshot()
+            if current.elf is not None:
+                data = self._reader.read(path)
+                baseline = _parse_elf_baseline(data, path)
+                diff = compare_elf(baseline, current.elf)
+                changes: dict[str, Any] = {"baseline_elf": baseline, "baseline_map": None}
+                kind = _KIND_ELF
+            elif current.map is not None:
+                data = self._reader.read(path)
+                baseline = _parse_map_baseline(data, path)
+                diff = compare_map(baseline, current.map)
+                changes = {"baseline_map": baseline, "baseline_elf": None}
+                kind = _KIND_MAP
+            else:
+                # The current report disappeared between the request and the
+                # worker (only a successful load can clear it, and that also
+                # clears a pending baseline; this is the defensive path).
+                self._fail(messages.baseline_needs_current())
+                return
             self._publish(
                 loading=False,
                 pending_path=None,
                 pending_kind=None,
-                error=messages.load_failed(path, str(exc)),
+                pending_baseline=False,
+                error=None,
+                baseline_path=path,
+                baseline_kind=kind,
+                diff=diff,
+                **changes,
             )
+        except FileReadError as exc:
+            self._fail(str(exc))
+        except FirmwareRequestError as exc:
+            # A type mismatch: the message already explains it in Chinese.
+            self._fail(str(exc))
+        except Exception as exc:  # noqa: BLE001 - the worker must survive a bad file
+            _LOG.exception("firmware service: comparing with %s failed", path)
+            self._fail(messages.compare_failed(path, str(exc)))
+
+    def _process_clear(self) -> None:
+        # Only the baseline fields: a load posted just after this request may
+        # already have set ``loading`` and must keep it.
+        self._publish(
+            baseline_path=None,
+            baseline_kind=None,
+            baseline_elf=None,
+            baseline_map=None,
+            diff=None,
+            error=None,
+        )
 
     # ---- publication ------------------------------------------------------------------
+
+    def _fail(self, message: str) -> None:
+        self._publish(
+            loading=False,
+            pending_path=None,
+            pending_kind=None,
+            pending_baseline=False,
+            error=message,
+        )
 
     def _publish(self, **changes: Any) -> None:
         with self._lock:
@@ -185,3 +290,31 @@ class FirmwareService:
         with self._lock:
             if self._closed:
                 raise RuntimeError(messages.service_closed())
+
+
+def _parse_elf_baseline(data: bytes, path: str) -> ElfReport:
+    """Parse an ELF baseline, naming a map file as a type mismatch."""
+    try:
+        return parse_elf(data, path=path)
+    except ElfError as first:
+        try:
+            parse_map(data, path=path)
+        except MapError:
+            raise first from None
+        raise FirmwareRequestError(
+            messages.baseline_kind_mismatch("ELF", "MAP")
+        ) from None
+
+
+def _parse_map_baseline(data: bytes, path: str) -> MapReport:
+    """Parse a map baseline, naming an ELF file as a type mismatch."""
+    try:
+        return parse_map(data, path=path)
+    except MapError as first:
+        try:
+            parse_elf(data, path=path)
+        except ElfError:
+            raise first from None
+        raise FirmwareRequestError(
+            messages.baseline_kind_mismatch("MAP", "ELF")
+        ) from None

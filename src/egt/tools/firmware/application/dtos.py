@@ -9,6 +9,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from egt.tools.firmware.domain.diff import (
+    FirmwareDiff,
+    SectionDelta,
+    SymbolCounts,
+    SymbolDelta,
+    TotalDelta,
+)
 from egt.tools.firmware.domain.report import (
     ElfReport,
     ElfSection,
@@ -26,12 +33,17 @@ __all__ = [
     "ElfSection",
     "ElfSegment",
     "ElfSymbol",
+    "FirmwareDiff",
     "FirmwareSnapshot",
     "MapReport",
     "MapSection",
     "MapSymbol",
     "MemoryRegion",
+    "SectionDelta",
     "SectionSize",
+    "SymbolCounts",
+    "SymbolDelta",
+    "TotalDelta",
 ]
 
 
@@ -52,6 +64,15 @@ class FirmwareSnapshot:
     source_kind: str | None = None
     pending_path: str | None = None
     pending_kind: str | None = None
+    #: True while the pending read is a comparison baseline, not a current file.
+    pending_baseline: bool = False
     elf: ElfReport | None = None
     map: MapReport | None = None
+    #: The last baseline that parsed successfully, beside its own report.
+    baseline_path: str | None = None
+    baseline_kind: str | None = None
+    baseline_elf: ElfReport | None = None
+    baseline_map: MapReport | None = None
+    #: The comparison of ``baseline_*`` against the current report, when both exist.
+    diff: FirmwareDiff | None = None
     error: str | None = None
