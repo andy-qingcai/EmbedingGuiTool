@@ -15,3 +15,4 @@
 | [0009](0009-short-polling-reads-not-cross-thread-cancel.md) | 短超时轮询读 | 不做跨线程取消 |
 | [0010](0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md) | PPK2：自研协议栈（从 ppk2_mcp 移植），numpy 只在基础设施层，供电操作必须确认 | 唯一会动硬件的工具，多说“不知道” |
 | [0011](0011-plot-reads-the-serial-facade-qpainter-chart-top-strip.md) | 绘图：经串口门面取数（从不自己开端口），QPainter 自绘，X 轴按行序号，面板停靠为顶部横带 | 消费兄弟上下文的发布语言，不占有硬件 |
+| [0012](0012-heatmap-fixed-frames-worker-thread-tabbed-strip.md) | 热图：二进制定长帧、帧数据不过桥、一条工作线程、顶部横带里的标签 | 一次只显示一帧，序号比数据便宜 |

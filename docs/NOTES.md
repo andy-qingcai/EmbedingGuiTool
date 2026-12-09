@@ -85,6 +85,29 @@
   里夹进控件范围。
 * **嵌套子布局的 `minimumSizeHint()` 在没跑事件循环的测试里是陈旧的**：断言布局时取最内层那个控件的
   尺寸提示（如 `side_tabs.minimumSizeHint()`），并在改完布局后多跑几次 `processEvents()`。
+* **`QImage(bytes, w, h, stride, Format_RGBA8888)` 能直接构造，且拷贝缓冲区**：字节序固定
+  R、G、B、A（与本机字节序无关），构造之后把源 `bytes` 丢掉、让堆翻腾，像素仍然正确（实测）。
+  32 × 32 一帧 0.28 ms，256 × 256（16 384 格）4.2 ms——纯 Python 拼字节 + 一次 `drawImage`
+  就够画矩阵。`QImage` 没有 `is_null()`，判空用 `isNull()`。
+* **`qtbot.addWidget` 只持弱引用**：一个没有父控件、测试又只经引用环活着的面板，会在测试函数
+  返回后成为待回收的垃圾；回收若发生在**该面板自己的 paintEvent 里**（Python 代码分配内存），
+  正在绘制的控件会连 C++ 对象一起销毁，下一笔 `QPainter.fillRect` 就是段错误——时有时无。
+  确定性复现：强引用环 + 绘制中 `gc.collect()` 6/6 崩；环改成弱引用 0/6。修法：测试接线不形成
+  强引用环、在被测模块停用后的安全时点 `gc.collect()`（`tests/gui/heatmap/conftest.py`），
+  并留一条守卫测试（`tests/gui/heatmap/test_view.py::test_the_wire_keeps_the_pane_alive_by_no_cycle`）。
+  信号槽也别用 lambda 包住面板的绑定方法：PyQt 强持有 lambda，面板就再也放不掉（热图面板的传输按钮
+  因此改成直接连绑定方法）。绘图面板自己还有几处捕获 `self` 的 lambda（自绘控件），它的测试就地
+  回收（`tests/gui/plot/conftest.py`）而不要求"立刻销毁"，守卫测试只拒绝**测试接线**强持有面板。
+* **`QTimer.setInterval` 会重启正在运行的计时器**：`setInterval` 之后不需要再 `start()`；
+  帧率改变的测试直接断言新间隔生效即可。
+* **`signal.emit()` 不会把接收槽的异常抛回调用方**：直接 `emit()` 时 PyQt 自己打印 traceback
+  （经 `sys.excepthook`）并继续，包裹 `emit` 的 `try/except` 抓不到槽里的异常。所以"Qt 槽里
+  不得让异常逃出"只能靠槽函数自己的身体兜住——热图的桥接事件在模块的转发边界包住面板调用，
+  而不是在 `emit` 外面包一层（试过，日志里什么也没有）。事件循环里未处理的槽异常仍会
+  qFatal/abort（没有 `sys.excepthook` 时）。
+* **`QScrollArea` 把每页包起来，面板的最小高度就不再随页内容增长**：热图侧栏三页曾把面板的
+  最小高度抬到 362 px（其中「帧格式」页 120 px），窗口在 800 px 高的屏幕上被撑出屏幕。页内
+  滚动 + 控件一行一个之后，无论哪一页最小高度都是 234 px（`tests/gui/heatmap/test_view.py::TestLayout`）。
 * **`ruff` 的 E501 按显示宽度算**：中文按 2 计，一行中文注释比看上去更容易超。
 
 ## 4. 测试环境
@@ -116,6 +139,11 @@
   先打印一次 `egt.__file__` 确认。
 * **命令链 `pytest … | tail -n 3 && git commit` 不看测试结果**（管道的退出码是 `tail` 的）：
   带着一条红测试提交过一次，事后只好改写提交。提交门禁要么不接管道，要么用 `set -o pipefail`。
+* **测试自己形成引用环也会让"面板立刻销毁"的断言失败**：`make_pane` 里的文件/串口选择器闭包
+  捕获了整个 `harness`，而 `harness.pane` 又是面板——`pane -> picker -> harness -> pane` 一圈，
+  `del harness` 之后面板还活着。闭包只捕获它真正要用的列表（或让 `Harness.pane` 用弱引用）。
+* **在真实窗口里量最小尺寸，才是"放不放得下"的证据**：offscreen 的字体与真实平台不同，
+  同一组停靠面板的最小高度能差 20–60 px（热图短横带：offscreen 852 / 真实窗口 917）。
 
 ## 5. 契约与设计
 

@@ -14,6 +14,7 @@
 | "CRC 算法"和"串口"有业务关系吗？ | 没有 | **独立的插件上下文** |
 | "功耗采样流的解析、换算、落盘"依赖串口会话与分帧吗？ | 不依赖（只有“字节从哪来”相同） | **PPK2 工具**（与串口工具是兄弟上下文，互不 import） |
 | "把一行行数值画成曲线"依赖串口吗？ | 不依赖：它要的只是"字节从哪来"，串口会话与文件是两种来源 | **绘图工具**（串口会话经串口工具的门面取用，自己不占有端口） |
+| "把一帧帧矩阵画成方格热图并回放"依赖串口吗？ | 不依赖：同样只要"字节从哪来" | **热图工具**（与绘图并列；同样经串口门面取数，帧数据不过桥） |
 
 同一个词在不同上下文里含义不同，必须区分：**"会话（Session）"** 在串口上下文指一个打开的端点及其状态机，
 在平台上下文里不存在这个概念；**"面板（Pane）"** 是平台概念，串口工具只是"用它来显示一个会话"。
@@ -30,6 +31,7 @@ flowchart TB
     SE["串口工具<br/>egt.tools.serial"]
     PK["PPK2 工具<br/>egt.tools.ppk2"]
     PLT["绘图工具<br/>egt.tools.plot"]
+    HM["热图工具<br/>egt.tools.heatmap"]
     CR["CRC 插件<br/>egt.plugins.crc"]
     APP["组合根<br/>egt.app"]
     SK -. "Shared Kernel" .- PL
@@ -37,21 +39,24 @@ flowchart TB
     SK -. "Shared Kernel" .- CR
     SK -. "Shared Kernel" .- PK
     SK -. "Shared Kernel" .- PLT
+    SK -. "Shared Kernel" .- HM
     PL -->|"Customer–Supplier"| PK
     PL -->|"Customer–Supplier<br/>平台定义契约，工具消费"| SE
     PL -->|"Customer–Supplier"| CR
     PL -->|"Customer–Supplier"| PLT
+    PL -->|"Customer–Supplier"| HM
     CR -. "Open Host Service<br/>经 egt.serial.api 取用发布语言" .-> SE
     PLT -. "Open Host Service<br/>经 egt.serial.api 取用发布语言" .-> SE
-    APP ==>|"装配：唯一知道所有具体类"| PL & SE & CR & PK & PLT
+    HM -. "Open Host Service<br/>经 egt.serial.api 取用发布语言" .-> SE
+    APP ==>|"装配：唯一知道所有具体类"| PL & SE & CR & PK & PLT & HM
 ```
 
 | 关系 | 上游（供应方） | 下游（消费方） | 契约 | 演进规则 |
 |---|---|---|---|---|
 | **Shared Kernel** | 共享内核 | 所有上下文 | `Clock`、`EventBus`、`codecs`、`paths`、`errors` | 只增不改；保持极小；绝不放业务概念 |
 | **Customer–Supplier** | 平台 | 所有工具 | `egt.platform.presentation.api`（`ToolModule` / `ToolHost` / `PaneSpec`）与 `SettingsService` | 平台单方面定义，向后兼容；**平台永不依赖工具** |
-| **Open Host Service + Published Language** | 串口工具（application 层） | 任何想消费串口数据的工具：CRC 插件、绘图工具 | `SerialToolApi`、`SessionListener`、`dtos` | 以门面和 DTO 为界；不暴露 runtime / pipeline |
-| **Conformist → 串口工具的发布语言** | 串口工具 | 绘图工具 | 绘图的 `infrastructure/serial_source.py` 是适配器：把 `SerialToolApi` 翻译成绘图自己的 `SerialSourcePort`，应用层与领域层不知道串口工具的存在 | 串口门面变了，只改这个适配器与它的测试 |
+| **Open Host Service + Published Language** | 串口工具（application 层） | 任何想消费串口数据的工具：CRC 插件、绘图工具、热图工具 | `SerialToolApi`、`SessionListener`、`dtos` | 以门面和 DTO 为界；不暴露 runtime / pipeline |
+| **Conformist → 串口工具的发布语言** | 串口工具 | 绘图工具、热图工具 | 各自的 `infrastructure/serial_source.py` 是适配器：把 `SerialToolApi` 翻译成各自的 `SerialSourcePort`，应用层与领域层不知道串口工具的存在 | 串口门面变了，只改这两个适配器与它们的测试 |
 | **组合根** | —— | —— | —— | 只有它能 import `egt.app`，也只有它把具体类装配在一起 |
 
 ## 3. 依赖方向的硬约束
@@ -84,7 +89,7 @@ flowchart TB
 
 取用方式：`host.get_service("egt.serial.api")`（常量 `SERVICE_KEY`）。返回对象满足 `SerialToolApi`，
 类型标注可从 `egt.tools.serial.application.facade` 导入——这是跨上下文 import 被允许的少数位置之一。
-绘图工具读串口会话用的也是这个门面：由组合根直接注入它的适配器（见 [ADR-0011](../adr/0011-plot-reads-the-serial-facade-qpainter-chart-top-strip.md)）。
+绘图工具与热图工具读串口会话用的也是这个门面：由组合根直接注入各自的适配器（见 [ADR-0011](../adr/0011-plot-reads-the-serial-facade-qpainter-chart-top-strip.md)、[ADR-0012](../adr/0012-heatmap-fixed-frames-worker-thread-tabbed-strip.md)）。
 
 ### 绘图工具对外发布（`egt.tools.plot.application`）
 
@@ -99,6 +104,19 @@ flowchart TB
 取用方式：组合根把 `PlotService` 注入 `PlotToolModule`，并以 `"egt.plot.api"`（常量 `SERVICE_KEY`）发布到
 `ToolHost.get_service`。目前没有别的内置工具消费它；将来要读"已经解析好的行"的工具应以此为界，
 不要去碰 `runtime` / `pipeline`。
+
+### 热图工具对外发布（`egt.tools.heatmap.application`）
+
+| 类型 | 角色 |
+|---|---|
+| `HeatmapApi`（协议） | 用例门面：接入 / 打开串口会话、载入文件、断开、改帧规格、清空、读快照与一帧、订阅事件 |
+| `HeatmapListener`（协议） | 观察者：帧通知（只带序号）、快照、统计（都在热图工作线程上调用） |
+| `SourceInfo` / `SourcePort` / `SourceKind` | 一个数据源（串口会话或文件）与一个可打开的串口 |
+| `RawChunk` / `FrameNotice` / `FrameData` / `HeatmapSnapshot` | 载入产物、序号通知、按序号取到的一帧、不可变快照 |
+| `SerialSourcePort` / `FileSourcePort` / `RawSourceListener` / `SourceError` | 热图的出站端口：字节从哪来 |
+
+取用方式：组合根把 `HeatmapService` 注入 `HeatmapToolModule`，并以 `"egt.heatmap.api"`（常量 `SERVICE_KEY`）
+发布到 `ToolHost.get_service`。目前没有别的内置工具消费它。
 
 ### 平台对外发布（`egt.platform`）
 

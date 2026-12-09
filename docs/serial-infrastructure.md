@@ -66,6 +66,7 @@
 | `sim://sensor` | 每 200 ms 一行 `T=25.3,H=61.2,N=<序号>\n`（序号从 1 递增）；收到以 `\n` 结尾的整行回 `ACK <原行>\n`（半行先攒着） | 1 MiB |
 | `sim://echo` | 打开即发 `EGT simulated echo device ready\r\n`，之后写入原样回显（二进制安全） | 1 MiB |
 | `sim://binary` | 每 300 ms 一帧（见下） | 1 MiB |
+| `sim://matrix` | 每 100 ms 一帧 24 行 × 32 列的矩阵（见下；热图演示与集成测试用） | 1 MiB |
 | `pty-master://<id>` | PTY 主端；从端设备名可被任何串口工具（含外部程序）打开 | 内核缓冲 |
 
 溢出语义（pair 与 sim 一致）：超限**丢最旧字节**，`transport.overflow_bytes` 累计
@@ -79,6 +80,11 @@
 `sim://binary` 帧格式：`AA 55 | len u8 (=8) | seq u8 | 8 字节递增 payload | XOR u8`。
 第 i 字节 payload = `(seq + i) & 0xFF`；XOR 是 `AA 55` 之后所有字节的异或
 （len、seq、payload 一起算）。seq 从 0 开始每帧 +1（模 256）。
+
+`sim://matrix` 帧格式：`AA 55 | seq u8 | 24 × 32 字节（行优先的 uint8）| XOR u8`，共
+772 字节。画面是冷背景（18）上一个沿利萨茹轨迹移动的热点，左下与右下各有一块固定暖斑；
+**确定性**（无随机数），第 n 帧的画面对每次运行都一样，用于热图演示与集成测试。XOR 的
+算法与 `sim://binary` 相同（`AA 55` 之后所有字节的异或）。
 
 ## binlog 落盘格式（`.bin`，无损）
 

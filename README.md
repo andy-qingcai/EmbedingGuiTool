@@ -1,9 +1,9 @@
 # EGT — Embedded GUI Toolbench
 
 > 跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）：一个**工具无关**的工作台外壳 + N 个工具。
-> 当前版本 **0.2.0**（0.1.0 的三个工具 + **绘图**）。
+> 当前版本 **0.3.0**（0.1.0 的三个工具 + **绘图** + **热图**）。
 >
-> **先读这一行**：原型只在 macOS arm64 上验证过；**PPK2、真实串口、绘图的真实数据源都没有上过真机**
+> **先读这一行**：原型只在 macOS arm64 上验证过；**PPK2、真实串口、绘图与热图的真实数据源都没有上过真机**
 > （详见 [已验证 / 未验证](#已验证--未验证)）。
 
 **铁律（高于一切）**：数据的载入 / 处理 / 显示必须分离解耦，数据流严格单向。
@@ -15,6 +15,7 @@
  串口：DataChunk ──▶ StreamRecord ──▶ 文本
  PPK2：bytes     ──▶ SampleBatch   ──▶ 曲线 / 文本
  绘图：RawChunk  ──▶ RowBatch      ──▶ 曲线
+ 热图：RawChunk  ──▶ FrameNotice   ──▶ 方格热图 / 逐帧回放（帧数据按序号取）
 ```
 
 ## 工具清单
@@ -24,6 +25,7 @@
 | **串口调试** | `serial` | 多个串口**同时**收发；文本 / HEX / 混合显示；行 / 块分帧；自动落盘；发送历史与定时重发；虚拟端点 `pair://`、`sim://`、`pty-master://` | 否。不提供 DTR / RTS 手动控制。**注意**：打开串口会翻转 DTR，对带自动复位电路的板子（Arduino、ESP32 等）相当于按一下复位 |
 | **功耗分析 (PPK2)** | `ppk2` | Nordic Power Profiler Kit II：100 kSa/s 电流采样、实时曲线（min–max 包络）、运行统计、每次测量落盘 npz | **是**，两种方式。① 它会**给被测设备供电 / 调压**：「DUT 上电」与带电调压必须先确认（服务层 + 界面双层）；设备 RESET（0x20）不提供。② 点「刷新」会**打开所有"看起来是 Nordic 设备"的串口**（产品名含 `PPK2` / 厂商含 `Nordic` / `vid == 0x1915`）——Nordic 自家开发板（nRF52 DK、Dongle 等）也在其内，打开即翻转 DTR 并写入一个 `0x19` 字节；其它厂商的串口一律不碰 |
 | **绘图** | `plot` | 从一条串口会话或一个文件取数，画多条曲线：改颜色、选显示哪些、滚轮缩放、拖动平移、滚动窗口（最近 N 点）/ 全部；行格式支持逗号分隔数值（可带表头、可带文本前缀）、`key=value`、自定义正则、二进制定长帧；改格式立即按最近 2 MiB 原始数据重画 | 否，但有一条要注意：面板上的「打开串口…」是请**串口服务**打开端口，**同样翻转 DTR / RTS**（对话框里写着）；这是绘图工具唯一的硬件动作 |
+| **热图** | `heatmap` | 从一条串口会话或文件读**二进制定长帧**，画成方格热图（火焰 / 灰度 / 彩虹 / Viridis），逐帧回放：暂停 / 继续、单步、拖动、帧率可调；帧数据不过桥，按序号取帧 | 否，但有一条要注意：面板上的「打开串口…」经**串口服务**打开端口，**同样翻转 DTR / RTS**；自开的会话默认落盘、由热图工具在断开 / 换源 / 退出时关闭 |
 | **CRC 计算** | `crc` | CRC-8 / 16 / 32 等常用算法 | 否。同时是"最小可用插件"的参考实现 |
 
 ## 快速开始
@@ -51,7 +53,7 @@ python3 -m venv .venv
 
 | 命令 | 用途 | 实测结果 |
 |---|---|---|
-| `/Users/andylos/project/embeding_gui_tool/.venv/bin/python -m egt --demo` | **无硬件演示**：真实窗口，自动打开 3 个模拟串口会话、开始一段模拟功耗测量，并把传感器会话画成三条曲线 | 窗口启动、自动退出钩子（4.5 秒）到点后关闭、**退出码 0**；落盘 1 个 `ppk2_*/…npz`（`np.load` 回读正常：约 36 万样本、0 个 NaN、0 丢样）与 1 个 `serial_*/`（3 组 `.bin` + `.log`）。截图只留在本机的 `sessions/plot_demo_<时间戳>/`，不入库 |
+| `/Users/andylos/project/embeding_gui_tool/.venv/bin/python -m egt --demo` | **无硬件演示**：真实窗口，自动打开 4 个模拟串口会话、开始一段模拟功耗测量、把传感器会话画成三条曲线，并在热图工具里回放模拟矩阵设备 | 窗口启动、自动退出钩子（4.5 秒）到点后关闭、**退出码 0**；落盘 1 个 `ppk2_*/…npz`（`np.load` 回读正常：约 36 万样本、0 个 NaN、0 丢样）与 1 个 `serial_*/`（4 组 `.bin` + `.log`，第 4 组是热图的 `sim://matrix`）。热图与绘图同处顶部横带的两页签（可拖开）；截图只留在本机的 `sessions/…`，不入库 |
 | `/Users/andylos/project/embeding_gui_tool/.venv/bin/python -m egt` | **日常使用**：真实串口 + 真实 PPK2 | 只在无窗口（`QT_QPA_PLATFORM=offscreen`）下验证过：带 `--open serial,crc,ppk2,plot` 启动 → 退出码 0，未打开任何会话、未落盘。本机没有 USB 串口设备，未做真机收发 |
 | `EGT_MOCK=1 /Users/andylos/project/embeding_gui_tool/.venv/bin/python -m egt` | 无硬件，只使用模拟后端（不自动打开会话） | 退出码 0 |
 | `/Users/andylos/project/embeding_gui_tool/.venv/bin/egt --demo` | 同第一条，走控制台脚本 | 退出码 0，落盘同上 |
@@ -88,6 +90,7 @@ python3 -m venv .venv
 | PPK2 未完结的采集 | 同目录下的 `cap_….ppk2spool` 中转文件（测量进行中一直写入；npz 没能写出时保留）。样本还在——定长记录，格式见 [docs/ppk2-infrastructure.md](docs/ppk2-infrastructure.md)——但原型没有提供恢复命令 |
 | 设置 | `<配置目录>/settings.json` |
 | 绘图 | 自己不落盘。它经串口服务打开的会话落在上面的 `serial_*` 里（默认落盘）；之后可以把那个 `.log` 当文件打开再画一次 |
+| 热图 | 自己不落盘。它经串口服务打开的会话（包括演示里的 `sim://matrix`）落在上面的 `serial_*` 里（默认落盘）；「选已有会话」只是旁听，不开也不关端口 |
 
 ## 硬件安全
 
@@ -114,6 +117,18 @@ python3 -m venv .venv
   （`tests/unit/plot/test_service.py::test_detach_on_an_attached_session_closes_nothing`、
   `test_module.py::test_deactivate_leaves_a_session_it_only_read`）；对话框自己不开任何端口
   （`tests/gui/plot/test_open_dialog.py::test_the_dialog_opens_nothing_itself`、`test_view.py::test_cancelling_the_port_dialog_opens_nothing`）。
+* **热图工具的「打开串口…」同样会翻转 DTR / RTS**，与绘图工具同一条路径：请串口服务打开、在串口工具的会话表里出现、默认落盘；断开 / 换源 / 关闭面板 / 退出时关闭自开的会话，「选已有会话」只旁听。
+  这一段的测试：端口被占就拒绝（`tests/unit/heatmap/test_serial_source.py::test_a_busy_port_becomes_a_source_error`、
+  `tests/gui/heatmap/test_view.py::test_a_device_port_another_session_holds_is_refused_and_nothing_is_opened`）；
+  默认落盘、落盘不了就不开会话（`tests/integration/heatmap/test_heatmap_wiring.py::test_the_session_the_heatmap_opens_records_to_disk`、
+  `tests/unit/heatmap/test_serial_source.py::test_a_capture_that_cannot_start_means_no_session_and_a_source_error`）；
+  每条退出路径都关掉自开的会话（`tests/unit/heatmap/test_runtime.py::TestOwnedSessions`、
+  `test_heatmap_wiring.py::test_shutdown_closes_the_session_the_heatmap_opened`、
+  `tests/gui/heatmap/test_module.py::test_deactivate_closes_the_session_the_tool_opened`）；旁听的会话不开也不关
+  （`tests/unit/heatmap/test_service.py::test_detach_on_an_attached_session_closes_nothing`、
+  `test_module.py::test_deactivate_leaves_a_session_it_only_read`）；对话框自己不开任何端口
+  （`tests/gui/heatmap/test_open_dialog.py::test_the_dialog_opens_nothing_itself`、
+  `tests/gui/heatmap/test_view.py::test_cancelling_the_port_dialog_opens_nothing`）。
 * PPK2 的「DUT 上电」、带电「设置电压」都必须先确认；**断电不需要确认**；设备 RESET 没有入口。
 * 测试与自检脚本**默认不打开任何真实端口**（这条承诺由 `tests/integration/test_probe_scripts.py` 钉住）。真机自检只走 `scripts/probe_*.py`，
   且每个要打开的端口都必须由你点名：`--port 端口`（两个脚本），或 `--discover`（仅 PPK2 脚本，
@@ -137,13 +152,14 @@ src/egt/
 ├── tools/serial/  串口调试（四层）
 ├── tools/ppk2/    功耗分析 PPK2（四层；numpy 只出现在 infrastructure/npz_capture.py）
 ├── tools/plot/    绘图（四层；除 PyQt6 外不 import 任何第三方库，读串口会话要经过串口工具的门面）
+├── tools/heatmap/ 热图（四层；同样除 PyQt6 外零第三方库，帧数据不过桥）
 ├── plugins/crc/   内置示例插件
 └── app/           组合根：装配对象图 · 命令行 · 无硬件演示
 ```
 
 * 平台**永不** import 工具；工具之间只能到达对方的 `domain` / `application`。显示层只认识本工具的门面
-  （`facade` / `dtos` / `ports`）；绘图的 `domain` / `application` 连别的工具也不认识，串口门面只在它的适配器里出现。
-* 每个会话 / 探针 / 绘图服务一条**独占**的工作线程（唯一属主，领域对象无锁）；GUI 线程只经门面发请求；
+  （`facade` / `dtos` / `ports`）；绘图与热图的 `domain` / `application` 连别的工具也不认识，串口门面只在各自的适配器里出现。
+* 每个会话 / 探针 / 绘图服务 / 热图服务一条**独占**的工作线程（唯一属主，领域对象无锁）；GUI 线程只经门面发请求；
   回调在工作线程上，经**有界**桥接回到 GUI 线程（显示可有损但一定说出来，载入与落盘无损）。
 * 一切随数据增长的缓冲都有上限，超限时显式标记。
 
@@ -158,12 +174,13 @@ src/egt/
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | 架构总览（**先读这篇**） |
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 11 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 12 篇架构决策记录 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：使用说明 / 应用层 / 网关与 npz |
 | [docs/crc-tool.md](docs/crc-tool.md) | CRC 插件（最小可用插件参考实现） |
 | [docs/plot-tool.md](docs/plot-tool.md) · [plot-core](docs/plot-core.md) · [plot-infrastructure](docs/plot-infrastructure.md) | 绘图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器 |
+| [docs/heatmap-tool.md](docs/heatmap-tool.md) · [heatmap-core](docs/heatmap-core.md) · [heatmap-infrastructure](docs/heatmap-infrastructure.md) | 热图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器与 `sim://matrix` |
 | [docs/NOTES.md](docs/NOTES.md) · [docs/LEARNINGS.md](docs/LEARNINGS.md) | 怪癖与坑 · 反思日志 |
 | [CHANGELOG.md](CHANGELOG.md) | 变更日志 |
 | [AGENTS.md](AGENTS.md) | 给在此仓库工作的 AI agent 的指路（改代码前先读） |
@@ -172,15 +189,15 @@ src/egt/
 
 ```bash
 cd /Users/andylos/project/embeding_gui_tool
-.venv/bin/python -m pytest -q                     # 全量：2061 条，全部离线
-.venv/bin/python -m pytest tests/architecture -q  # 可执行的分层规则、Python 3.10 语法、文档里的测试引用（123 条）
+.venv/bin/python -m pytest -q                     # 全量：2873 条，全部离线
+.venv/bin/python -m pytest tests/architecture -q  # 可执行的分层规则、Python 3.10 语法、文档里的测试引用（143 条）
 .venv/bin/ruff check src tests scripts            # 必须 0 error
 .venv/bin/python scripts/probe_device.py          # 串口自检：本机 5 PASS / 1 SKIP，退出码 0
 .venv/bin/python scripts/probe_ppk2.py            # PPK2 自检：本机 2 PASS / 1 SKIP，退出码 0
 ```
 
-测试全部离线可跑，Qt 走 `offscreen`，**绝不打开真实串口**。按层级：架构 123 / 单元 1276 /
-集成 81 / 界面 581。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
+测试全部离线可跑，Qt 走 `offscreen`，**绝不打开真实串口**。按层级：架构 143 / 单元 1781 /
+集成 103 / 界面 846。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
 退出码为 0；它们**默认不打开任何真实端口**（`tests/integration/test_probe_scripts.py`）——真机检查要你自己点名：
 `--port 端口`，或（仅 PPK2 脚本）`--discover` 探测全部候选口。
 
@@ -188,8 +205,8 @@ cd /Users/andylos/project/embeding_gui_tool
 
 **已验证（2026-12-09，macOS arm64，Python 3.14.7）**
 
-* 全量 2061 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
-* `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在窗口顶部；npz 用 `np.load` 回读正常。
+* 全量 2873 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
+* `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在顶部横带的「绘图」页签，24 × 32 的矩阵在「热图」页签里按 10 Hz 刷新并可逐帧回放；npz 用 `np.load` 回读正常。
 * 绘图工具经三个只读的独立评审，评审清单逐条复核并修复；每个修复都有让撤回它就变红的测试，
 并用变异验证（见 [CHANGELOG](CHANGELOG.md) 0.2.0）。
 * 文档里的每一条测试引用都对着测试树解析过，没有指向不存在的用例或类

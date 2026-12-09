@@ -215,7 +215,8 @@ class HelloToolModule(ToolModule):
 ### 消费另一个工具发布的服务：参考实现是绘图工具
 
 内置的绘图工具（[`src/egt/tools/plot/`](../src/egt/tools/plot/)）是"一个工具读取另一个工具的数据"的范本，
-细节见 [plot-infrastructure.md](plot-infrastructure.md)：
+热图工具（[`src/egt/tools/heatmap/`](../src/egt/tools/heatmap/)）是同一模式的第二个实例（细节见
+[plot-infrastructure.md](plot-infrastructure.md) 与 [heatmap-infrastructure.md](heatmap-infrastructure.md)）：
 
 * **只认发布语言**。它要读串口会话，于是 `plot/infrastructure/serial_source.py` 包住串口工具发布的
   `SerialToolApi`，把它适配成绘图自己的出站端口 `SerialSourcePort`。适配器只 import 对方的 `application`
@@ -229,5 +230,5 @@ class HelloToolModule(ToolModule):
 * **回调在别人的线程上**。串口服务在它自己的会话工作线程上同步调用监听器。订阅方必须"入队即返回"：
   绘图的 `PlotRuntime.on_chunks` 只把字节放进有界队列，解析在自己的线程上做。
 * **测试用共享的替身**。`tests/support/fake_serial_api.py` 是串口门面的替身，串口工具与绘图工具的测试共用一份。
-* **关机顺序跟着依赖走**。读别人服务的那一方先停（`AppServices.shutdown()`：绘图 → 串口 → PPK2），
+* **关机顺序跟着依赖走**。读别人服务的那一方先停（`AppServices.shutdown()`：绘图 → 热图 → 串口 → PPK2），
   否则它想在退出前关掉自己开的会话时，串口服务已经没了。
