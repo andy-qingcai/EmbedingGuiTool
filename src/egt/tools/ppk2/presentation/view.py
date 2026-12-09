@@ -94,6 +94,7 @@ class Ppk2ToolPane(QWidget):
         self._snapshot: ProbeSnapshot | None = None
         self._last_selected_port: str | None = None
         self._enumerating = False  # an enumeration thread is out; its report re-enables refresh
+        self._refresh_confirmed = False  # the first scan of this pane asks first
         self._envelope = EnvelopeBuffer()
 
         self._build_ui()
@@ -116,6 +117,10 @@ class Ppk2ToolPane(QWidget):
         self.device_combo.lineEdit().setPlaceholderText("选择设备，或手动输入端口")
         self.device_combo.addItem("未枚举", None)
         self.refresh_button = QPushButton("刷新")
+        self.refresh_button.setToolTip(
+            "扫描会打开每个“看起来是 Nordic 设备”的串口（含 nRF52 DK 等开发板），"
+            "翻转 DTR 并写入一个 0x19 字节；不会自动连接 PPK2"
+        )
         self.refresh_button.clicked.connect(self._on_refresh_clicked)
         self.connect_button = QPushButton("连接")
         self.connect_button.clicked.connect(self._on_connect_clicked)
@@ -440,6 +445,14 @@ class Ppk2ToolPane(QWidget):
         self.refresh_button.setEnabled(self._refresh_allowed())
 
     def _on_refresh_clicked(self) -> None:
+        if not self._refresh_confirmed:
+            if not self._confirmer(
+                "刷新设备列表",
+                "刷新会打开所有“看起来是 Nordic 设备”的串口（包括 nRF52 DK 等开发板），"
+                "翻转 DTR 并写入一个 0x19 字节。这个扫描不会自动连接 PPK2。继续？",
+            ):
+                return
+            self._refresh_confirmed = True
         self._last_selected_port = self._selected_port()  # kept across the re-population
         self._enumerating = True
         self.refresh_button.setEnabled(False)

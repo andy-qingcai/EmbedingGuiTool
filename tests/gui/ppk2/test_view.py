@@ -39,7 +39,9 @@ class RecordingConfirmer:
 
 
 def make_pane(qtbot, api: FakePpk2Api, confirmer: RecordingConfirmer | None = None) -> Ppk2ToolPane:
-    pane = Ppk2ToolPane(api, confirmer=confirmer)
+    # A refresh now asks before it opens Nordic-looking ports; tests that click
+    # it must not block on the production modal.
+    pane = Ppk2ToolPane(api, confirmer=confirmer or RecordingConfirmer(True))
     qtbot.addWidget(pane)
     return pane
 
@@ -218,6 +220,33 @@ class TestConnection:
         assert combo.currentText() == combo.itemText(combo.currentIndex())  # shown as its name
         pane.connect_button.click()
         assert api.command_names("connect") == [((PORT,), {})]
+
+    def test_the_first_refresh_asks_before_opening_nordic_ports(self, qtbot, api) -> None:
+        confirmer = RecordingConfirmer(False)
+        pane = make_pane(qtbot, api, confirmer)
+        scanned: list[int] = []
+
+        def list_devices():
+            scanned.append(1)
+            return make_devices()
+
+        api.list_devices = list_devices  # type: ignore[method-assign]
+        pane.refresh_button.click()
+        assert confirmer.calls, "the hardware side effect is confirmed first"
+        title, message = confirmer.calls[0]
+        assert "nRF52" in message and "0x19" in message and "DTR" in message
+        assert scanned == []
+        assert pane.refresh_button.isEnabled()
+        assert "刷新" in title
+
+    def test_refresh_consent_is_remembered_for_this_run(self, qtbot, api) -> None:
+        confirmer = RecordingConfirmer(True)
+        pane = make_pane(qtbot, api, confirmer)
+        pane.refresh_button.click()
+        qtbot.waitUntil(lambda: pane.refresh_button.isEnabled(), timeout=5000)
+        pane.refresh_button.click()
+        qtbot.waitUntil(lambda: pane.refresh_button.isEnabled(), timeout=5000)
+        assert len(confirmer.calls) == 1  # one consent per pane, not per scan
 
     def test_a_typed_port_survives_a_refresh_that_does_not_list_it(self, qtbot, api) -> None:
         api.devices = []
