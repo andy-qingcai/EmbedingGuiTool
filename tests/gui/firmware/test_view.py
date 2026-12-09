@@ -1,4 +1,4 @@
-"""FirmwarePane tests: buttons, empty state, three tabs, filtering, sorting, errors."""
+"""FirmwarePane tests: buttons, empty state, four tabs, filtering, sorting, errors."""
 
 from __future__ import annotations
 
@@ -13,8 +13,10 @@ from egt.tools.firmware.domain.diff import GROWN, SymbolDelta
 from egt.tools.firmware.domain.report import ElfSymbol
 from egt.tools.firmware.presentation.view import (
     ERROR_COLOR,
+    GROW_COLOR,
     SYMBOL_ROW_LIMIT,
     FirmwarePane,
+    format_delta,
     format_hex,
     format_size,
 )
@@ -438,6 +440,8 @@ class TestDiffTab:
         assert table.item(grown, 2).text() == "32 B"
         assert table.item(grown, 3).text() == "+8 B"
         assert "↑" in table.item(grown, 4).text()
+        colour = table.item(grown, 3).foreground().color().name().lower()
+        assert colour == GROW_COLOR.lower()
         removed = row_of(table, "counter")
         assert "－" in table.item(removed, 4).text()
         assert table.item(removed, 3).text() == "-4 B"
@@ -493,3 +497,9 @@ class TestFormatters:
     def test_size_has_a_dash_for_unknown(self) -> None:
         assert format_size(None) == "—"
         assert format_size(1024) == "1,024 B"
+
+    def test_delta_is_signed_and_dash_when_unknown(self) -> None:
+        assert format_delta(16) == "+16 B"
+        assert format_delta(-8) == "-8 B"
+        assert format_delta(0) == "0 B"
+        assert format_delta(None) == "—"

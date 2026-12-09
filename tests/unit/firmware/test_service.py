@@ -315,6 +315,30 @@ class TestComparison:
         assert second.baseline_path == "old.elf"
         assert second.diff is old_diff
 
+    def test_a_truncated_baseline_is_reported_as_such(self) -> None:
+        service, reader = make_service()
+        self._load_current(service, reader)
+        reader.files["truncated.elf"] = build_elf()[:40]
+        service.compare("truncated.elf")
+        snapshot = wait_done(service)
+        assert snapshot.error is not None
+        assert "截断" in snapshot.error
+        assert snapshot.baseline_path is None
+        assert snapshot.diff is None
+
+    def test_a_broken_map_baseline_is_reported_with_the_parser_message(self) -> None:
+        service, reader = make_service()
+        reader.files["new.map"] = MAP_TEXT
+        service.load_map("new.map")
+        assert wait_done(service).map is not None
+        reader.files["broken.map"] = b"this is not a map at all\n"
+        service.compare("broken.map")
+        snapshot = wait_done(service)
+        assert snapshot.error is not None
+        assert "broken.map" in snapshot.error
+        assert "MAP" in snapshot.error or "map" in snapshot.error
+        assert snapshot.diff is None
+
     def test_a_new_current_report_drops_the_old_comparison(self) -> None:
         service, reader = make_service()
         self._load_current(service, reader)

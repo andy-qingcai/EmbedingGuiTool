@@ -12,17 +12,28 @@ tests' business.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from egt.tools.firmware.application.dtos import FirmwareSnapshot
 from egt.tools.firmware.application.ports import FirmwareRequestError
 from egt.tools.firmware.application.service import FirmwareService
-from tests.gui.firmware.fake_api import FakeFirmwareApi
+from tests.gui.firmware.fake_api import FakeFirmwareApi, elf_snapshot
 from tests.unit.firmware.elf_fixture import build_elf
 
 pytestmark = pytest.mark.gui
 
 _SERVICES: list[FirmwareService] = []
+
+
+def wait_until(predicate, timeout_s: float = 3.0) -> None:  # noqa: ANN001
+    end = time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        if predicate():
+            return
+        time.sleep(0.005)
+    raise AssertionError("condition not met within timeout")
 
 
 class OneFileReader:
@@ -78,6 +89,54 @@ class TestSynchronousAnswers:
         for api in (fake, real):
             assert api.load_elf("fw.elf") is None
             assert api.load_map("fw.map") is None
+
+
+class TestComparisonAnswers:
+    def test_compare_without_a_current_report_is_refused_the_same_way(self) -> None:
+        fake, real = stacks()
+        for api in (fake, real):
+            with pytest.raises(FirmwareRequestError) as raised:
+                api.compare("old.elf")
+            assert "先加载当前固件" in str(raised.value)
+
+    def test_baseline_paths_are_refused_the_same_way(self) -> None:
+        fake, real = stacks()
+        for api in (fake, real):
+            with pytest.raises(FirmwareRequestError) as raised:
+                api.compare(123)  # type: ignore[arg-type]
+            assert "字符串" in str(raised.value)
+            with pytest.raises(FirmwareRequestError) as raised:
+                api.compare("   ")
+            assert "基线" in str(raised.value)
+
+    def test_compare_returns_none_once_a_current_report_exists(self) -> None:
+        fake, real = stacks()
+        fake.emit(elf_snapshot())
+        real.load_elf("new.elf")
+        wait_until(lambda: real.snapshot().elf is not None)
+        for api in (fake, real):
+            assert api.compare("old.elf") is None
+        assert fake.compared == ["old.elf"]
+
+    def test_compare_after_shutdown_is_refused_the_same_way(self) -> None:
+        fake, real = stacks()
+        fake.shutdown()
+        real.shutdown(2.0)
+        for api in (fake, real):
+            with pytest.raises(RuntimeError) as raised:
+                api.compare("old.elf")
+            assert "已关闭" in str(raised.value)
+
+    def test_clear_baseline_returns_none_and_is_refused_after_shutdown(self) -> None:
+        fake, real = stacks()
+        for api in (fake, real):
+            assert api.clear_baseline() is None
+        fake.shutdown()
+        real.shutdown(2.0)
+        for api in (fake, real):
+            with pytest.raises(RuntimeError) as raised:
+                api.clear_baseline()
+            assert "已关闭" in str(raised.value)
 
 
 class TestAfterShutdown:
