@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 from array import array
 
 import pytest
@@ -359,6 +360,196 @@ class TestAggregate:
         store.extend(0, list(range(1000)), {"v": values})
         slots = store.aggregate("v", 0, 1000, 10)
         assert slots[7] == (0.0, 0.0, -999.0, 1234.0, 100)
+
+
+class TestAggregateAgainstTheReference:
+    """Random ranges answer exactly like the obvious row-by-row fold.
+
+    The bucket path folds whole buckets with C-level ``min`` / ``max`` / ``sum``
+    (empty buckets hold neutral extremes) and reads only the two partial buckets
+    at a slot's ends row by row; the row path reads everything. Both must agree
+    with :func:`reference_slots` for every range, whether or not rows were
+    evicted and whether or not series arrived late.
+    """
+
+    @staticmethod
+    def reference_aggregate(
+        values: list[float], start_index: int, end_index: int, columns: int, store: SeriesStore
+    ) -> list[Slot]:
+        """``aggregate`` computed the obvious way, with the same clipping and cap."""
+        start = max(start_index, store.first_index)
+        end = min(end_index, store.end_index)
+        if columns <= 0 or end <= start:
+            return []
+        return reference_slots(values, start, end, min(columns, MAX_COLUMNS))
+
+    def check(
+        self,
+        store: SeriesStore,
+        values: dict[str, list[float]],
+        name: str,
+        start: int,
+        end: int,
+        columns: int,
+    ) -> bool:
+        """One comparison; True when the range took the bucket path."""
+        expected = self.reference_aggregate(values[name], start, end, columns, store)
+        assert store.aggregate(name, start, end, columns) == expected
+        clipped = min(end, store.end_index) - max(start, store.first_index)
+        return columns > 0 and clipped >= 2 * store.bucket_rows * min(columns, MAX_COLUMNS)
+
+    @pytest.mark.parametrize("bucket_rows", [1, 4, 8])
+    def test_random_ranges_with_nan_and_infinity(self, bucket_rows: int) -> None:
+        rng = random.Random(bucket_rows)
+        rows = 2400
+        values: list[float] = []
+        for _ in range(rows):
+            roll = rng.random()
+            if roll < 0.12:
+                values.append(NAN)
+            elif roll < 0.15:
+                values.append(INF)
+            elif roll < 0.18:
+                values.append(-INF)
+            else:
+                values.append(rng.uniform(-1e6, 1e6))
+        store = SeriesStore(bucket_rows=bucket_rows)
+        store.extend(0, list(range(rows)), {"v": values})
+        paths = {True: 0, False: 0}
+        for _ in range(48):
+            start = rng.randrange(-20, rows + 20)
+            end = rng.randrange(-20, rows + 20)
+            columns = rng.choice([1, 2, 3, 7, 13, 50, 120, 400, 800, 4000])
+            paths[self.check(store, {"v": values}, "v", start, end, columns)] += 1
+        assert paths[True] and paths[False], "both the bucket path and the row path ran"
+
+    @pytest.mark.parametrize("bucket_rows", [1, 4, 8])
+    def test_random_ranges_stay_exact_through_evictions_late_series_and_gaps(
+        self, bucket_rows: int
+    ) -> None:
+        rng = random.Random(100 + bucket_rows)
+        store = SeriesStore(max_rows=600, bucket_rows=bucket_rows)
+        history: dict[str, list[float]] = {"a": [], "b": []}
+
+        def fresh(size: int) -> list[float]:
+            out: list[float] = []
+            for _ in range(size):
+                roll = rng.random()
+                if roll < 0.15:
+                    out.append(NAN)
+                elif roll < 0.17:
+                    out.append(INF if roll < 0.16 else -INF)
+                else:
+                    out.append(rng.uniform(-50, 50))
+            return out
+
+        index = 0
+        saw_eviction = False
+        for chunk in range(14):
+            size = rng.randrange(40, 160)
+            # One chunk skips ahead: those rows are gaps for every series.
+            index += rng.choice([0, 0, 0, 1, 7])
+            stamps = list(range(index, index + size))
+            if chunk == 5:  # a series joining late: its earlier rows are gaps
+                history["c"] = [NAN] * index
+            # ``history`` is indexed by absolute row index: pad every known
+            # series up to this chunk's first row (the skipped indices are gaps).
+            for name in history:
+                if len(history[name]) < index:
+                    history[name].extend([NAN] * (index - len(history[name])))
+            columns = {name: fresh(size) for name in history}
+            for name, values in columns.items():
+                history[name].extend(values)
+            store.extend(index, stamps, columns)
+            index += size
+            first, newest = store.first_index, store.end_index
+            assert newest == index
+            saw_eviction = saw_eviction or store.dropped_rows > 0
+            for _ in range(6):
+                name = rng.choice(list(history))
+                start = rng.randrange(first - 10, newest + 10)
+                end = rng.randrange(first - 10, newest + 10)
+                self.check(store, history, name, start, end, rng.choice([1, 3, 7, 50, 200]))
+        assert saw_eviction  # the last chunks ran with the ring full
+
+    @pytest.mark.parametrize("bucket_rows", [4, 8])
+    @pytest.mark.parametrize("start", [0, 1, 3, 5, 8, 9, 13, 17])
+    def test_whole_empty_buckets_at_a_slot_edge_leave_no_trace(
+        self, bucket_rows: int, start: int
+    ) -> None:
+        rows = 900
+        values = [1.0] * rows
+        for edge in range(0, rows, 41):  # one empty bucket every 41 rows, at many offsets
+            values[edge : edge + bucket_rows] = [NAN] * bucket_rows
+        store = SeriesStore(bucket_rows=bucket_rows)
+        store.extend(0, list(range(rows)), {"v": values})
+        for columns in (1, 2, 5, 9):
+            assert rows - start >= 2 * bucket_rows * columns  # the bucket path
+            assert store.aggregate("v", start, rows, columns) == reference_slots(
+                values, start, rows, columns
+            )
+
+    def test_empty_slots_and_a_slot_that_ends_in_a_gap(self) -> None:
+        values = [1.0] * 400 + [NAN] * 200 + [1.0] * 400
+        store = SeriesStore(bucket_rows=8)
+        store.extend(0, list(range(1000)), {"v": values})
+        columns = store.aggregate("v", 0, 1000, 5)
+        assert columns[2] is None  # rows 400..599 are all gaps
+        assert columns == reference_slots(values, 0, 1000, 5)
+
+    def test_a_range_of_only_empty_buckets_has_no_columns(self) -> None:
+        # The neutral extremes an empty bucket keeps must never be a column.
+        store = SeriesStore(bucket_rows=8)
+        store.extend(0, list(range(256)), {"v": [NAN, INF, -INF] * 85 + [NAN]})
+        assert 256 >= 2 * store.bucket_rows * 5  # the bucket path
+        assert store.aggregate("v", 0, 256, 5) == [None] * 5
+
+    def test_segments_whose_sum_overflows_are_still_exact(self) -> None:
+        # ``sum`` of eight 1e308 is inf, which only means "read the rows": the
+        # values are real samples, not gaps, and both edges must keep them.
+        values = [1e308] * 512 + [NAN] * 8 + [1e308] * 512
+        store = SeriesStore(bucket_rows=8)
+        store.extend(0, list(range(len(values))), {"v": values})
+        assert len(values) >= 2 * store.bucket_rows * 8  # the bucket path
+        assert store.aggregate("v", 0, len(values), 8) == reference_slots(values, 0, len(values), 8)
+
+
+class TestAggregatePerformance:
+    """A guard against the bucket path degrading to a Python loop per bucket.
+
+    The threshold is deliberately loose (the measured value on the development
+    machine is a few milliseconds): it only catches a change that makes the
+    800-column fold of 200k rows order-of-magnitude slower, not scheduler noise.
+    """
+
+    def test_200k_rows_by_3_series_by_800_columns_stays_under_50_ms(self) -> None:
+        rng = random.Random(5)
+        rows = 200_000
+        names = ["s0", "s1", "s2"]
+        data = {
+            name: [rng.uniform(-100, 100) if rng.random() > 0.02 else NAN for _ in range(rows)]
+            for name in names
+        }
+        store = SeriesStore()
+        store.extend(0, list(range(rows)), data)
+        start, end = store.first_index, store.end_index
+        for name in names:  # warm up (also fills any lazily cached summary)
+            store.aggregate(name, start, end, 800)
+        best = math.inf
+        for _ in range(5):
+            begin = time.perf_counter()
+            for name in names:
+                store.aggregate(name, start, end, 800)
+            best = min(best, time.perf_counter() - begin)
+        assert best < 0.050, f"aggregate took {best * 1000:.1f} ms"
+        # The wide range came from the summaries: spot-check a few slots exactly.
+        columns = store.aggregate(names[0], start, end, 800)
+        values = data[names[0]]
+        for slot in (0, 1, 400, 799):
+            low = start + -(-slot * (end - start) // 800)
+            high = start + -(-(slot + 1) * (end - start) // 800)
+            expected = reference_slots(values, low, high, 1)[0]
+            assert columns[slot] == expected
 
 
 class TestSeriesLimit:

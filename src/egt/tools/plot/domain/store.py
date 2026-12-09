@@ -14,7 +14,10 @@ display's copy - and each is owned by one thread (no locks inside).
 So that a chart can draw hundreds of thousands of rows per series without
 walking them all, every series also keeps per-bucket summaries (``bucket_rows``
 rows each: first, last, min, max and how many of them were valid), maintained in
-O(1) as rows arrive. :meth:`SeriesStore.aggregate` folds them into pixel columns.
+O(1) as rows arrive. :meth:`SeriesStore.aggregate` folds them into pixel columns:
+a range of whole buckets is folded with C-level ``min``/``max``/``sum`` over the
+summary arrays, and only the partial buckets at the ends of a column are read
+row by row.
 """
 
 from __future__ import annotations
@@ -94,10 +97,16 @@ class _Series:
         self.dirty = False  # an eviction dropped buckets: min / max / valid are stale
 
     def open_bucket(self) -> None:
+        """Open an empty bucket: no value, and extremes that move no range fold.
+
+        An empty bucket keeps ``+inf`` / ``-inf`` as its extremes, so folding a
+        run of buckets with ``min`` / ``max`` never has to skip it; a real value
+        replaces them on the bucket's first :meth:`note`.
+        """
         self.bucket_first.append(_NAN)
         self.bucket_last.append(_NAN)
-        self.bucket_min.append(_NAN)
-        self.bucket_max.append(_NAN)
+        self.bucket_min.append(_INF)
+        self.bucket_max.append(-_INF)
         self.bucket_count.append(0)
 
     def note(self, position: int, value: float) -> None:
@@ -458,50 +467,130 @@ class SeriesStore:
     ) -> list[Column | None]:
         """Slot summaries folded from the bucket arrays (many rows per slot).
 
-        A bucket that lies inside one slot is folded in O(1); one that straddles
-        a slot boundary has its few rows read instead, so every slot ends up with
-        exactly its own rows - the same answer :meth:`_aggregate_values` gives.
+        The slot boundaries cut the range into one contiguous row range per
+        slot. The whole buckets inside a slot are folded with C-level ``min`` /
+        ``max`` / ``sum`` over the bucket summary arrays (an empty bucket holds
+        neutral extremes, so it never moves them), and only the partial buckets
+        at the two ends of the slot are read row by row - at most one bucket's
+        worth on each side. Every slot therefore ends up with exactly its own
+        rows: the same answer :meth:`_aggregate_values` gives.
         """
         bucket_rows = self.bucket_rows
         count = end - start
-        out: list[list[float] | None] = [None] * columns
-        first_bucket = self._first_index // bucket_rows
-        base = self._first_index
         values = series.values
-        for bucket in range(start // bucket_rows, (end - 1) // bucket_rows + 1):
-            low = max(start, bucket * bucket_rows)
-            high = min(end, (bucket + 1) * bucket_rows)
-            slot = (low - start) * columns // count
-            position = bucket - first_bucket
-            # A bucket is folded in O(1) only when the range holds all of it and
-            # it lies inside one slot; otherwise its few rows are read one by one.
-            whole = low == bucket * bucket_rows and high == (bucket + 1) * bucket_rows
-            if whole and slot == (high - 1 - start) * columns // count:
-                bucket_count = series.bucket_count[position]
-                if not bucket_count:
-                    continue
-                acc = out[slot]
-                if acc is None:
-                    out[slot] = [
-                        series.bucket_first[position],
-                        series.bucket_last[position],
-                        series.bucket_min[position],
-                        series.bucket_max[position],
-                        float(bucket_count),
-                    ]
-                else:
-                    acc[1] = series.bucket_last[position]
-                    if series.bucket_min[position] < acc[2]:
-                        acc[2] = series.bucket_min[position]
-                    if series.bucket_max[position] > acc[3]:
-                        acc[3] = series.bucket_max[position]
-                    acc[4] += bucket_count
-            else:
-                for index in range(low, high):
-                    value = values[index - base]
-                    if _is_value(value):
-                        _fold(out, (index - start) * columns // count, value)
-        return [_column(acc) for acc in out]
+        counts = series.bucket_count
+        firsts = series.bucket_first
+        lasts = series.bucket_last
+        mins = series.bucket_min
+        maxs = series.bucket_max
+        base = self._first_index
+        first_bucket = base // bucket_rows
+        out: list[Column | None] = []
+        append = out.append
+        lo = start
+        reached = 0
+        for _ in range(columns):
+            reached += count
+            hi = start + (reached + columns - 1) // columns
+            # Buckets that start at or after ``lo`` and end at or before ``hi``
+            # are whole inside the slot; the row ranges before and after them
+            # are the partial buckets at the slot's ends.
+            bucket_lo = (lo + bucket_rows - 1) // bucket_rows
+            bucket_hi = hi // bucket_rows
+            lead_end = bucket_lo * bucket_rows
+            if lead_end > hi:
+                # The slot is shorter than one bucket (not reachable from
+                # ``aggregate``, whose bucket path implies two buckets' worth of
+                # rows per slot, but keep the arithmetic total): read it whole.
+                lead_end = hi
+                bucket_hi = bucket_lo
+            trailing_start = bucket_hi * bucket_rows
+            if trailing_start < lead_end:
+                trailing_start = lead_end
+            lead = _row_segment(values, base, lo, lead_end) if lo < lead_end else None
+            trail = _row_segment(values, base, trailing_start, hi) if trailing_start < hi else None
+            # Fold the whole buckets in between.
+            minimum = _INF
+            maximum = -_INF
+            first = _NAN
+            last = _NAN
+            have_first = False
+            total = 0
+            if lead is not None:
+                first, last, minimum, maximum, total = lead
+                have_first = True
+            position_lo = bucket_lo - first_bucket
+            position_hi = bucket_hi - first_bucket
+            if position_hi > position_lo:
+                middle = sum(counts[position_lo:position_hi])
+                if middle:
+                    middle_min = min(mins[position_lo:position_hi])
+                    if middle_min < minimum:
+                        minimum = middle_min
+                    middle_max = max(maxs[position_lo:position_hi])
+                    if middle_max > maximum:
+                        maximum = middle_max
+                    total += middle
+                    if not have_first:
+                        # ``middle`` > 0: some bucket in the range is not empty.
+                        position = position_lo
+                        if not counts[position]:
+                            raw = counts[position_lo:position_hi].tobytes()
+                            position += len(raw) - len(raw.lstrip(b"\x00"))
+                        first = firsts[position]
+                        have_first = True
+                    position = position_hi - 1
+                    if not counts[position]:
+                        raw = counts[position_lo:position_hi].tobytes()
+                        position = position_lo + len(raw.rstrip(b"\x00")) - 1
+                    last = lasts[position]
+            if trail is not None:
+                trail_first, trail_last, trail_min, trail_max, trail_count = trail
+                if not have_first:
+                    first = trail_first
+                    have_first = True
+                last = trail_last
+                total += trail_count
+                if trail_min < minimum:
+                    minimum = trail_min
+                if trail_max > maximum:
+                    maximum = trail_max
+            append((first, last, minimum, maximum, total) if total else None)
+            lo = hi
+        return out
+
+
+def _row_segment(
+    values: array, base: int, lo: int, hi: int
+) -> tuple[float, float, float, float, int] | None:
+    """``(first, last, min, max, count)`` of the valid rows ``[lo, hi)``, or ``None``.
+
+    ``sum`` over the segment is NaN as soon as one row is NaN and infinite as
+    soon as one is infinite, so a finite sum means every row is a value: the
+    segment can then be folded with C-level ``min`` / ``max`` in one call each,
+    and its first / last rows are values. Anything else (the rare case) reads
+    the rows one by one, exactly as the row path does.
+    """
+    segment = values[lo - base : hi - base]
+    if -_INF < sum(segment) < _INF:
+        return segment[0], segment[-1], min(segment), max(segment), len(segment)
+    first = _NAN
+    last = _NAN
+    minimum = _INF
+    maximum = -_INF
+    count = 0
+    for position in range(lo - base, hi - base):
+        value = values[position]
+        if _is_value(value):
+            if not count:
+                first = value
+            last = value
+            count += 1
+            if value < minimum:
+                minimum = value
+            if value > maximum:
+                maximum = value
+    return None if not count else (first, last, minimum, maximum, count)
 
 
 def _fold(out: list[list[float] | None], slot: int, value: float) -> None:
