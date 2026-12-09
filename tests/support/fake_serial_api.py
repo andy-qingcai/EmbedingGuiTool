@@ -14,12 +14,17 @@ from dataclasses import replace
 from egt.tools.serial.application.dtos import PortInfo, SessionSnapshot
 from egt.tools.serial.application.facade import SessionListener
 from egt.tools.serial.domain.config import SerialConfig
-from egt.tools.serial.domain.errors import SessionNotFoundError
+from egt.tools.serial.domain.errors import PortInUseError, SessionNotFoundError
 from egt.tools.serial.domain.session import SessionState, SessionStatsSnapshot
 from egt.tools.serial.domain.stream import Direction, FramingMode, RecordKind, StreamRecord
 
 DEFAULT_ENDPOINT = "/dev/cu.usbserial-1420"
 DEFAULT_SESSION_ID = "sess-1"
+
+#: Sessions in these states still hold their port (the service keeps them until closed).
+_HOLDING_STATES = frozenset(
+    {SessionState.OPENING, SessionState.OPEN, SessionState.CLOSING, SessionState.ERROR}
+)
 
 
 def make_snapshot(**overrides: object) -> SessionSnapshot:
@@ -90,6 +95,15 @@ class FakeSerialApi:
             raise self.open_error
         if capture and self.capture_error is not None:
             raise self.capture_error  # as the service does: no session is created
+        if not config.is_virtual and (
+            config.endpoint in self.busy
+            or any(
+                snapshot.config.endpoint_key == config.endpoint_key
+                and snapshot.state in _HOLDING_STATES
+                for snapshot in self.snapshots
+            )
+        ):
+            raise PortInUseError(f"端点 {config.endpoint} 已被另一个会话占用")  # one owner per port
         self._next_id += 1
         snapshot = self.add_session(f"sess-{self._next_id}", config=config)
         self.emit_session_changed(snapshot)

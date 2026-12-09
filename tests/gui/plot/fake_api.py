@@ -7,7 +7,8 @@ same cross-thread path the bridge must survive. Knobs per test:
 * ``sources`` / ``ports`` / ``busy``: what ``snapshot().sources``,
   ``list_serial_ports`` and ``is_endpoint_busy`` answer.
 * ``open_error`` / ``list_ports_error``: exceptions ``open_serial`` /
-  ``list_serial_ports`` raise.
+  ``list_serial_ports`` raise. A device port in ``busy`` is refused before
+  ``open_error`` is looked at - the serial service refuses a held port.
 * ``with_serial``: ``False`` behaves like a service built without a serial
   source (no sessions, no ports).
 
@@ -144,7 +145,7 @@ def parse_frames(spec: ParserSpec, data: bytes) -> list[dict[str, float]]:
 class FakePlotApi:
     """``PlotService`` stand-in: the same requests, the same refusals, no worker."""
 
-    def __init__(self, *, with_serial: bool = True) -> None:
+    def __init__(self, *, with_serial: bool = True, max_rows: int = 200_000) -> None:
         self.with_serial = with_serial
         self.sources: list[SourceInfo] = []
         self.ports: list[SourcePort] = []
@@ -164,7 +165,8 @@ class FakePlotApi:
         self.loading = False
         self.error: str | None = None
         self.dropped_chunks = 0
-        self.store = SeriesStore()
+        self._max_rows = max_rows
+        self.store = SeriesStore(max_rows=max_rows)
         self.shutdown_calls = 0
         self._listeners: list[PlotListener] = []
         self._revision = 0
@@ -234,11 +236,14 @@ class FakePlotApi:
             }
             timestamps = [timestamp_ns + index * step_ns for index in range(count)]
             self.store.extend(start, timestamps, columns)
+            # Read back from the store, as the runtime does: a column the store
+            # refused (past the curve cap) is not in the event either.
+            first, stored, held = self.store.read(start, self.store.end_index)
             batch = RowBatch(
-                start,
-                tuple(names),
-                array("q", timestamps),
-                tuple(array("d", column) for column in columns.values()),
+                first,
+                tuple(name for name, _values in held),
+                stored,
+                tuple(values for _name, values in held),
             )
         if notify:
             for listener in tuple(self._listeners):
@@ -316,9 +321,13 @@ class FakePlotApi:
         if not endpoint.strip():
             raise SourceError(messages.serial_endpoint_required())
         try:  # the serial tool's own rules, as the real adapter applies them
-            SerialConfig(endpoint=endpoint, baudrate=baudrate, label=label)
+            config = SerialConfig(endpoint=endpoint, baudrate=baudrate, label=label)
         except ConfigError as exc:
             raise SourceError(messages.serial_endpoint_invalid(endpoint, str(exc))) from exc
+        if not config.is_virtual and endpoint.strip() in self.busy:
+            # A device port has one owner - the serial service's rule, which the
+            # real adapter reports as a SourceError. Virtual ones may be shared.
+            raise SourceError(messages.serial_port_busy(endpoint))
         if self.open_error is not None:
             raise self.open_error
         with self._lock:
@@ -417,6 +426,7 @@ class FakePlotApi:
                 rows=self.store.end_index,
                 retained=self.store.row_count,
                 dropped_rows=self.store.dropped_rows,
+                undrawn_values=self.store.undrawn_values,
                 parse=ParseStats(dropped_chunks=self.dropped_chunks),
                 sources=tuple(info for info in self.sources if info.is_open),
                 loading=self.loading,
@@ -428,11 +438,14 @@ class FakePlotApi:
         if self.read_rows_error is not None:
             raise self.read_rows_error
         with self._lock:
-            first, timestamps, columns = self.store.read(
-                start_index, min(end_index, start_index + READ_CHUNK_ROWS)
-            )
-            if not len(timestamps):
+            # Clipped to the retained rows first, to the chunk limit second -
+            # the runtime's order. The other way round a range that starts
+            # before the first retained row would come back short.
+            start = max(start_index, self.store.first_index)
+            end = min(end_index, self.store.end_index)
+            if end <= start:
                 return None
+            first, timestamps, columns = self.store.read(start, min(end, start + READ_CHUNK_ROWS))
             return RowBatch(
                 int(first),
                 tuple(name for name, _values in columns),
@@ -486,7 +499,7 @@ class FakePlotApi:
         return 0 if batch is None else len(batch)
 
     def _forget_rows(self) -> None:
-        self.store = SeriesStore()
+        self.store = SeriesStore(max_rows=self._max_rows)
         self.dropped_chunks = 0
 
     def _require_running(self) -> None:

@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 
 from egt.tools.plot.application.dtos import PlotSnapshot, RowBatch, SourceKind, SourcePort
-from egt.tools.plot.application.facade import PlotApi
+from egt.tools.plot.application.facade import READ_CHUNK_ROWS, PlotApi
 from egt.tools.plot.application.service import PlotService
 from egt.tools.plot.domain.parsing import ParseKind
 from egt.tools.plot.domain.spec import ParserSpec
@@ -72,12 +72,13 @@ class _Files:
 class _Real:
     """The production chain: the service over its adapters, on a fake facade and a temp file."""
 
-    def __init__(self, *, with_serial: bool) -> None:
+    def __init__(self, *, with_serial: bool, max_rows: int = 200_000) -> None:
         self.has_serial = with_serial
         self.serial = FakeSerialApi() if with_serial else None
         self.service = PlotService(
             serial_source=SerialFacadeSource(self.serial) if self.serial is not None else None,
             file_source=FileSource(),
+            max_rows=max_rows,
         )
         self.stopped = False
         self._closed_elsewhere = 0  # closes this test asked for itself: not the service's
@@ -134,9 +135,9 @@ class _Real:
 class _Fake:
     """``FakePlotApi`` behind the same operations."""
 
-    def __init__(self, *, with_serial: bool) -> None:
+    def __init__(self, *, with_serial: bool, max_rows: int = 200_000) -> None:
         self.has_serial = with_serial
-        self.api = FakePlotApi(with_serial=with_serial)
+        self.api = FakePlotApi(with_serial=with_serial, max_rows=max_rows)
         self.stopped = False
 
     def prepare(self) -> None:
@@ -149,12 +150,17 @@ class _Fake:
         if self.api.loading:
             self.api.finish_loading()  # a load's outcome itself is not compared
 
+    # One parsed ``LINE`` (and one line of ``CSV``): the series the real
+    # service names T, H and N. ``push_values`` takes columns, so rows are
+    # pushed by name: ``[(25.3, 61.2, 0.0)] * n`` would be n columns, 3 rows.
+    ROW = {"T": 25.3, "H": 61.2, "N": 0.0}
+
     def push_lines(self, source_id: str, count: int) -> None:
-        self.api.push_values([(25.3, 61.2, 0.0)] * count)
+        self.api.push_rows([self.ROW] * count)
 
     def model_rows(self, count: int) -> None:
         """Stand in for the rows the real service parsed out of a file."""
-        self.api.push_values([(25.3, 61.2, 0.0)] * count)
+        self.api.push_rows([self.ROW] * count)
 
     def close_elsewhere(self, source_id: str) -> None:
         self.api.lose_source()
@@ -262,6 +268,7 @@ _CHANGING: tuple[tuple[str, _Request], ...] = (
     ("open_blank", lambda api, env: api.open_serial("   ")),
     ("open_not_a_str", lambda api, env: api.open_serial(None)),
     ("open_bad_baudrate", lambda api, env: api.open_serial(env.endpoint, baudrate=0)),
+    ("open_device_port_held_by_another_session", lambda api, env: api.open_serial("COM3")),
     ("load_file", lambda api, env: api.load_file(env.csv)),
     ("load_missing_file", lambda api, env: api.load_file(env.missing)),
     ("load_blank", lambda api, env: api.load_file("  ")),
@@ -323,7 +330,10 @@ def _state_shape(snapshot: PlotSnapshot, *, with_error: bool = True) -> str:
 
 def _settled_shape(snapshot: PlotSnapshot) -> str:
     """The state shape plus how much was read: in a settled state both must agree on it."""
-    return f"{_state_shape(snapshot)} rows={snapshot.rows} series={len(snapshot.series)}"
+    return (
+        f"{_state_shape(snapshot)} rows={snapshot.rows} series={len(snapshot.series)}"
+        f" undrawn={snapshot.undrawn_values} dropped={snapshot.parse.dropped_chunks}"
+    )
 
 
 def _after(stack: _Stack) -> str:
@@ -384,6 +394,99 @@ def test_the_fake_answers_like_the_service(state: str, with_serial: bool, tmp_pa
                 stack.settle()
             found.note(f"after {name}", _after(real), _after(fake))
         assert not found.found, "\n".join(found.found)
+    finally:
+        real.service.shutdown()
+
+
+MANY_ROWS = 25_000  # more than one read_rows chunk, more than a small store retains
+
+
+def _filled(stack: _Stack, path: Path) -> None:
+    stack.prepare()
+    stack.api.load_file(str(path))
+    stack.settle()
+    stack.model_rows(MANY_ROWS)
+
+
+def _expected_rows(snapshot: PlotSnapshot, start: int, end: int) -> int | None:
+    """The runtime's rule: clipped to the retained rows first, to the chunk limit second.
+
+    The other way round a range that starts before the first retained row
+    would come back short - which is what the fake used to answer.
+    """
+    first = snapshot.rows - snapshot.retained
+    start, end = max(start, first), min(end, snapshot.rows)
+    return None if end <= start else min(end, start + READ_CHUNK_ROWS) - start
+
+
+def _assert_like_the_runtime(stack: _Stack, ranges: tuple[tuple[int, int], ...]) -> None:
+    for start, end in ranges:
+        snapshot = stack.api.snapshot()
+        batch = stack.api.read_rows(start, end)
+        expected = _expected_rows(snapshot, start, end)
+        shape = "None" if expected is None else f"rows[{expected}]"
+        assert _shape(batch) == shape, (start, end, shape, _shape(batch))
+        if batch is not None:
+            assert batch.start_index == max(start, snapshot.rows - snapshot.retained)
+
+
+def _both_filled(tmp_path: Path, max_rows: int) -> tuple[_Real, _Fake, Path]:
+    path = tmp_path / "many.csv"
+    path.write_text("T,H,N\n" + "25.3,61.2,0\n" * MANY_ROWS, encoding="utf-8")
+    real, fake = _stacks_of(max_rows=max_rows)
+    for stack in (real, fake):
+        _filled(stack, path)
+    return real, fake, path
+
+
+def _stacks_of(max_rows: int) -> tuple[_Real, _Fake]:
+    return _Real(with_serial=False, max_rows=max_rows), _Fake(with_serial=False, max_rows=max_rows)
+
+
+def test_read_rows_answers_like_the_runtime_up_to_the_chunk_limit(tmp_path: Path) -> None:
+    """At most ``READ_CHUNK_ROWS`` per call, from the start that was asked for.
+
+    The panes rebuild their copy with it after an overflow: a fake that handed
+    over other chunks would let that loop pass its tests while asking the
+    runtime for something else.
+    """
+    real, fake, _path = _both_filled(tmp_path, max_rows=200_000)
+    ranges = (
+        (0, 10**9),
+        (7, 40),
+        (MANY_ROWS - 10, MANY_ROWS + 10),
+        (10**9, 10**9),
+        (9_990, 30_000),  # crosses the chunk limit
+    )
+    try:
+        assert real.api.snapshot().rows == fake.api.snapshot().rows == MANY_ROWS
+        for stack in (real, fake):
+            _assert_like_the_runtime(stack, ranges)
+        for start, end in ranges:  # and the two agree with each other
+            service, stand_in = real.api.read_rows(start, end), fake.api.read_rows(start, end)
+            assert _shape(service) == _shape(stand_in), (start, end)
+            if service is not None:
+                assert stand_in is not None
+                assert service.start_index == stand_in.start_index
+                assert service.series == stand_in.series
+                assert list(service.values[0][:50]) == list(stand_in.values[0][:50])
+    finally:
+        real.service.shutdown()
+
+
+def test_read_rows_on_an_evicted_store_clips_to_the_retained_rows_first(tmp_path: Path) -> None:
+    """A range that starts before the first retained row starts at that row."""
+    real, fake, _path = _both_filled(tmp_path, max_rows=1000)
+    rows = real.api.snapshot().rows
+    ranges = ((0, 10**9), (rows - 1500, rows - 900), (rows - 500, rows + 10), (0, 10))
+    try:
+        for stack in (real, fake):
+            snapshot = stack.api.snapshot()
+            assert 0 < snapshot.retained <= 1000
+            _assert_like_the_runtime(stack, ranges)
+        whole = real.api.read_rows(0, 10**9)
+        assert whole is not None and len(whole.timestamps) == real.api.snapshot().retained
+        assert whole.start_index == rows - real.api.snapshot().retained
     finally:
         real.service.shutdown()
 
