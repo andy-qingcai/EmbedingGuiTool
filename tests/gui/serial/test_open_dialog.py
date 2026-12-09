@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
-from PyQt6.QtWidgets import QDialogButtonBox
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox
 
 from egt.platform.application.settings import SettingsService
 from egt.tools.serial.application.dtos import PortInfo
 from egt.tools.serial.presentation.open_dialog import OpenSessionDialog
 from tests.gui.serial.fake_api import FakeSerialApi
+from tests.support.settings_store import CountingStore
 
 pytestmark = pytest.mark.gui
 
@@ -125,6 +128,22 @@ class TestSettings:
         }
         for key, value in expected.items():
             assert settings.get(key) == value, key
+
+    def test_a_settings_store_that_cannot_be_written_does_not_stop_the_open(
+        self, qtbot, api, caplog
+    ) -> None:
+        # ``accept()`` runs inside a Qt slot in the application, where an
+        # exception ends the process: the user's "open" must not depend on a
+        # setting being remembered.
+        settings = SettingsService(CountingStore(refuse=True))
+        dialog = OpenSessionDialog(api, settings)
+        qtbot.addWidget(dialog)
+        dialog.endpoint_edit.setText("pair://x#a")
+        with caplog.at_level(logging.ERROR):
+            dialog.accept()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert "没有记住上次的串口设置" in caplog.text
+        assert settings.get("serial.last.endpoint") == "pair://x#a"  # for this run
 
     def test_a_new_dialog_restores_the_last_parameters(self, qtbot, api, settings) -> None:
         first = OpenSessionDialog(api, settings)

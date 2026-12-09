@@ -13,6 +13,7 @@ Settings keys (prefix ``serial.last.``, see ``docs/serial-tool.md``):
 
 from __future__ import annotations
 
+import logging
 import threading
 
 from PyQt6.QtCore import pyqtSignal
@@ -30,7 +31,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from egt.platform.application.settings import SettingsService
+from egt.platform.application.settings import SettingsError, SettingsService
 from egt.tools.serial.application.dtos import PortInfo
 from egt.tools.serial.application.facade import SerialToolApi
 from egt.tools.serial.domain.config import (
@@ -43,6 +44,8 @@ from egt.tools.serial.domain.config import (
     Parity,
     SerialConfig,
 )
+
+_LOG = logging.getLogger(__name__)
 
 SETTINGS_PREFIX = "serial.last."
 DEFAULT_BAUDRATE = 115200
@@ -275,15 +278,28 @@ class OpenSessionDialog(QDialog):
         )
 
     def _save_settings(self) -> None:
-        self._settings.set(f"{SETTINGS_PREFIX}endpoint", self.endpoint_edit.text().strip())
-        self._settings.set(f"{SETTINGS_PREFIX}baudrate", int(self.baud_combo.currentText().strip()))
-        self._settings.set(f"{SETTINGS_PREFIX}bytesize", int(self.bytesize_combo.currentData()))
-        self._settings.set(f"{SETTINGS_PREFIX}parity", self.parity_combo.currentData().value)
-        self._settings.set(f"{SETTINGS_PREFIX}stopbits", float(self.stopbits_combo.currentData()))
-        self._settings.set(f"{SETTINGS_PREFIX}flow", self.flow_combo.currentData().value)
-        self._settings.set(f"{SETTINGS_PREFIX}encoding", str(self.encoding_combo.currentData()))
-        self._settings.set(f"{SETTINGS_PREFIX}label", self.name_edit.text().strip())
-        self._settings.set(f"{SETTINGS_PREFIX}capture", self.capture_checkbox.isChecked())
+        """Remember the request; it holds for this run even where it cannot be saved.
+
+        This runs inside ``accept()``, i.e. inside a Qt slot: an exception
+        raised here would end the application, so a store that cannot be
+        written is logged and the session is opened all the same.
+        """
+        wanted = {
+            "endpoint": self.endpoint_edit.text().strip(),
+            "baudrate": int(self.baud_combo.currentText().strip()),
+            "bytesize": int(self.bytesize_combo.currentData()),
+            "parity": self.parity_combo.currentData().value,
+            "stopbits": float(self.stopbits_combo.currentData()),
+            "flow": self.flow_combo.currentData().value,
+            "encoding": str(self.encoding_combo.currentData()),
+            "label": self.name_edit.text().strip(),
+            "capture": self.capture_checkbox.isChecked(),
+        }
+        for key, value in wanted.items():
+            try:
+                self._settings.set(f"{SETTINGS_PREFIX}{key}", value)
+            except SettingsError as exc:
+                _LOG.error("没有记住上次的串口设置（%s），本次打开不受影响：%s", key, exc)
 
     @staticmethod
     def _select(combo: QComboBox, value: object) -> None:
