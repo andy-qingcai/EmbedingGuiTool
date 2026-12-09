@@ -88,6 +88,8 @@ class Harness:
     files: list[str | None] = field(default_factory=list)
     serials: list[tuple[str, int, str | None] | None] = field(default_factory=list)
     images: list[str | None] = field(default_factory=list)
+    confirmations: list[tuple[str, str]] = field(default_factory=list)
+    confirm_answers: list[bool] = field(default_factory=list)
 
 
 def make_pane(
@@ -100,6 +102,7 @@ def make_pane(
     # cycle - garbage after the test, collected whenever, possibly mid-paint.
     colours, requests = harness.colours, harness.colour_requests
     files, serials, images = harness.files, harness.serials, harness.images
+    confirmations, answers = harness.confirmations, harness.confirm_answers
 
     def colour_picker(initial: QColor) -> QColor | None:
         requests.append(initial)
@@ -112,6 +115,10 @@ def make_pane(
         file_picker=lambda _parent: files.pop(0) if files else None,
         serial_picker=lambda *_args: serials.pop(0) if serials else None,
         image_picker=lambda _parent: images.pop(0) if images else None,
+        confirmer=lambda title, message: (
+            confirmations.append((title, message)),
+            answers.pop(0) if answers else True,
+        )[1],
     )
     harness.pane = pane
     qtbot.addWidget(pane)
@@ -927,6 +934,25 @@ class TestSaveImage:
         assert not harness.pane.save_image_button.isEnabled()
         harness.api.feed_text(sensor_lines(3))
         assert harness.pane.save_image_button.isEnabled()
+
+
+class TestClearConfirmation:
+    def test_clearing_asks_first_and_a_refusal_keeps_the_rows(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(20))
+        harness.confirm_answers.append(False)
+        click(qtbot, harness.pane.clear_button)
+        assert harness.pane.row_count == 20
+        assert "clear" not in harness.api.requests
+        assert harness.confirmations and "无法恢复" in harness.confirmations[0][1]
+
+    def test_consent_clears_the_rows(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(20))
+        harness.confirm_answers.append(True)
+        click(qtbot, harness.pane.clear_button)
+        assert harness.pane.row_count == 0
+        assert "clear" in harness.api.requests
 
 
 # ---- errors -----------------------------------------------------------------------

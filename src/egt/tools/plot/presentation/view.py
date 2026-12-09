@@ -40,6 +40,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QScrollBar,
@@ -95,6 +96,8 @@ _NO_VALUE = (None, None, None)
 ColorPicker = Callable[[QColor], QColor | None]
 FilePicker = Callable[[QWidget], str | None]
 ImagePicker = Callable[[QWidget], str | None]
+#: ``(title, message)`` -> whether the user confirmed a destructive display action.
+Confirmer = Callable[[str, str], bool]
 #: ``(endpoint, baudrate, label)`` the serial picker returns, or ``None`` when cancelled.
 SerialRequest = tuple[str, int, str | None]
 SerialPicker = Callable[[QWidget, PlotApi, SettingsService], SerialRequest | None]
@@ -112,6 +115,18 @@ def default_file_picker(parent: QWidget) -> str | None:
         parent, "打开数据文件", "", "数据文件 (*.csv *.txt *.log *.dat *.bin);;所有文件 (*)"
     )
     return path or None
+
+
+def default_confirmer(title: str, message: str) -> bool:
+    """The production confirmation for clearing the view (never used in tests)."""
+    answer = QMessageBox.question(
+        None,
+        title,
+        message,
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    return answer == QMessageBox.StandardButton.Yes
 
 
 def default_image_picker(parent: QWidget) -> str | None:
@@ -158,6 +173,7 @@ class PlotPane(QWidget):
         file_picker: FilePicker | None = None,
         serial_picker: SerialPicker | None = None,
         image_picker: ImagePicker | None = None,
+        confirmer: Confirmer | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -167,6 +183,7 @@ class PlotPane(QWidget):
         self._file_picker: FilePicker = file_picker or default_file_picker
         self._serial_picker: SerialPicker = serial_picker or default_serial_picker
         self._image_picker: ImagePicker = image_picker or default_image_picker
+        self._confirmer: Confirmer = confirmer or default_confirmer
         self._store = SeriesStore(max_rows=max_rows)
         self._traces: dict[str, Trace] = {}
         self._swatches: dict[str, QPushButton] = {}
@@ -207,7 +224,7 @@ class PlotPane(QWidget):
 
         self.detach_button = QPushButton("断开")
         self.detach_button.clicked.connect(self._on_detach_clicked)
-        self.clear_button = QPushButton("清空")
+        self.clear_button = QPushButton("清空数据…")
         self.clear_button.clicked.connect(self._on_clear_clicked)
 
         row0 = QHBoxLayout()
@@ -1124,6 +1141,11 @@ class PlotPane(QWidget):
         self._request(self._api.detach, "断开")
 
     def _on_clear_clicked(self) -> None:
+        if not self._confirmer(
+            "清空数据",
+            "清空后已经画出的行无法恢复。数据源仍在读取时，之后的新行会继续显示。确定清空？",
+        ):
+            return
         self._request(self._api.clear, "清空", renumbers=True)
 
     def _on_apply_parser_clicked(self) -> None:
