@@ -51,6 +51,10 @@ def serial_endpoint_not_text(received: object) -> str:
     return f"串口地址必须是文本，收到 {received!r}"
 
 
+def serial_label_not_text(received: object) -> str:
+    return f"串口标签必须是文本，收到 {received!r}"
+
+
 def serial_source_unavailable() -> str:
     return "热图工具没有可用的串口服务"
 

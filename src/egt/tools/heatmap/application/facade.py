@@ -102,7 +102,8 @@ class HeatmapApi(Protocol):
         this tool's: ``detach``, the next source that replaces it and
         ``shutdown`` close it. It records to disk like every session of the
         serial tool. Replaces the current source. Raises ``SourceError`` for a
-        malformed endpoint, for a port another session holds, and when the
+        malformed endpoint (or a label that is not text - checked before the
+        port is touched), for a port another session holds, and when the
         session's capture files cannot be created (then no session is opened).
         """
 

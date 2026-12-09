@@ -20,6 +20,7 @@ from egt.tools.heatmap.application.messages import (
     file_source_unavailable,
     serial_endpoint_not_text,
     serial_endpoint_required,
+    serial_label_not_text,
     serial_source_unavailable,
     source_not_found,
 )
@@ -210,11 +211,13 @@ class TestValidation:
             service.load_file("  ")
         with pytest.raises(SourceError) as not_text:
             service.open_serial(None)  # type: ignore[arg-type]
+        with pytest.raises(SourceError) as path_not_text:
+            service.load_file(None)  # type: ignore[arg-type]
         assert str(endpoint.value) == serial_endpoint_required()
         assert str(path.value) == file_path_required()
         assert serial_endpoint_not_text(None) in str(not_text.value)
+        assert file_path_not_text(None) in str(path_not_text.value)
         assert serial.opened == []  # nothing was opened on the way
-        assert file_path_not_text(None) in str(not_text.value) or True
 
     def test_without_a_serial_source_opening_says_so_in_chinese(self) -> None:
         service, _serial, _files, _listener = make_service(serial=False)
@@ -421,8 +424,27 @@ class TestShutdown:
         assert serial.closed == [source_id]
         snapshot = service.snapshot()  # still works, returns the last cache
         assert snapshot is not None
+        listeners = len(service._runtime._listeners)  # noqa: SLF001
         unsubscribed = service.subscribe(RecordingListener())  # a no-op unsubscriber
+        assert len(service._runtime._listeners) == listeners  # nothing was registered
         unsubscribed()  # must not raise
+
+    def test_a_non_text_label_opens_nothing(self) -> None:
+        service, serial, _files, _listener = make_service()
+        assert serial is not None
+        with pytest.raises(SourceError) as raised:
+            service.open_serial("/dev/cu.fakeA", label=5)  # type: ignore[arg-type]
+        assert serial_label_not_text(5) in str(raised.value)
+        assert serial.opened == []  # the port was never touched
+
+    def test_a_closed_session_is_not_attachable(self) -> None:
+        service, serial, _files, _listener = make_service()
+        assert serial is not None
+        serial.add_session("s1")
+        serial.close("s1")
+        with pytest.raises(SourceNotFoundError):
+            service.attach_serial("s1")
+        assert service.snapshot().source is None
 
     def test_after_shutdown_requests_refuse_in_chinese_and_reads_go_on(self) -> None:
         service, serial, files, _listener = make_service(files={"/data/a.bin": plain(1)})

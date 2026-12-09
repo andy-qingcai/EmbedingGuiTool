@@ -34,6 +34,8 @@ class FileSource:
         name = str(path)
         try:
             info = Path(path).stat()
+        except ValueError as exc:  # embedded NUL and the like: a bad path, not a bug
+            raise SourceError(file_unreadable(name, str(exc))) from exc
         except (FileNotFoundError, NotADirectoryError) as exc:
             raise SourceError(file_not_found(name)) from exc
         except OSError as exc:
@@ -57,6 +59,8 @@ class FileSource:
         total = 0
         try:
             stream = open(path, "rb")
+        except ValueError as exc:  # a path the OS refuses to even try
+            raise SourceError(file_unreadable(name, str(exc))) from exc
         except (FileNotFoundError, NotADirectoryError) as exc:
             raise SourceError(file_not_found(name)) from exc
         except OSError as exc:

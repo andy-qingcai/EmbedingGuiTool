@@ -116,8 +116,24 @@ class _Released:
     display_name: str
 
 
-#: Commands that start a different source: a file load stops when one is queued.
-_STRUCTURAL_COMMANDS = (_Switch, _Load, _Detach)
+#: Commands that end a file load: another source, a detach, a clear.
+_STRUCTURAL_COMMANDS = (_Switch, _Load, _Detach, _Clear)
+
+#: How many sessions' latest reported states are remembered. A session that
+#: failed before it was claimed is still described by its last report; the
+#: table is bounded because session ids are created without limit.
+_MAX_REMEMBERED_INFOS = 256
+
+
+def _info_error(info: SourceInfo | None) -> str | None:
+    """What a source's own report says about its health (``None``: nothing wrong)."""
+    if info is None:
+        return None
+    if info.error:
+        return info.error
+    if not info.is_open:
+        return _messages.source_closed(info.display_name)
+    return None
 
 
 class HeatmapRuntime:
@@ -149,7 +165,13 @@ class HeatmapRuntime:
         self._cond = threading.Condition(threading.Lock())
         self._pending: deque[object] = deque()  # commands + chunk items, FIFO
         self._queued_chunks = 0  # chunks currently in ``_pending``
-        self._pending_infos: list[SourceInfo] = []  # on_source_changed, not yet applied
+        # on_source_changed, not yet applied: one entry per session (the newest
+        # wins), so a long file load cannot grow it without bound.
+        self._pending_infos: dict[str, SourceInfo] = {}
+        # Every session's latest report, applied or not: a failure that arrived
+        # before the session was claimed must survive the claim (bounded FIFO).
+        self._latest_infos: dict[str, SourceInfo] = {}
+        self._latest_order: deque[str] = deque()
         self._listeners: list[object] = []
         self._stop = False
         self._loops = 0
@@ -203,6 +225,9 @@ class HeatmapRuntime:
             if self._stop:
                 return
             owned = owned or source_id == self._owned_id  # our own session stays ours
+            # A report that arrived before this claim (an open that failed, a
+            # session that closed) is newer than the caller's guess: use it.
+            info = self._latest_infos.get(source_id, info)
             # Taken here, under the same lock as the bookkeeping below: the id
             # would already be gone when the worker handles the switch.
             self._release_locked(source_id)
@@ -211,7 +236,7 @@ class HeatmapRuntime:
             self._source_info = info
             self._owned = owned
             self._owned_id = source_id if owned else None
-            self._error = None
+            self._error = _info_error(info)
             self._pending.append(_Switch(info, owned))
             self._cond.notify_all()
 
@@ -373,11 +398,19 @@ class HeatmapRuntime:
                 # The drop marker keeps its queue position: the stream has its hole there.
                 # Drops that follow each other with nothing queued in between are one
                 # hole, whether they came in one call (a batch) or one call each (the
-                # serial adapter delivers record by record).
-                last = self._pending[-1] if self._pending else None
-                if isinstance(last, _Dropped) and last.source_id == current:
-                    self._pending[-1] = _Dropped(last.count + dropped, current)
-                else:
+                # serial adapter delivers record by record). A command between two
+                # drops carries no bytes: it must not split one hole into two.
+                merged = False
+                for index in range(len(self._pending) - 1, -1, -1):
+                    queued = self._pending[index]
+                    if isinstance(queued, _Dropped):
+                        if queued.source_id == current:
+                            self._pending[index] = _Dropped(queued.count + dropped, current)
+                            merged = True
+                        break
+                    if isinstance(queued, (_Chunks, _Switch, _Load, _Detach)):
+                        break  # bytes or another source came in between
+                if not merged:
                     self._pending.append(_Dropped(dropped, current))
             if fitted or dropped:
                 self._cond.notify_all()
@@ -386,8 +419,19 @@ class HeatmapRuntime:
         with self._cond:
             if self._stop:
                 return
-            self._pending_infos.append(info)
+            self._pending_infos[info.source_id] = info
+            self._remember_infos_locked((info,))
             self._cond.notify_all()
+
+    def _remember_infos_locked(self, infos: Sequence[SourceInfo]) -> None:
+        """Keep each session's latest report (the newest wins; the table is bounded)."""
+        for info in infos:
+            if info.source_id not in self._latest_infos:
+                self._latest_order.append(info.source_id)
+                while len(self._latest_order) > _MAX_REMEMBERED_INFOS:
+                    oldest = self._latest_order.popleft()
+                    self._latest_infos.pop(oldest, None)
+            self._latest_infos[info.source_id] = info
 
     # ---- worker thread (from here on: this object is single-threaded) ----------------
 
@@ -436,10 +480,14 @@ class HeatmapRuntime:
         return max((min(due) - now) / 1_000_000_000, 0.0)
 
     def _process(self, items: list[object]) -> None:
-        for item in items:
+        for index, item in enumerate(items):
             with self._cond:
                 if self._stop:
                     return
+            if isinstance(item, _Load) and _has_structural_command(items[index + 1 :]):
+                # The batch already holds the switch that replaces this load:
+                # starting to read the file would only delay it.
+                continue
             try:
                 self._handle_item(item)
             except Exception as exc:
@@ -509,11 +557,16 @@ class HeatmapRuntime:
             if self._stop:
                 return
             self._generation += 1
-            self._source_id = info.source_id if info is not None else None
+            source_id = info.source_id if info is not None else None
+            # The session may have reported again after the switch was queued
+            # (closed, failed): the latest report is the one to install.
+            if source_id is not None:
+                info = self._latest_infos.get(source_id, info)
+            self._source_id = source_id
             self._source_info = info
             self._owned = item.owned
-            self._owned_id = info.source_id if item.owned and info is not None else None
-            self._error = None
+            self._owned_id = source_id if item.owned and source_id is not None else None
+            self._error = _info_error(info)
             self._loading = False
             self._dropped_chunks = 0  # the counters belong to the stream that just ended
             self._pipeline.start_over()
@@ -534,6 +587,10 @@ class HeatmapRuntime:
             self._error = None
             self._loading = False
             self._idle_flush_armed = False
+            # The stream ends here: the frame held for a look-ahead that will
+            # never come is still a frame the tool received.
+            if self._pipeline.finish():
+                self._stats_dirty = True
             self._structural_dirty = True  # the frames stay readable
         self._drain_releases()
         self._flush_events()
@@ -547,6 +604,7 @@ class HeatmapRuntime:
         with self._cond:
             if self._stop:
                 return
+            self._error = None  # the new source starts clean - unless its own close fails
             self._release_locked(item.source_id)
         self._drain_releases()  # before the file is read: a load may take a while
         with self._cond:
@@ -557,7 +615,7 @@ class HeatmapRuntime:
             self._source_id = item.source_id
             self._source_info = SourceInfo(item.source_id, SourceKind.FILE, item.path, is_open=True)
             self._owned = False
-            self._error = None
+            # Not ``_error = None``: a close that failed above must reach the snapshot.
             self._loading = True
             self._dropped_chunks = 0  # the counters belong to the stream that just ended
             self._pipeline.start_over()
@@ -600,8 +658,8 @@ class HeatmapRuntime:
         with self._cond:
             if self._generation == generation and not self._stop:
                 self._loading = False
-                if error is not None:
-                    self._error = error
+                if error is not None:  # the load's own failure joins a close failure, if any
+                    self._error = error if self._error is None else f"{error}；{self._error}"
                 snapshot = self._build_snapshot_locked()
             else:
                 snapshot = None  # a switch took over: it publishes its own state
@@ -614,6 +672,11 @@ class HeatmapRuntime:
                 return
             self._pipeline.rebuild(item.spec)
             self._reset_event_bookkeeping_locked()
+            # The rebuild feeds the retained bytes again, so the new decoder is
+            # holding the same look-ahead frame the stream was: without arming
+            # the idle flush it would stay hidden until the next chunk arrived.
+            self._idle_flush_armed = self._pipeline.holds_pending_output
+            self._last_activity_ns = self._clock.monotonic_ns()
             self._error = None  # an action that worked: the last failure is history
             self._structural_dirty = True
 
@@ -684,8 +747,9 @@ class HeatmapRuntime:
 
     def _apply_source_infos(self) -> None:
         with self._cond:
-            infos = list(self._pending_infos)  # a copy: clear() below must not empty it
+            infos = list(self._pending_infos.values())  # copy: clear() must not empty it
             self._pending_infos.clear()
+            self._remember_infos_locked(infos)
         for info in infos:
             with self._cond:
                 if self._stop or self._source_id != info.source_id:
@@ -794,6 +858,7 @@ class HeatmapRuntime:
             latest_timestamp_ns=latest.timestamp_ns if latest is not None else None,
             gaps=stats.gaps,
             skipped_bytes=stats.skipped_bytes,
+            retained_dropped_bytes=stats.retained_dropped_bytes,
             dropped_chunks=self._dropped_chunks,
             sources=self._sources,
             loading=self._loading,

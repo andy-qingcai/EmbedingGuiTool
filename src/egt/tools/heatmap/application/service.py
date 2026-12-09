@@ -115,6 +115,10 @@ class HeatmapService:
             raise SourceError(messages.serial_endpoint_not_text(endpoint))
         if not endpoint.strip():
             raise SourceError(messages.serial_endpoint_required())
+        if label is not None and not isinstance(label, str):
+            # Before the port is opened: a wrong label must not flip DTR/RTS
+            # and leave a session nobody recorded as this tool's.
+            raise SourceError(messages.serial_label_not_text(label))
         source_id = serial.open(endpoint, baudrate=baudrate, label=label)
         # Alive from the request on, as the adapter reports an opening session:
         # a failure to open is announced with its reason and ends this.

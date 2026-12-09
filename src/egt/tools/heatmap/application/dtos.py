@@ -141,6 +141,9 @@ class HeatmapSnapshot:
     gaps: int = 0
     #: Bytes that were not part of any frame (noise before a header, false syncs).
     skipped_bytes: int = 0
+    #: Raw bytes the retention limit already dropped: a ``set_spec`` can only
+    #: re-split what is still held, so these are out of reach of a rebuild.
+    retained_dropped_bytes: int = 0
     #: Chunks the ingest queue could not take (each one makes a hole).
     dropped_chunks: int = 0
     #: Serial sessions one may attach to (alive when the snapshot was made).

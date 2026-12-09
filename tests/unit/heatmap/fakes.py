@@ -64,8 +64,9 @@ class FakeSerialSource:
     # -- SerialSourcePort -----------------------------------------------------------
 
     def sessions(self) -> list[SourceInfo]:
+        """The alive sessions - what the port promises, as the real adapter filters."""
         with self._lock:
-            return list(self._sessions.values())
+            return [info for info in self._sessions.values() if info.is_open]
 
     def list_ports(self) -> list[SourcePort]:
         if self.port_scan_error is not None:
@@ -85,7 +86,7 @@ class FakeSerialSource:
             self._counter += 1
             source_id = f"serial-{self._counter}"
             self._sessions[source_id] = SourceInfo(
-                source_id, SourceKind.SERIAL, label or endpoint, is_open=False
+                source_id, SourceKind.SERIAL, label or endpoint, is_open=True
             )
             self.opened.append(endpoint)
         return source_id

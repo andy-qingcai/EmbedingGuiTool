@@ -57,6 +57,10 @@ class PipelineStats:
     frames: int = 0  # frames appended to the store
     skipped_bytes: int = 0  # bytes that were not part of any frame (noise, false syncs)
     gaps: int = 0  # holes in the stream (bytes lost before they reached the pipeline)
+    #: Raw bytes dropped by the retention limit: a later rebuild only covers
+    #: what is still held, so this is "how much of the stream can no longer
+    #: be re-split".
+    retained_dropped_bytes: int = 0
 
 
 @dataclass(slots=True)
@@ -66,6 +70,7 @@ class _Counters:
     frames: int = 0
     skipped_bytes: int = 0
     gaps: int = 0
+    retained_dropped_bytes: int = 0
 
 
 class FramePipeline:
@@ -115,11 +120,16 @@ class FramePipeline:
             frames=counters.frames,
             skipped_bytes=counters.skipped_bytes,
             gaps=counters.gaps,
+            retained_dropped_bytes=counters.retained_dropped_bytes,
         )
 
     @property
     def retained_bytes(self) -> int:
-        """Raw bytes currently kept for :meth:`rebuild` (at most the constructor limit)."""
+        """Raw bytes currently kept for :meth:`rebuild`.
+
+        At most the constructor limit - except that one chunk is always kept
+        whole (the limit is applied between chunks, never by cutting one).
+        """
         return self._retained_used
 
     @property
@@ -285,3 +295,4 @@ class FramePipeline:
             dropped = self._retained.popleft()  # O(1): a slow stream keeps many small chunks
             if dropped is not None:
                 self._retained_used -= len(dropped[0])
+                self._counters.retained_dropped_bytes += len(dropped[0])

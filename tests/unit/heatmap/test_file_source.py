@@ -33,6 +33,11 @@ def source() -> FileSource:
 
 
 class TestSize:
+    def test_a_path_with_an_embedded_nul_is_unreadable(self, source: FileSource) -> None:
+        with pytest.raises(SourceError) as raised:
+            source.size(Path("bad\x00.bin"))
+        assert "无法读取文件" in str(raised.value)
+
     def test_the_size_of_a_normal_file(self, tmp_path: Path, source: FileSource) -> None:
         path = tmp_path / "frames.bin"
         path.write_bytes(content(blocks=1, remainder=17))

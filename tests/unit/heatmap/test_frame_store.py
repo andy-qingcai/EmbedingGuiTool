@@ -26,9 +26,11 @@ class TestAppend:
     def test_the_values_are_copied_so_nobody_can_change_history(self) -> None:
         store = FrameStore()
         mutable = bytearray(b"\x01\x02")
-        frame = store.append(1, bytes(mutable))
+        frame = store.append(1, mutable)  # type: ignore[arg-type] - the store must copy
         mutable[0] = 9
         assert frame.data == b"\x01\x02"
+        stored = store.frame(0)
+        assert stored is not None and stored.data == b"\x01\x02"
 
     def test_an_empty_history_has_no_latest_frame(self) -> None:
         store = FrameStore()

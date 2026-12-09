@@ -370,6 +370,33 @@ class TestIngest:
 # ---- frame numbering and restarts --------------------------------------------------------
 
 
+class TestDrops:
+    def test_a_command_between_drops_does_not_split_one_hole(self) -> None:
+        env = make_env(ingest_capacity=1)
+        env.claim("s1")
+        release = park_the_worker(env)
+        env.deliver("s1", plain(1))  # queued: the one slot
+        env.deliver("s1", plain(2))  # dropped
+        env.runtime.post(lambda: None)  # carries no bytes
+        env.deliver("s1", plain(3))  # dropped: the same physical hole
+        release.set()
+        snapshot = snapshot_where(env, lambda s: s.dropped_chunks == 2)
+        assert snapshot.gaps == 1
+        env.drained()
+
+
+class TestRetentionBound:
+    def test_the_retention_limit_is_reported_when_it_drops_bytes(self) -> None:
+        env = make_env(retained_bytes=16)
+        env.claim("s1")
+        for _ in range(5):
+            env.deliver("s1", b"\x00" * 8)
+        env.drained()
+        snapshot = env.current_snapshot()
+        assert snapshot.retained_dropped_bytes == 24  # 40 bytes in, 16 held
+        assert env.runtime.read_frame(0) is not None
+
+
 class TestFrameNumbering:
     def test_set_spec_renumbers_from_zero_and_re_splits_the_retained_bytes(self) -> None:
         env = make_env()
@@ -589,6 +616,71 @@ class TestSourceSwitch:
 # ---- file loading ---------------------------------------------------------------------
 
 
+class TestSourceSwitchHeldFrames:
+    def test_detach_releases_the_last_held_frame(self) -> None:
+        env = make_env(idle_flush_s=10.0)  # no idle release for the test
+        env.claim("s1")
+        env.runtime.post_set_spec(SPEC)
+        snapshot_where(env, lambda s: s.spec == SPEC)
+        env.deliver("s1", frame(1))
+        env.drained()
+        assert env.current_snapshot().total == 0  # held for a look-ahead that will not come
+        env.runtime.post_detach()
+        env.drained()
+        snapshot = env.current_snapshot()
+        assert snapshot.total == 1  # the stream ended: what arrived is a frame
+        stored, _layout = env.runtime.read_frame(0)
+        assert stored is not None
+
+    def test_set_spec_releases_the_last_frame_of_an_idle_stream(self) -> None:
+        env = make_env(idle_flush_s=0.05)
+        env.claim("s1")
+        env.runtime.post_set_spec(SPEC)
+        snapshot_where(env, lambda s: s.spec == SPEC)
+        env.deliver("s1", frame(1))
+        snapshot_where(env, lambda s: s.total == 1)  # the idle flush released it
+        env.runtime.post_set_spec(SPEC_U16)
+        after = snapshot_where(env, lambda s: s.spec == SPEC_U16).revision
+        # A *new* snapshot, not the one from before the re-split (which had the frame).
+        snapshot = snapshot_where(env, lambda s: s.revision > after and s.total == 1, timeout_s=1.0)
+        assert snapshot.total == 1  # the rebuild holds it again - and releases it again
+        stored, _layout = env.runtime.read_frame(0)
+        assert stored is not None
+
+    def test_a_claim_installs_the_latest_report_at_once(self) -> None:
+        # Before the worker applies the switch, a pull already reflects the
+        # claim: a session reported failed must not read as "opening" there.
+        env = make_env()
+        release = park_the_worker(env)
+        try:
+            failed = SourceInfo("s1", SourceKind.SERIAL, "s1", is_open=False, error="设备已拔出")
+            env.runtime.on_source_changed(failed)  # remembered at once, switch not applied yet
+            env.runtime.claim_source(
+                "s1", SourceInfo("s1", SourceKind.SERIAL, "s1", is_open=True), owned=True
+            )
+            snapshot = env.runtime.snapshot()
+            assert snapshot.source is not None and snapshot.source.is_open is False
+            assert snapshot.error == "设备已拔出"
+        finally:
+            release.set()
+        env.drained()
+
+    def test_a_failure_delivered_before_the_claim_is_not_lost(self) -> None:
+        # The serial service may report an open failure before open_serial's
+        # caller gets to claim the id; the claim must not overwrite that report.
+        env = make_env()
+        failed = SourceInfo("s1", SourceKind.SERIAL, "s1", is_open=False, error="设备已拔出")
+        env.runtime.on_source_changed(failed)
+        env.drained()  # processed while no such source was current: still remembered
+        env.runtime.claim_source(
+            "s1", SourceInfo("s1", SourceKind.SERIAL, "s1", is_open=True), owned=True
+        )
+        env.drained()
+        snapshot = env.current_snapshot()
+        assert snapshot.source is not None and snapshot.source.is_open is False
+        assert snapshot.error == "设备已拔出"
+
+
 class TestFileLoad:
     def test_frames_flow_during_the_load_and_loading_toggles(self) -> None:
         gate = threading.Event()
@@ -669,12 +761,58 @@ class TestFileLoad:
         snapshot_where(env, lambda s: s.error is not None)
         assert "read failed" in (env.current_snapshot().error or "")
 
+    def test_a_failure_in_the_middle_of_a_file_keeps_what_was_decoded(self) -> None:
+        # Sixteen frames in, the read fails: the frames already decoded stay
+        # readable, the failure is reported, and the load is over.
+        env = make_env(files={"/data/x.bin": plain(1) * 64}, chunk_size=64)
+        env.files.fail_after_chunks = 2  # two 64-byte chunks - two 8 x 8 frames - then the error
+        env.runtime.post_load("/data/x.bin")
+        snapshot = snapshot_where(env, lambda s: s.error is not None)
+        assert "mid-file" in (snapshot.error or "")
+        assert snapshot.loading is False
+        assert snapshot.total == 2
+        stored, _layout = env.runtime.read_frame(0)
+        assert stored is not None
+
     def test_an_os_error_becomes_the_snapshot_error(self) -> None:
         env = make_env(files={"/data/x.bin": plain(1) * 10})
         env.files.fail_os = True
         env.runtime.post_load("/data/x.bin")
         snapshot_where(env, lambda s: s.error is not None)
         assert "disk error" in (env.current_snapshot().error or "")
+
+    def test_a_switch_queued_ahead_skips_the_load_entirely(self) -> None:
+        env = make_env(files={"/data/big.bin": plain(1) * 200})
+        release = park_the_worker(env)
+        env.runtime.post_load("/data/big.bin")
+        env.runtime.claim_source(
+            "s2", SourceInfo("s2", SourceKind.SERIAL, "s2", is_open=True), owned=False
+        )
+        release.set()
+        snapshot_where(env, lambda s: s.source is not None and s.source.source_id == "s2")
+        env.drained()
+        assert env.files.yielded_chunks == 0  # the file was never opened
+
+    def test_a_clear_queued_ahead_skips_the_load_entirely(self) -> None:
+        env = make_env(files={"/data/big.bin": plain(1) * 200})
+        release = park_the_worker(env)
+        env.runtime.post_load("/data/big.bin")
+        env.runtime.post_clear()
+        release.set()
+        env.drained()
+        assert env.files.yielded_chunks == 0
+
+    def test_a_failed_close_is_published_when_a_file_replaces_the_session(self) -> None:
+        env = make_env(files={"/data/a.bin": plain(1)})
+        env.serial.close_error = RuntimeError("driver refused")  # type: ignore[union-attr]
+        env.claim("owned-1", owned=True)
+        env.runtime.post_load("/data/a.bin")
+        snapshot = snapshot_where(
+            env, lambda s: s.source is not None and s.source.kind is SourceKind.FILE
+        )
+        assert snapshot.source is not None and snapshot.source.kind is SourceKind.FILE
+        assert "关闭热图打开的串口会话失败" in (snapshot.error or "")
+        assert "driver refused" in (snapshot.error or "")
 
     def test_a_load_is_cancelled_when_the_source_switches(self) -> None:
         gate = threading.Event()
@@ -847,6 +985,22 @@ class TestListenersAndStop:
         assert failing.calls >= 1
         env.deliver("s1", plain(3))  # the worker keeps delivering to the healthy listener
         wait_until(lambda: env.current_snapshot().total == 3)  # growth alone is no event
+
+    def test_pending_source_changes_are_coalesced_per_session(self) -> None:
+        # A long file load keeps the worker away from the queue: a hundred
+        # events for one session must not be a hundred entries.
+        env = make_env()
+        release = park_the_worker(env)
+        try:
+            for _ in range(100):
+                env.runtime.on_source_changed(
+                    SourceInfo("s1", SourceKind.SERIAL, "s1", is_open=True)
+                )
+            assert len(env.runtime._pending_infos) == 1  # noqa: SLF001 - the newest wins
+        finally:
+            release.set()
+        env.drained()
+        wait_until(lambda: env.runtime._pending_infos == {})  # noqa: SLF001 - applied, cleared
 
     def test_stats_arrive_throttled_while_frames_arrive(self) -> None:
         env = make_env(stats_interval_s=0.05, notice_interval_s=0.05)
