@@ -25,12 +25,15 @@ LAYERS = ("domain", "application", "infrastructure", "presentation")
 PORT_OWNER_TOOLS = frozenset({"serial", "ppk2"})
 
 # The platform's published language for tools (reachable from a tool's display
-# layer only): the plugin contract, the settings service and ToolDescriptor.
+# layer only): the plugin contract, the settings service, ToolDescriptor and
+# the reusable serial-endpoint dialog (UI only; it opens nothing and knows no
+# tool).
 PLATFORM_API_MODULES = frozenset(
     {
         "egt.platform.presentation.api",
         "egt.platform.application.settings",
         "egt.platform.domain.tools",
+        "egt.platform.presentation.serial_endpoint_dialog",
     }
 )
 # The only application modules the serial display stage may import: the facade,
@@ -502,6 +505,16 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         # platform: inward layers, never tools/plugins/app, no Qt below presentation
         ("egt.platform.presentation.shell", "egt.platform.application.registry", True),
         ("egt.platform.presentation.shell", "PyQt6.QtWidgets", True),
+        # the shared endpoint dialog is platform UI (published to tools), not a tool
+        ("egt.tools.plot.presentation.open_dialog",
+         "egt.platform.presentation.serial_endpoint_dialog", True),
+        ("egt.tools.heatmap.presentation.open_dialog",
+         "egt.platform.presentation.serial_endpoint_dialog", True),
+        ("egt.platform.presentation.serial_endpoint_dialog",
+         "egt.tools.serial.application.facade", False),
+        # the source vocabulary is stdlib-only: no Qt, no adapter's imports
+        ("egt.shared.sources.file", "PyQt6.QtCore", False),
+        ("egt.shared.sources.file", "egt.tools.serial.application.facade", False),
         ("egt.platform.presentation.shell", "egt.tools.serial.domain.config", False),
         ("egt.platform.application.registry", "egt.platform.presentation.api", False),
         ("egt.platform.application.registry", "PyQt6.QtWidgets", False),

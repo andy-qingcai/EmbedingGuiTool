@@ -1,71 +1,29 @@
 """Data transfer objects of the plot application layer (immutable read models).
 
-``RawChunk`` is what the INGESTION adapters hand over; ``RowBatch`` is the
-PROCESSING output the display draws from. Everything here is stdlib-only
-(``array`` / ``bytes``).
+``RawChunk`` (and the source descriptions) come from the shared source
+vocabulary; ``RowBatch`` is the PROCESSING output the display draws from.
+Everything here is stdlib-only (``array`` / ``bytes``).
 """
 
 from __future__ import annotations
 
 from array import array
 from dataclasses import dataclass, field
-from enum import Enum
 
+from egt.shared.sources import RawChunk, SourceInfo, SourceKind, SourcePort
 from egt.tools.plot.domain.errors import StoreError
 from egt.tools.plot.domain.spec import ParserSpec
 
-
-class SourceKind(str, Enum):
-    """Where a data source's bytes come from."""
-
-    SERIAL = "serial"  # a session of the serial tool: subscribed to, or opened on request
-    FILE = "file"
-
-
-@dataclass(frozen=True, slots=True)
-class SourcePort:
-    """A serial port the plot tool may ask the serial service to open."""
-
-    device: str
-    description: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class SourceInfo:
-    """A data source as the outside world describes it (not: what was parsed from it)."""
-
-    source_id: str
-    kind: SourceKind
-    display_name: str
-    #: SERIAL: the session is alive - opening or open, as the serial tool
-    #: reports it; False once it closed or failed. A FILE source is open by
-    #: definition. The lists of sessions (``PlotSnapshot.sources``) only ever
-    #: hold alive ones.
-    is_open: bool = False
-    encoding: str = "utf-8"
-    #: Why the source cannot be used, when that is known (a failed open, a lost port).
-    error: str | None = None
-    #: SERIAL: the session hands over whole lines (its framing is LINE), so what
-    #: arrives first is a complete line. Otherwise the first bytes may be the
-    #: tail of a line that began before the plot read this source.
-    line_framed: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class RawChunk:
-    """Raw bytes of one source in arrival order: the ingest stage's output.
-
-    ``timestamp_ns`` is the wall-clock time the bytes arrived (for SERIAL, the
-    record's timestamp). The chunk never raises on any content - interpreting
-    the bytes is the processing stage's business.
-    """
-
-    source_id: str
-    timestamp_ns: int
-    data: bytes
-
-    def __len__(self) -> int:
-        return len(self.data)
+__all__ = [
+    "ParseStats",
+    "PlotSnapshot",
+    "RawChunk",
+    "RowBatch",
+    "SeriesStats",
+    "SourceInfo",
+    "SourceKind",
+    "SourcePort",
+]
 
 
 @dataclass(frozen=True, slots=True)
