@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "egt"
-version = "0.3.1"
+version = "0.3.2"
 description = "EGT - cross-platform embedded GUI toolbench (PyQt6): pluggable tools, multi-serial studio first"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,6 +21,11 @@ dev = [
     "pytest-qt>=4.4",
     "pytest-cov>=5",
     "ruff>=0.6",
+]
+# Building the frozen application (`scripts/build_binary.py`); not a runtime
+# dependency and never imported by egt.
+packaging = [
+    "pyinstaller>=6.16,<7",
 ]
 
 [project.scripts]

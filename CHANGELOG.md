@@ -3,6 +3,39 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。每一条都写清"做了什么"与"为什么"。
 
+## [0.3.2] - 2026-12-10
+
+冻结打包：把 EGT 构建成可分发的应用（[docs/packaging.md](docs/packaging.md)）。
+
+### 新增
+
+- **PyInstaller 构建**：`packaging/egt_entry.py`（与 `python -m egt` 同一条 CLI）、
+  `packaging/EGT.spec`（onedir；macOS 额外产出 `.app`；`copy_metadata("egt")` 带上 `egt.tools`
+  入口点，`egt.plugins.crc.module` 作为隐藏导入）。构建工具只放进新的 `[packaging]` optional
+  extra（`pyinstaller>=6.16,<7`），不是运行时依赖。
+- **构建与冒烟脚本**：`scripts/build_binary.py`（清理旧产物、构建、报告约 83 MB 的产物）、
+  `scripts/smoke_binary.py`（`--version`、`--open crc` 验证入口点插件、`--demo` 验证四工具与落盘；
+  全程 `QT_QPA_PLATFORM=offscreen`、临时配置与工作区、mock 后端，不打开真实端口）。
+- **打包文档**：PyInstaller / Nuitka / cx_Freeze / Briefcase / py2app·py2exe / PyOxidizer /
+  shiv·pex 的对比与取舍；为什么先用 PyInstaller；Nuitka 的备选命令与注意事项。
+- **快速守卫**：`tests/integration/test_packaging_assets.py` 在默认离线套件里检查入口点、spec 的
+  元数据/隐藏导入、两个脚本与 optional extra，不执行构建。
+
+### 验证
+
+- macOS arm64 / Python 3.14.7 / PyInstaller 6.22.3：`--version` 退出码 0（冷启动约 0.23 s）；
+  `--open crc` 退出码 0；`--demo` 退出码 0，4 组串口日志 + 1 个 npz；`EGT.app` 约 83 MB。
+- 全量 2892 条测试通过（pytest 退出码 0），ruff 0。
+
+### 已知限制
+
+- 产物是 **arm64、ad-hoc 签名、未公证**：换机器首次打开可能被 Gatekeeper 拦；正式分发需要
+  Developer ID 签名 + 公证，本仓库没有凭据。
+- Windows/Linux 构建、Python 3.10 构建未实测；外部 entry-point 插件要打包时显式收集；
+  真实串口/PPK2 在冻结包里未上真机（模拟端点与 mock 已验）。
+- 日志仍只到 stderr；Finder 启动时工作区回退到 `~/egt_workspace`（已有逻辑），配置在
+  `~/Library/Application Support/EGT`。
+
 ## [0.3.1] - 2026-12-10
 
 输入层归一化（[ADR-0013](docs/adr/0013-shared-source-kernel.md)）：绘图与热图原本各带一份
@@ -29,7 +62,7 @@
 
 ### 验证
 
-- 全量 2887 条测试通过（pytest 退出码 0），ruff 0 error；`tests/{gui,unit}/shared|platform`
+- 全量 2887 条测试通过（0.3.1）（pytest 退出码 0），ruff 0 error；`tests/{gui,unit}/shared|platform`
   新增 14 条守卫 / 对话框测试。
 - 每个提交在干净导出目录全量验证（`PYTHONPATH` 指向导出目录，会话内打印 `egt.__file__`）。
 

@@ -46,6 +46,8 @@ cd /Users/andylos/project/embeding_gui_tool
 .venv/bin/python -m egt                                # 启动工作台（真实串口 + 真实 PPK2）
 .venv/bin/python -m egt --demo                         # 无硬件演示：自动打开三个模拟串口会话 + 一段模拟功耗测量 + 传感器会话的三条曲线（隐含 mock）
 EGT_MOCK=1 .venv/bin/python -m egt                     # 无硬件，只使用模拟后端（不自动打开会话）
+.venv/bin/python scripts/build_binary.py               # 冻结打包（PyInstaller，可选 extra：[packaging]）
+.venv/bin/python scripts/smoke_binary.py                # 冻结产物冒烟：offscreen + mock，不碰真实端口
 .venv/bin/python scripts/probe_device.py               # 串口环境自检（PASS/SKIP/FAIL/WARN），默认不打开任何真实端口
 .venv/bin/python scripts/probe_ppk2.py                 # PPK2 自检，同上
 ```
@@ -150,5 +152,6 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 | [docs/plot-tool.md](docs/plot-tool.md) · [plot-core](docs/plot-core.md) · [plot-infrastructure](docs/plot-infrastructure.md) | 绘图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器 |
 | [docs/heatmap-tool.md](docs/heatmap-tool.md) · [heatmap-core](docs/heatmap-core.md) · [heatmap-infrastructure](docs/heatmap-infrastructure.md) | 热图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器与 `sim://matrix` |
 | [docs/sources.md](docs/sources.md) | 共享字节源内核：DTO / 端口 / 文件适配器 / 串口消费套件 / 端点对话框 |
+| [docs/packaging.md](docs/packaging.md) | 打包：方案对比（PyInstaller / Nuitka / …）、构建、冒烟、签名与分发限制 |
 | [docs/NOTES.md](docs/NOTES.md) · [docs/LEARNINGS.md](docs/LEARNINGS.md) | 怪癖与坑 · 反思日志 |
 | [CHANGELOG.md](CHANGELOG.md) | 变更日志（含已知边界） |

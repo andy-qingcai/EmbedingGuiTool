@@ -1,7 +1,7 @@
 # EGT — Embedded GUI Toolbench
 
 > 跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）：一个**工具无关**的工作台外壳 + N 个工具。
-> 当前版本 **0.3.1**（0.1.0 的三个工具 + **绘图** + **热图**；0.3.1 把输入层归一化成一份共享内核）。
+> 当前版本 **0.3.2**（0.1.0 的三个工具 + **绘图** + **热图**；0.3.1 把输入层归一化成一份共享内核，0.3.2 加冻结打包）。
 >
 > **先读这一行**：原型只在 macOS arm64 上验证过；**PPK2、真实串口、绘图与热图的真实数据源都没有上过真机**
 > （详见 [已验证 / 未验证](#已验证--未验证)）。
@@ -45,6 +45,18 @@ python3 -m venv .venv
 
 依赖只装进本仓库的 `.venv`。上面两条是开发时建立 `.venv` 所用的命令，**没有在全新环境里重测过**；
 下面"经冒烟验证的启动命令"用的就是这个 `.venv`。
+
+### 打包成可分发的应用
+
+```bash
+.venv/bin/pip install -e ".[packaging]"      # PyInstaller，只用于构建，不是运行时依赖
+.venv/bin/python scripts/build_binary.py     # macOS: dist/EGT.app + dist/EGT/
+.venv/bin/python scripts/smoke_binary.py     # 版本 / crc 插件 / --demo，offscreen + mock
+```
+
+macOS arm64 实测：`EGT.app` 约 83 MB，`--version` 冷启动约 0.24 s，`--demo` 落盘 4 个串口会话 +
+1 个 npz。产物是 **ad-hoc 签名、未公证的 arm64 应用**；换机器首次打开、签名/公证、Windows/Linux
+构建与外部插件打包的限制见 [docs/packaging.md](docs/packaging.md)。
 
 ### 经冒烟验证的启动命令
 
@@ -175,6 +187,7 @@ src/egt/
 | [docs/architecture.md](docs/architecture.md) | 架构总览（**先读这篇**） |
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
 | [docs/adr/](docs/adr/README.md) | 13 篇架构决策记录 |
+| [docs/packaging.md](docs/packaging.md) | 打包：PyInstaller / Nuitka 等方案对比、构建与冒烟、分发限制 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：使用说明 / 应用层 / 网关与 npz |
@@ -190,7 +203,7 @@ src/egt/
 
 ```bash
 cd /Users/andylos/project/embeding_gui_tool
-.venv/bin/python -m pytest -q                     # 全量：2887 条，全部离线
+.venv/bin/python -m pytest -q                     # 全量：2892 条，全部离线
 .venv/bin/python -m pytest tests/architecture -q  # 可执行的分层规则、Python 3.10 语法、文档里的测试引用（148 条）
 .venv/bin/ruff check src tests scripts            # 必须 0 error
 .venv/bin/python scripts/probe_device.py          # 串口自检：本机 5 PASS / 1 SKIP，退出码 0
@@ -198,7 +211,7 @@ cd /Users/andylos/project/embeding_gui_tool
 ```
 
 测试全部离线可跑，Qt 走 `offscreen`，**绝不打开真实串口**。按层级：架构 148 / 单元 1785 /
-集成 103 / 界面 851。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
+集成 108 / 界面 851。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
 退出码为 0；它们**默认不打开任何真实端口**（`tests/integration/test_probe_scripts.py`）——真机检查要你自己点名：
 `--port 端口`，或（仅 PPK2 脚本）`--discover` 探测全部候选口。
 
@@ -206,8 +219,11 @@ cd /Users/andylos/project/embeding_gui_tool
 
 **已验证（2026-12-09，macOS arm64，Python 3.14.7）**
 
-* 全量 2887 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
+* 全量 2892 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
 * `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在顶部横带的「绘图」页签，24 × 32 的矩阵在「热图」页签里按 10 Hz 刷新并可逐帧回放；npz 用 `np.load` 回读正常。
+* **冻结应用**（PyInstaller 6.22.3 / Python 3.14.7 / macOS arm64）：`--version`、`--open crc`（入口点插件）、
+  `--demo`（四个工具 + 落盘）三条冒烟全部通过，`EGT.app` 约 83 MB；未签名/未公证、仅 arm64
+  （见 [docs/packaging.md](docs/packaging.md)）。
 * 绘图工具经三个只读的独立评审，评审清单逐条复核并修复；每个修复都有让撤回它就变红的测试，
 并用变异验证（见 [CHANGELOG](CHANGELOG.md) 0.2.0）。
 * 文档里的每一条测试引用都对着测试树解析过，没有指向不存在的用例或类
