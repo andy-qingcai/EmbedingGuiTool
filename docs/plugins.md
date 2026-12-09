@@ -211,3 +211,23 @@ class HelloToolModule(ToolModule):
   与表示层分家的样例；
 * `pyproject.toml` 的 `[project.entry-points."egt.tools"] crc = ...` 声明，
   配合 `module.py` 薄 shim 保持 import 路径稳定。
+
+### 消费另一个工具发布的服务：参考实现是绘图工具
+
+内置的绘图工具（[`src/egt/tools/plot/`](../src/egt/tools/plot/)）是"一个工具读取另一个工具的数据"的范本，
+细节见 [plot-infrastructure.md](plot-infrastructure.md)：
+
+* **只认发布语言**。它要读串口会话，于是 `plot/infrastructure/serial_source.py` 包住串口工具发布的
+  `SerialToolApi`，把它适配成绘图自己的出站端口 `SerialSourcePort`。适配器只 import 对方的 `application`
+  与 `domain`，从不进对方的 `infrastructure` / `presentation`——`tests/architecture/test_layering.py::test_context_boundaries`
+  在真实代码上强制这条边界，`::test_rule_examples` 里有它的正反例。
+* **不占有对方的硬件**。绘图工具"自己开串口"也只是调用 `SerialToolApi.open_session`，端口自始至终归串口服务；
+  会话照常出现在串口工具的会话表里。换成别的工具也是同一条原则：要动硬件，走拥有它的那个工具的用例门面。
+* **由组合根注入**。`PlotService` 需要一个已经建好的串口门面，所以绘图模块在 `egt/app/bootstrap.py` 里显式构造并
+  注册（方式 B），不走 entry point（方式 A）。运行期也可以用 `host.get_service("egt.serial.api")`
+  拿到同一个对象。
+* **回调在别人的线程上**。串口服务在它自己的会话工作线程上同步调用监听器。订阅方必须"入队即返回"：
+  绘图的 `PlotRuntime.on_chunks` 只把字节放进有界队列，解析在自己的线程上做。
+* **测试用共享的替身**。`tests/support/fake_serial_api.py` 是串口门面的替身，串口工具与绘图工具的测试共用一份。
+* **关机顺序跟着依赖走**。读别人服务的那一方先停（`AppServices.shutdown()`：绘图 → 串口 → PPK2），
+  否则它想在退出前关掉自己开的会话时，串口服务已经没了。
