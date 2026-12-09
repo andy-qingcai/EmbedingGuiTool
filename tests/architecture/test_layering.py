@@ -59,12 +59,26 @@ PPK2_DISPLAY_APPLICATION_MODULES = frozenset(
         "egt.tools.ppk2.application.ports",
     }
 )
+# The same for the heatmap display: it asks its facade for frames by index.
+HEATMAP_DISPLAY_APPLICATION_MODULES = frozenset(
+    {
+        "egt.tools.heatmap.application.facade",
+        "egt.tools.heatmap.application.dtos",
+        "egt.tools.heatmap.application.ports",
+    }
+)
 #: Tool contexts whose display may reach only the listed application modules.
 DISPLAY_APPLICATION_MODULES = {
     "serial": SERIAL_DISPLAY_APPLICATION_MODULES,
     "ppk2": PPK2_DISPLAY_APPLICATION_MODULES,
     "plot": PLOT_DISPLAY_APPLICATION_MODULES,
+    "heatmap": HEATMAP_DISPLAY_APPLICATION_MODULES,
 }
+
+#: Tools whose parsing, storing and drawing are standard-library work: such a
+#: context takes no outside help but Qt, and its processing stage knows no other
+#: tool (its adapters are the only bridge to one).
+STANDARD_LIBRARY_TOOLS = frozenset({"plot", "heatmap"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,14 +221,14 @@ def import_allowed(importer: Location, imp: Import) -> bool:
         if root == "numpy":
             # Processing and display stay on the standard library (array, float):
             # a chart that quietly adopted numpy would drag it across the bridge.
-            if importer.context == "plot":
+            if importer.context in STANDARD_LIBRARY_TOOLS:
                 return False
             return importer.kind == "tool" and importer.layer == "infrastructure"
         if _is_stdlib(imp.target):
             return True
-        if importer.context == "plot":
-            # Parsing, storing and drawing are standard-library work: the plot
-            # context takes no outside help but Qt (checked just above).
+        if importer.context in STANDARD_LIBRARY_TOOLS:
+            # Parsing, storing and drawing are standard-library work: the context
+            # takes no outside help but Qt (checked just above).
             return False
         # Other third-party libraries belong to the outward layers only.
         return importer.layer in ("infrastructure", "presentation") or importer.kind == "app"
@@ -245,9 +259,10 @@ def import_allowed(importer: Location, imp: Import) -> bool:
     if importer.kind == "tool" and target.kind == "plugin":
         return False  # built-in tools never depend on plugins
     # Another tool/plugin: only its published language (domain + application)...
-    if importer.context == "plot" and importer.layer in ("domain", "application"):
-        # ...and the plot's processing stage not even that: it takes bytes and
-        # returns rows, and the adapters are the only bridge to another tool.
+    if importer.context in STANDARD_LIBRARY_TOOLS and importer.layer in ("domain", "application"):
+        # ...and the processing stage of such a tool not even that: it takes
+        # bytes and returns rows or frames, and the adapters are the only bridge
+        # to another tool.
         return False
     if importer.layer == "presentation" and importer.context in DISPLAY_APPLICATION_MODULES:
         # ...but a display bound to its own facade goes through that facade, always.
@@ -275,8 +290,17 @@ def test_index_sees_the_real_code(index: Index) -> None:
     layers_by_context: dict[str, set[str | None]] = {}
     for location in index.modules.values():
         layers_by_context.setdefault(location.context, set()).add(location.layer)
-    assert set(layers_by_context) >= {"shared", "app", "platform", "serial", "ppk2", "plot", "crc"}
-    for context in ("platform", "serial", "ppk2", "plot"):
+    assert set(layers_by_context) >= {
+        "shared",
+        "app",
+        "platform",
+        "serial",
+        "ppk2",
+        "plot",
+        "heatmap",
+        "crc",
+    }
+    for context in ("platform", "serial", "ppk2", "plot", "heatmap"):
         assert set(LAYERS) <= layers_by_context[context], f"{context} lacks a layer"
     assert len(index.imports) > 150
 
@@ -304,19 +328,32 @@ def test_numpy_lives_only_in_tool_infrastructure_layers(index: Index) -> None:
     )
 
 
-def test_plot_needs_no_third_party_library_but_qt(index: Index) -> None:
-    """Parsing, storing and drawing are standard library work; Qt is the only outside help."""
+def _assert_no_third_party_but_qt(index: Index, context: str, what: str) -> None:
     violations = _violations(
         index,
-        lambda loc, imp: loc.context == "plot"
+        lambda loc, imp: loc.context == context
         and not _is_egt(imp.target)
         and not _is_stdlib(imp.target)
         and _root(imp) != "PyQt6",
     )
     _assert_clean(
         violations,
-        "the plot context may import nothing third-party but PyQt6 (no numpy, no pyserial): "
-        "bytes go in on one side, QPainter draws on the other",
+        f"the {context} context may import nothing third-party but PyQt6 "
+        f"(no numpy, no pyserial): {what}",
+    )
+
+
+def test_plot_needs_no_third_party_library_but_qt(index: Index) -> None:
+    """Parsing, storing and drawing are standard library work; Qt is the only outside help."""
+    _assert_no_third_party_but_qt(
+        index, "plot", "bytes go in on one side, QPainter draws on the other"
+    )
+
+
+def test_heatmap_needs_no_third_party_library_but_qt(index: Index) -> None:
+    """Splitting frames, keeping their history and painting the grid: stdlib and Qt."""
+    _assert_no_third_party_but_qt(
+        index, "heatmap", "frames go in on one side, QPainter paints on the other"
     )
 
 
@@ -403,6 +440,31 @@ def test_plot_processing_knows_no_other_tool(index: Index) -> None:
         violations,
         "the plot domain/application may import only stdlib, the shared kernel and the plot "
         "itself: serial sessions and files arrive through the adapters",
+    )
+
+
+def test_heatmap_display_depends_only_on_the_facade(index: Index) -> None:
+    """The heatmap display knows the HeatmapApi facade, not the runtime behind it."""
+    violations = _display_reaching_past_the_facade(index, "heatmap")
+    _assert_clean(
+        violations,
+        "the heatmap presentation may import only facade/dtos/ports from its application layer",
+    )
+
+
+def test_heatmap_processing_knows_no_other_tool(index: Index) -> None:
+    """Splitting frames and keeping them depend on nothing outside the heatmap and the kernel."""
+    violations = _violations(
+        index,
+        lambda loc, imp: loc.context == "heatmap"
+        and loc.layer in ("domain", "application")
+        and _is_egt(imp.target)
+        and locate(imp.target).context not in ("heatmap", "shared"),
+    )
+    _assert_clean(
+        violations,
+        "the heatmap domain/application may import only stdlib, the shared kernel and the "
+        "heatmap itself: serial sessions and files arrive through the adapters",
     )
 
 
@@ -556,6 +618,32 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         ("egt.tools.plot.infrastructure.serial_source", "egt.tools.serial.infrastructure.x", False),
         ("egt.tools.plot.infrastructure.serial_source", "PyQt6.QtCore", False),
         ("egt.tools.plot.infrastructure.serial_source", "serial.Serial", False),
+        # heatmap: the same rules, for its own modules - and neither tool reaches the other
+        ("egt.tools.heatmap.presentation.view", "egt.tools.heatmap.application.facade", True),
+        ("egt.tools.heatmap.presentation.view", "egt.tools.heatmap.application.dtos", True),
+        ("egt.tools.heatmap.presentation.grid", "egt.tools.heatmap.application.ports", True),
+        ("egt.tools.heatmap.presentation.grid", "PyQt6.QtGui", True),
+        ("egt.tools.heatmap.presentation.view", "egt.tools.heatmap.application.runtime", False),
+        ("egt.tools.heatmap.presentation.grid", "numpy", False),
+        ("egt.tools.heatmap.presentation.view", "egt.tools.plot.presentation.bridge", False),
+        ("egt.tools.heatmap.presentation.view", "egt.tools.plot.application.facade", False),
+        ("egt.tools.heatmap.application.runtime", "egt.tools.plot.domain.frame_decoder", False),
+        ("egt.tools.heatmap.application.runtime", "egt.tools.serial.application.facade", False),
+        ("egt.tools.heatmap.application.runtime", "egt.shared.clock", True),
+        (
+            "egt.tools.heatmap.infrastructure.serial_source",
+            "egt.tools.serial.application.facade",
+            True,
+        ),
+        ("egt.tools.heatmap.infrastructure.serial_source", "egt.tools.serial.domain.stream", True),
+        (
+            "egt.tools.heatmap.infrastructure.serial_source",
+            "egt.tools.serial.infrastructure.x",
+            False,
+        ),
+        ("egt.tools.heatmap.infrastructure.serial_source", "serial.Serial", False),
+        ("egt.tools.heatmap.infrastructure.serial_source", "PyQt6.QtCore", False),
+        ("egt.tools.plot.presentation.view", "egt.tools.heatmap.application.facade", False),
         # plugins: shared kernel, plugin contract, other contexts' published language
         ("egt.plugins.crc.presentation.widget", "egt.shared.codecs", True),
         ("egt.plugins.crc.presentation.widget", "egt.platform.presentation.api", True),
