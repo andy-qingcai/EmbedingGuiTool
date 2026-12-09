@@ -266,6 +266,15 @@ class TestHeaderlessAndLayouts:
         assert len(frames) == 1 and len(frames[0]) == 1  # a NaN is a gap, never dropped
         assert math.isnan(frames[0][0])
 
+    def test_an_infinite_float_field_is_a_gap(self) -> None:
+        # ±inf would poison every minimum and maximum: never a sample.
+        decoder = build_frame_decoder(ParserSpec.binary(frame_length=4, field_format="f"))
+        frames = decoder.feed(
+            struct.pack("<f", math.inf) + struct.pack("<f", -math.inf) + struct.pack("<f", 2.5)
+        )
+        assert math.isnan(frames[0][0]) and math.isnan(frames[1][0])
+        assert frames[2] == (2.5,)
+
     def test_the_simulated_binary_device_decodes_into_three_series(self) -> None:
         # What ``sim://binary`` sends for seq = 1: len 8, seq 1, payload 1..8, xor.
         body = bytes([8, 1, *range(1, 9)])

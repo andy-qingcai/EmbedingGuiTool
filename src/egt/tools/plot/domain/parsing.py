@@ -5,6 +5,11 @@ a line that yields nothing is "unparsed" and counted by the pipeline. Only an
 invalid :class:`~egt.tools.plot.domain.spec.ParserSpec` raises, and only when
 the parser is built.
 
+A sample is always a finite number. A value that overflows a float (``1e999``)
+is left out like text: the point is a gap, never ``inf``. Parsing a line costs
+time proportional to its length - a port may print a line of hex or base64
+thousands of characters long, and the plot worker parses lines one by one.
+
 Kinds:
 
 * ``KEY_VALUE`` - every ``name=value`` / ``name:value`` pair of the line; the key
@@ -22,6 +27,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -32,7 +38,10 @@ from egt.tools.plot.domain.spec import MAX_DELIMITER_LENGTH, ParseKind, ParserSp
 #: A decimal number (sign, digits with optional fraction, optional exponent).
 _NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _NUMBER_AT_START = re.compile(_NUMBER)
-_KEY_VALUE = re.compile(rf"(?P<key>[A-Za-z_][A-Za-z0-9_.\-]*)\s*[=:]\s*(?P<value>{_NUMBER})")
+#: A key: the longest run of name characters starting there (``[=:]`` is not one).
+_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_.\-]*")
+#: What turns a key into a pair: the separator, then the value.
+_VALUE_AFTER_KEY = re.compile(rf"\s*[=:]\s*(?P<value>{_NUMBER})")
 #: Prefix of every record line in a serial-tool capture ``.log``:
 #: ``[YYYY-mm-dd HH:MM:SS.mmm] DIR text``.
 _CAPTURE_PREFIX = re.compile(
@@ -71,15 +80,44 @@ def leading_number(token: str) -> float | None:
     """The number at the start of ``token``, or ``None`` when there is none.
 
     ``"25.3"`` -> 25.3, ``"1e3"`` -> 1000.0, ``"+.5"`` -> 0.5, ``"25.3C"`` ->
-    25.3 (the unit is dropped), ``"v1"`` -> ``None``.
+    25.3 (the unit is dropped), ``"v1"`` -> ``None``. A number too large for
+    a float (``"1e999"``) is none as well.
     """
     match = _NUMBER_AT_START.match(token.strip())
-    return float(match.group()) if match else None
+    if match is None:
+        return None
+    value = float(match.group())
+    return value if math.isfinite(value) else None
+
+
+def _iter_key_values(line: str) -> Iterator[SeriesValue]:
+    """The pairs of ``line``, left to right, each key found exactly once.
+
+    One pass: a key is tried at the start of every run of name characters, and
+    never again inside it (the shorter key would meet the same separator). A
+    single regular expression with a backtracking ``*`` would retry every
+    position of a long run - quadratic on a line of hex or base64.
+    """
+    position = 0
+    while (key := _KEY.search(line, position)) is not None:
+        value = _VALUE_AFTER_KEY.match(line, key.end())
+        if value is None:
+            position = key.end()
+            continue
+        position = value.end()
+        number = float(value.group("value"))
+        if math.isfinite(number):
+            yield key.group(), number
 
 
 def key_values(line: str) -> dict[str, float]:
     """Every ``name=value`` / ``name:value`` pair of ``line``, in order of appearance."""
-    return {m.group("key"): float(m.group("value")) for m in _KEY_VALUE.finditer(line)}
+    return dict(_iter_key_values(line))
+
+
+def has_key_value(line: str) -> bool:
+    """Whether ``line`` carries at least one ``name=value`` pair."""
+    return next(_iter_key_values(line), None) is not None
 
 
 def split_capture_prefix(line: str) -> tuple[int | None, str]:
@@ -259,7 +297,7 @@ class _AutoParser:
         return tuple(seen)
 
     def parse(self, line: str) -> LineResult:
-        if _KEY_VALUE.search(line):
+        if has_key_value(line):
             return self._pairs.parse(line)
         return self._columns.parse(line)
 

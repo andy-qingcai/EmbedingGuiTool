@@ -16,10 +16,15 @@ the look-ahead.
 
 Nothing is thrown away silently: bytes skipped before a header and frames
 whose bytes do not unpack are counted.
+
+A float field (``f`` / ``d``) may hold a NaN - the device's "no reading", which
+becomes a gap like any missing sample. An infinity is never a usable sample
+and becomes a gap as well.
 """
 
 from __future__ import annotations
 
+import math
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -52,6 +57,8 @@ class FrameLayout:
     struct_format: str  # includes the byte-order prefix
     names: tuple[str, ...]  # one name per numeric field
     numeric_positions: tuple[int, ...]  # index of each numeric field in unpack() output
+    #: Whether any field is a float (``f`` / ``d``): its values may be non-finite.
+    has_floats: bool
 
     @property
     def header_length(self) -> int:
@@ -125,7 +132,8 @@ def frame_layout(spec: ParserSpec) -> FrameLayout:
     if length < len(header) + size:
         raise ParserSpecError(f"帧长小于 帧头 {len(header)} 字节 + 字段 {size} 字节：{length}")
     names = _field_names(spec.field_names, len(positions))
-    return FrameLayout(header, length, order + field_format, names, tuple(positions))
+    has_floats = any(code in ("f", "d") for code, _count in items)
+    return FrameLayout(header, length, order + field_format, names, tuple(positions), has_floats)
 
 
 def build_frame_decoder(spec: ParserSpec) -> FrameDecoder:
@@ -297,5 +305,12 @@ class FrameDecoder:
         except struct.error:
             self.bad_frames += 1
             return
-        frames.append(tuple(float(unpacked[i]) for i in self._layout.numeric_positions))
+        values = tuple(float(unpacked[i]) for i in self._layout.numeric_positions)
+        if self._layout.has_floats:
+            # NaN stays (a missing reading); an infinity is not a sample.
+            values = tuple(
+                value if value != value or -math.inf < value < math.inf else math.nan
+                for value in values
+            )
+        frames.append(values)
         self.frames += 1

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+import re
+import time
 from datetime import datetime
 
 import pytest
@@ -14,6 +17,13 @@ from egt.tools.plot.domain.parsing import (
     split_capture_prefix,
 )
 from egt.tools.plot.domain.spec import ParseKind, ParserSpec
+
+#: The original pair pattern, kept here as the reference: the one-pass scan
+#: replaced it because it is quadratic on a long run of name characters.
+_BACKTRACKING_ORIGINAL = re.compile(
+    r"(?P<key>[A-Za-z_][A-Za-z0-9_.\-]*)\s*[=:]\s*"
+    r"(?P<value>[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
+)
 
 
 def parse_all(spec: ParserSpec, lines: list[str]) -> list[tuple[tuple[str, float], ...]]:
@@ -38,9 +48,16 @@ class TestLeadingNumber:
     def test_the_number_at_the_start_of_a_token(self, token: str, expected: float) -> None:
         assert leading_number(token) == expected
 
-    @pytest.mark.parametrize("token", ["", "v1", "C25.3", "nan", "inf", "--3", "e5"])
+    @pytest.mark.parametrize(
+        "token", ["", "v1", "C25.3", "nan", "inf", "--3", "e5", "1e999", "-1e999"]
+    )
     def test_tokens_without_a_leading_number(self, token: str) -> None:
         assert leading_number(token) is None
+
+    def test_an_overflowing_number_leaves_a_gap_in_its_column(self) -> None:
+        parser = build_line_parser(ParserSpec(kind=ParseKind.DELIMITED, header=False))
+        # Columns are numbered as they first carry a number: the third column is "ch2".
+        assert parser.parse("1.5,1e999,2.5").values == (("ch1", 1.5), ("ch2", 2.5))
 
     def test_a_decimal_point_in_a_word_is_not_a_number(self) -> None:
         # "1.2.3" starts with a valid number (1.2): the tool reads the first one.
@@ -104,6 +121,64 @@ class TestKeyValue:
 
     def test_a_unit_after_the_value_is_ignored(self) -> None:
         assert key_values("t=12ms v=3.3V") == {"t": 12.0, "v": 3.3}
+
+    def test_a_value_too_large_for_a_float_is_not_a_sample(self) -> None:
+        assert key_values("x=1e999,y=2") == {"y": 2.0}
+
+
+class TestLineCost:
+    """Parsing a line takes time proportional to its length, whatever it holds.
+
+    A port may print one line of hex or base64 tens of KiB long; a parser that
+    retried every character of it would stall the plot worker for seconds.
+    """
+
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            ParserSpec(kind=ParseKind.KEY_VALUE),
+            ParserSpec(kind=ParseKind.AUTO),
+            ParserSpec(kind=ParseKind.DELIMITED),
+        ],
+        ids=["key_value", "auto", "delimited"],
+    )
+    @pytest.mark.parametrize("line", ["a" * 65536, "1a2b3c4d" * 8192, "a " * 32768])
+    def test_a_long_line_without_a_pair_is_parsed_at_once(
+        self, spec: ParserSpec, line: str
+    ) -> None:
+        parser = build_line_parser(spec)
+        started = time.perf_counter()
+        result = parser.parse(line)  # the quadratic original took ~27 s for the first line
+        elapsed = time.perf_counter() - started
+        # What the line yields is the kind's business (the column kinds read a
+        # leading "1"); here only the cost matters.
+        assert all(math.isfinite(value) for _, value in result.values)
+        assert elapsed < 0.1, f"{len(line)} characters took {elapsed * 1000:.1f} ms"
+
+    def test_pairs_after_a_long_run_are_still_found(self) -> None:
+        parser = build_line_parser(ParserSpec(kind=ParseKind.KEY_VALUE))
+        result = parser.parse("deadbeef" * 4096 + " T=25.3")
+        assert result.values == (("T", 25.3),)
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "a=1",  # the shortest pair
+            "a = 1",  # spaces around the separator
+            "ab.cd-ef_1: 2",  # every name character
+            "x1 =abc,y=2",  # a key whose value is not a number
+            "a=b=3",  # the first key has no value: the second one has
+            "12:34:56.789 25.3",  # a time is not three pairs
+            "key=1key=2",  # two pairs without a separator between them
+            "a\t=\t1",  # tabs around the separator
+        ],
+    )
+    def test_pairs_are_found_by_the_one_pass_scan_exactly_as_before(self, line: str) -> None:
+        expected = {
+            match.group("key"): float(match.group("value"))
+            for match in _BACKTRACKING_ORIGINAL.finditer(line)
+        }
+        assert key_values(line) == expected, line
 
 
 class TestDelimited:
