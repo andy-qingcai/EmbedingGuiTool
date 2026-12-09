@@ -65,7 +65,7 @@ python3 -m venv .venv
 .venv/bin/python scripts/smoke_binary.py --backend nuitka
 ```
 
-macOS arm64 实测：PyInstaller `EGT.app` 约 83 MB、`--version` 冷启动约 0.23–0.35 s；Nuitka A/B
+macOS arm64 实测：PyInstaller `EGT.app` 约 83 MB、`--version` 冷启动约 0.26–0.35 s；Nuitka A/B
 （真编译）约 92 MB、`--version` 冷启动约 0.16–0.18 s，但构建约 5–6 分钟、最低 macOS 被钉在构建机 SDK，
 因此**默认仍是 PyInstaller**。两者的 `--demo` 都落盘
 4 个串口会话 + 1 个 npz，并写出非空日志文件。产物是 **ad-hoc 签名、未公证的 arm64 应用**；
@@ -241,7 +241,7 @@ cd /Users/andylos/project/embeding_gui_tool
 
 * 全量 3932 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
 * `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在顶部横带的「绘图」页签，24 × 32 的矩阵在「热图」页签里按 10 Hz 刷新并可逐帧回放；npz 用 `np.load` 回读正常。
-* **冻结应用**（PyInstaller 6.22.3 / Python 3.14.7 / macOS arm64，0.3.4）：`--version`、`--open crc`（入口点插件）、
+* **冻结应用**（PyInstaller 6.22.3 / Python 3.14.7 / macOS arm64，0.4.0）：`--version`、`--open crc`（入口点插件）、
   `--demo`（四个工具 + 落盘 + 日志文件）三条冒烟全部通过，`EGT.app` 约 83 MB；Nuitka 4.4.2 A/B
   同样三条通过，产物约 92 MB、`--version` 冷启动约 0.16–0.18 s（但构建慢、最低 macOS 26.0），未切换。
   未签名/未公证、仅 arm64（见 [docs/packaging.md](docs/packaging.md)）。
