@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QByteArray, QSize, Qt
-from PyQt6.QtGui import QAction, QFont, QIcon
+from PyQt6.QtGui import QAction, QFont, QIcon, QKeySequence
 from PyQt6.QtWidgets import (
     QDockWidget,
     QLabel,
@@ -47,6 +47,16 @@ KEY_STATE = "shell.state"
 TOOLBOX_DOCK_ID = "shell.toolbox"
 TOOLBOX_LIST_NAME = "shell.toolbox_list"
 STATUS_TIMEOUT_MS = 5000
+
+#: Stable switch shortcuts for the built-in tools (Ctrl+1..5). Third-party
+#: tools get none: their order is not ours to promise.
+TOOL_SHORTCUTS = {
+    "serial": "Ctrl+1",
+    "ppk2": "Ctrl+2",
+    "plot": "Ctrl+3",
+    "heatmap": "Ctrl+4",
+    "crc": "Ctrl+5",
+}
 
 _AREA_MAP: dict[PaneArea, Qt.DockWidgetArea] = {
     PaneArea.LEFT: Qt.DockWidgetArea.LeftDockWidgetArea,
@@ -199,7 +209,11 @@ class MainWindow(QMainWindow):
             descriptor = module.descriptor
             item = QListWidgetItem(icon_source, descriptor.name)
             item.setData(Qt.ItemDataRole.UserRole, descriptor.id)
-            item.setToolTip(f"{descriptor.name}（{descriptor.id} {descriptor.version}）")
+            hint = TOOL_SHORTCUTS.get(descriptor.id)
+            item.setToolTip(
+                f"{descriptor.name}（{descriptor.id} {descriptor.version}）"
+                + (f" · {hint}" if hint else "")
+            )
             self._tool_list.addItem(item)
             self._toolbox_items[descriptor.id] = item
         self._tool_list.itemClicked.connect(self._on_toolbox_clicked)
@@ -220,6 +234,9 @@ class MainWindow(QMainWindow):
         for module in self._registry.all():
             descriptor = module.descriptor
             action = QAction(descriptor.name, self)
+            sequence = TOOL_SHORTCUTS.get(descriptor.id)
+            if sequence:
+                action.setShortcut(QKeySequence(sequence))
             action.setStatusTip(f"激活 {descriptor.name}（{descriptor.id}）")
             # Bind the id via a default argument: late-bound closures would all
             # fire for the last registered tool otherwise.

@@ -538,6 +538,17 @@ class TestLogPanel:
 
 
 class TestMenus:
+    def test_builtin_tools_have_stable_switch_shortcuts(self, make_window) -> None:
+        window = make_window(
+            FakeTool("serial", "串口工具"),
+            FakeTool("plot", "绘图工具"),
+            FakeTool("acme", "第三方工具"),
+        )
+        assert window._tool_actions["serial"].shortcut().toString() == "Ctrl+1"
+        assert window._tool_actions["plot"].shortcut().toString() == "Ctrl+3"
+        assert window._tool_actions["acme"].shortcut().isEmpty()
+        assert "Ctrl+3" in window._toolbox_items["plot"].toolTip()
+
     def test_menus_and_actions_exist(self, make_window) -> None:
         tool = FakeTool("alpha", "Alpha 工具")
         window = make_window(tool)
