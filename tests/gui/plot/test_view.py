@@ -87,6 +87,7 @@ class Harness:
     colour_requests: list[QColor] = field(default_factory=list)
     files: list[str | None] = field(default_factory=list)
     serials: list[tuple[str, int, str | None] | None] = field(default_factory=list)
+    images: list[str | None] = field(default_factory=list)
 
 
 def make_pane(
@@ -98,7 +99,7 @@ def make_pane(
     # the pane, so a picker that held the harness would make pane <-> harness a
     # cycle - garbage after the test, collected whenever, possibly mid-paint.
     colours, requests = harness.colours, harness.colour_requests
-    files, serials = harness.files, harness.serials
+    files, serials, images = harness.files, harness.serials, harness.images
 
     def colour_picker(initial: QColor) -> QColor | None:
         requests.append(initial)
@@ -110,6 +111,7 @@ def make_pane(
         color_picker=colour_picker,
         file_picker=lambda _parent: files.pop(0) if files else None,
         serial_picker=lambda *_args: serials.pop(0) if serials else None,
+        image_picker=lambda _parent: images.pop(0) if images else None,
     )
     harness.pane = pane
     qtbot.addWidget(pane)
@@ -889,6 +891,42 @@ class TestDisplayOptions:
         assert pane.chart.range_x() == (300.0, 800.0)
         pane.follow_check.setChecked(True)
         assert not pane.scrollbar.isEnabled()
+
+
+class TestSaveImage:
+    def test_the_chart_is_saved_as_png_and_the_path_is_reported(self, qtbot, tmp_path) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(20))
+        target = tmp_path / "chart"  # no suffix: the pane appends .png
+        harness.images.append(str(target))
+        click(qtbot, harness.pane.save_image_button)
+        saved = tmp_path / "chart.png"
+        assert saved.is_file()
+        assert saved.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+        assert "图片已保存" in harness.pane.notice_text
+        assert str(saved) in harness.pane.notice_text
+
+    def test_cancelling_the_chooser_writes_nothing(self, qtbot, tmp_path) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(20))
+        harness.images.append(None)
+        click(qtbot, harness.pane.save_image_button)
+        assert list(tmp_path.iterdir()) == []
+        assert harness.pane.notice_text == "" and harness.pane.error_text == ""
+
+    def test_a_failed_save_is_reported_and_writes_no_notice(self, qtbot, tmp_path) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(20))
+        harness.images.append(str(tmp_path / "missing" / "chart.png"))
+        click(qtbot, harness.pane.save_image_button)
+        assert "保存图片失败" in harness.pane.error_text
+        assert harness.pane.notice_text == ""
+
+    def test_the_button_waits_for_rows(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        assert not harness.pane.save_image_button.isEnabled()
+        harness.api.feed_text(sensor_lines(3))
+        assert harness.pane.save_image_button.isEnabled()
 
 
 # ---- errors -----------------------------------------------------------------------

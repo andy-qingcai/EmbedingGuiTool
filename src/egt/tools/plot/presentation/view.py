@@ -94,6 +94,7 @@ _NO_VALUE = (None, None, None)
 
 ColorPicker = Callable[[QColor], QColor | None]
 FilePicker = Callable[[QWidget], str | None]
+ImagePicker = Callable[[QWidget], str | None]
 #: ``(endpoint, baudrate, label)`` the serial picker returns, or ``None`` when cancelled.
 SerialRequest = tuple[str, int, str | None]
 SerialPicker = Callable[[QWidget, PlotApi, SettingsService], SerialRequest | None]
@@ -109,6 +110,14 @@ def default_file_picker(parent: QWidget) -> str | None:
     """The production file chooser (never used in tests)."""
     path, _chosen_filter = QFileDialog.getOpenFileName(
         parent, "打开数据文件", "", "数据文件 (*.csv *.txt *.log *.dat *.bin);;所有文件 (*)"
+    )
+    return path or None
+
+
+def default_image_picker(parent: QWidget) -> str | None:
+    """The production "save the chart" chooser (never used in tests)."""
+    path, _chosen_filter = QFileDialog.getSaveFileName(
+        parent, "保存曲线图片", "plot.png", "PNG 图片 (*.png)"
     )
     return path or None
 
@@ -148,6 +157,7 @@ class PlotPane(QWidget):
         color_picker: ColorPicker | None = None,
         file_picker: FilePicker | None = None,
         serial_picker: SerialPicker | None = None,
+        image_picker: ImagePicker | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -156,6 +166,7 @@ class PlotPane(QWidget):
         self._color_picker: ColorPicker = color_picker or default_color_picker
         self._file_picker: FilePicker = file_picker or default_file_picker
         self._serial_picker: SerialPicker = serial_picker or default_serial_picker
+        self._image_picker: ImagePicker = image_picker or default_image_picker
         self._store = SeriesStore(max_rows=max_rows)
         self._traces: dict[str, Trace] = {}
         self._swatches: dict[str, QPushButton] = {}
@@ -266,6 +277,11 @@ class PlotPane(QWidget):
         self.reset_button = QPushButton("复位缩放")
         self.reset_button.clicked.connect(self.chart.reset_zoom)
 
+        self.save_image_button = QPushButton("保存图片…")
+        self.save_image_button.setToolTip("把当前图表保存为 PNG（只含图表，不含右侧表格）")
+        self.save_image_button.setEnabled(False)
+        self.save_image_button.clicked.connect(self._on_save_image_clicked)
+
         self.zoom_out_button = QPushButton("缩小")
         self.zoom_out_button.setToolTip("缩小：可见范围放大到 125%（以中心为锚点）")
         self.zoom_out_button.clicked.connect(self._on_zoom_out_clicked)
@@ -350,6 +366,7 @@ class PlotPane(QWidget):
         view_buttons.addWidget(self.reset_button)
         view_buttons.addStretch(1)
         display_grid.addLayout(view_buttons, 2, 0, 1, 4)
+        display_grid.addWidget(self.save_image_button, 3, 0, 1, 4)
         display_grid.setColumnStretch(1, 1)
         display_grid.setColumnStretch(3, 1)
 
@@ -565,11 +582,9 @@ class PlotPane(QWidget):
                 f"{exc}（画面可能不完整，重新打开数据源可恢复）"
             )
             return
-        self.notice_label.setText(
+        self._show_notice(
             f"显示跟不上数据：丢弃了 {dropped} 个显示事件，曲线已按处理侧的数据重建"
         )
-        self.notice_label.show()
-        self._notice_timer.start()
 
     def rebuild(self) -> None:
         """Re-read the state and every row from the facade (first sync, after overflow)."""
@@ -660,6 +675,7 @@ class PlotPane(QWidget):
         if reset and self._store.row_count:
             self._store = SeriesStore(max_rows=self._store.max_rows)
             self.chart.set_store(self._store)
+            self.save_image_button.setEnabled(False)
             return True
         return reset
 
@@ -695,6 +711,7 @@ class PlotPane(QWidget):
     def _rows_changed(self) -> None:
         # Rows can arrive between two snapshots: the Clear button follows the copy.
         self.clear_button.setEnabled(self._store.end_index > 0)
+        self.save_image_button.setEnabled(self._store.end_index > 0)
         self._sync_scrollbar()
         if not self._paused:
             self.chart.refresh()
@@ -978,6 +995,11 @@ class PlotPane(QWidget):
 
     # ---- errors and notices ------------------------------------------------------------------
 
+    def _show_notice(self, text: str) -> None:
+        self.notice_label.setText(text)
+        self.notice_label.show()
+        self._notice_timer.start()
+
     def _show_error(self, text: str, *, from_snapshot: bool = False) -> None:
         self._error_from_snapshot = from_snapshot
         self.error_label.setText(text)
@@ -1016,6 +1038,19 @@ class PlotPane(QWidget):
 
     def _on_zoom_out_clicked(self) -> None:
         self.chart.zoom_x(1.25, 0.5)
+
+    def _on_save_image_clicked(self) -> None:
+        if not self.chart.has_data:
+            return
+        path = self._image_picker(self)
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        if not self.chart.grab().save(path, "PNG"):
+            self._show_error(f"保存图片失败：{path}")
+            return
+        self._show_notice(f"图片已保存：{path}")
 
     def _on_chart_follow_changed(self, following: bool) -> None:
         self.follow_check.blockSignals(True)
