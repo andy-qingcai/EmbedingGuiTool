@@ -102,18 +102,27 @@ class TestWiring:
         ids = {module.descriptor.id for module in services.registry.all()}
         assert HEATMAP_TOOL_ID in ids
 
-    def test_production_mode_wires_the_same_heatmap_tool(self, tmp_path: Path) -> None:
+    def test_production_mode_wires_the_same_heatmap_tool(self, tmp_path: Path, monkeypatch) -> None:
         # Builds the real backends; nothing is opened and no port is enumerated.
+        from serial.tools import list_ports as serial_ports
+
+        scanned: list[int] = []
+        monkeypatch.setattr(serial_ports, "comports", lambda: scanned.append(1) or [])
         services = build_services(mock=False, workspace_dir=tmp_path, config_dir=tmp_path / "cfg")
         try:
             assert isinstance(services.heatmap_api, HeatmapApi)
             assert services.heatmap_api.snapshot().sources == ()
+            assert scanned == []  # building the graph enumerates nothing
         finally:
             services.shutdown()
 
     def test_nothing_is_read_before_a_source_is_attached(self, services: AppServices) -> None:
         open_session(services, SENSOR)
-        assert wait_until(lambda: services.serial_api.sessions()[0].stats.rx_bytes > 0)
+        assert wait_until(
+            lambda: (
+                bool(sessions := services.serial_api.sessions()) and sessions[0].stats.rx_bytes > 0
+            )
+        )
         assert services.heatmap_api.snapshot().total == 0
 
     def test_the_attachable_sessions_are_the_open_ones(self, services: AppServices) -> None:

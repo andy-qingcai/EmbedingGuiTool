@@ -267,8 +267,9 @@ def start_heatmap_demo(window, services: AppServices) -> bool:
     try:
         services.heatmap_api.set_spec(DEMO_MATRIX_SPEC)
         source_id = services.heatmap_api.open_serial(DEMO_MATRIX_ENDPOINT, label="热图阵列（模拟）")
-    except Exception:  # noqa: BLE001 - a demo step is never fatal
+    except Exception as exc:  # noqa: BLE001 - a demo step is never fatal
         _LOG.exception("热图演示：打开模拟矩阵设备失败")
+        window.report_error("热图演示：打开模拟矩阵设备失败（详见日志）", str(exc))
         return False
     return source_id is not None
 

@@ -85,12 +85,23 @@ def test_mock_mode_lists_only_virtual_ports(services: AppServices) -> None:
     }
 
 
-def test_production_mode_also_offers_virtual_ports(tmp_path: Path) -> None:
-    """Without hardware the user can still try the tool: virtual endpoints stay listed."""
+def test_production_mode_also_offers_virtual_ports(tmp_path: Path, monkeypatch) -> None:
+    """Without hardware the user can still try the tool: virtual endpoints stay listed.
+
+    The hardware scan runs through the composite scanner, so it is stubbed:
+    tests never enumerate the host's real ports (AGENTS "测试纪律").
+    """
+    from serial.tools import list_ports as serial_ports
+
+    scanned: list[int] = []
+    monkeypatch.setattr(serial_ports, "comports", lambda: scanned.append(1) or [])
     services = build_services(mock=False, workspace_dir=tmp_path, config_dir=tmp_path / "config")
-    ports = services.serial_api.list_ports()
-    assert "sim://sensor" in {port.device for port in ports}
-    services.shutdown()
+    try:
+        ports = services.serial_api.list_ports()
+        assert scanned == [1]  # the hardware scanner ran, through the stub
+        assert "sim://sensor" in {port.device for port in ports}
+    finally:
+        services.shutdown()
 
 
 def test_registry_holds_the_builtin_and_the_discovered_tool(services: AppServices) -> None:

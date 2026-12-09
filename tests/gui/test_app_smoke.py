@@ -31,6 +31,7 @@ from egt.app.demo import (
     start_plot_demo,
     start_power_demo,
 )
+from egt.tools.heatmap.application.ports import SourceError
 from egt.tools.heatmap.presentation.view import HeatmapPane
 from egt.tools.plot.presentation.view import PlotPane
 from egt.tools.ppk2.presentation.view import Ppk2ToolPane
@@ -353,6 +354,32 @@ def test_heatmap_demo_opens_no_port_when_the_tool_fails_to_show(
         services.shutdown()
 
 
+def test_a_heatmap_demo_that_cannot_open_the_device_is_reported(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    # The log is not enough: a step the user will see missing must say so in
+    # the workbench (the status bar / log panel).
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    window = services.create_main_window()
+    qtbot.addWidget(window)
+    window.show()
+    reported: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        window, "report_error", lambda message, detail="": reported.append((message, detail))
+    )
+
+    def refuse(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise SourceError("串口打不开")
+
+    monkeypatch.setattr(services.heatmap_api, "open_serial", refuse)
+    try:
+        assert start_heatmap_demo(window, services) is False
+        assert reported == [("热图演示：打开模拟矩阵设备失败（详见日志）", "串口打不开")]
+    finally:
+        window.shutdown_tools()
+        services.shutdown()
+
+
 def test_the_whole_demo_fits_a_laptop_screen(qtbot, tmp_path: Path) -> None:
     """The heatmap must not add a second strip to the top of the window.
 
@@ -371,9 +398,9 @@ def test_the_whole_demo_fits_a_laptop_screen(qtbot, tmp_path: Path) -> None:
         open_demo_sessions(window, services, settle_ms=0)
         assert start_plot_demo(window, services) is True
         assert start_heatmap_demo(window, services) is True
-        for _ in range(20):  # let the docks settle their minimum sizes
-            QApplication.processEvents()
-        assert window.minimumSizeHint().height() <= 900
+        # The docks settle their minimum sizes as the layout runs; the assertion
+        # is the condition itself (a second strip would never come under 900).
+        qtbot.waitUntil(lambda: window.minimumSizeHint().height() <= 900, timeout=3000)
         plot_dock = window.findChild(QDockWidget, "plot.main")
         heat_dock = window.findChild(QDockWidget, "heatmap.main")
         assert plot_dock is not None and heat_dock is not None
@@ -520,7 +547,6 @@ def test_quit_is_routed_through_the_window_close(qtbot, tmp_path: Path) -> None:
     closes the window instead of ending the loop behind the tools' back.
     """
     from PyQt6.QtCore import QEvent
-    from PyQt6.QtWidgets import QApplication
 
     services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
     window = services.create_main_window()
