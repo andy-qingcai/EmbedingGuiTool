@@ -17,3 +17,22 @@ def service_closed() -> str:
 
 def load_failed(path: str, detail: str) -> str:
     return f"读取 {path} 失败：{detail}"
+
+
+def baseline_needs_current() -> str:
+    return "请先加载当前固件，再选择基线"
+
+
+def baseline_path_required() -> str:
+    return "请选择基线文件"
+
+
+def baseline_kind_mismatch(current: str, baseline: str) -> str:
+    return (
+        f"基线文件类型与当前固件不一致：当前是 {current}，基线看起来是 {baseline}；"
+        "请选择同一类型的文件"
+    )
+
+
+def compare_failed(path: str, detail: str) -> str:
+    return f"对比基线 {path} 失败：{detail}"

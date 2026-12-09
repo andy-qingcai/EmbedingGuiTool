@@ -210,3 +210,146 @@ class TestService:
         second = wait_done(service)
         assert second.error is None
         assert second.elf is not None
+
+
+class TestComparison:
+    def _load_current(self, service: FirmwareService, reader: FakeReader) -> None:
+        reader.files["new.elf"] = build_elf(text_size=0x40)
+        service.load_elf("new.elf")
+        snapshot = wait_done(service)
+        assert snapshot.error is None
+        assert snapshot.elf is not None
+
+    def test_compare_publishes_the_baseline_and_the_diff(self) -> None:
+        service, reader = make_service()
+        self._load_current(service, reader)
+        reader.files["old.elf"] = build_elf(text_size=0x20)
+        listener = RecordingListener()
+        service.subscribe(listener)
+
+        service.compare("old.elf")
+        snapshot = wait_done(service)
+
+        assert snapshot.error is None
+        assert snapshot.baseline_path == "old.elf"
+        assert snapshot.baseline_kind == "elf"
+        assert snapshot.baseline_elf is not None
+        assert snapshot.baseline_map is None
+        assert snapshot.diff is not None
+        assert snapshot.diff.kind == "elf"
+        assert snapshot.diff.summary.current_path == "new.elf"
+        assert snapshot.diff.summary.baseline_path == "old.elf"
+        assert snapshot.diff.summary.totals
+        assert snapshot.pending_baseline is False
+        assert any(item.pending_baseline and item.loading for item in listener.snapshots)
+        assert listener.snapshots[-1].diff is not None
+        assert reader.reads == ["new.elf", "old.elf"]
+
+    def test_compare_without_a_current_report_is_refused_synchronously(self) -> None:
+        service, reader = make_service()
+        reader.files["old.elf"] = build_elf()
+        with pytest.raises(FirmwareRequestError, match="先加载当前固件"):
+            service.compare("old.elf")
+        assert reader.reads == []
+        assert service.snapshot().loading is False
+
+    def test_empty_and_non_text_baseline_paths_are_refused(self) -> None:
+        service, _reader = make_service()
+        with pytest.raises(FirmwareRequestError, match="字符串"):
+            service.compare(42)  # type: ignore[arg-type]
+        with pytest.raises(FirmwareRequestError, match="基线"):
+            service.compare("   ")
+
+    def test_a_baseline_of_the_other_kind_is_refused_in_chinese(self) -> None:
+        service, reader = make_service()
+        self._load_current(service, reader)
+        reader.files["old.map"] = MAP_TEXT
+        service.compare("old.map")
+        snapshot = wait_done(service)
+        assert snapshot.error is not None
+        assert "不一致" in snapshot.error
+        assert "MAP" in snapshot.error
+        assert snapshot.baseline_path is None
+        assert snapshot.diff is None
+        assert snapshot.elf is not None  # the current report is untouched
+
+    def test_an_elf_baseline_for_a_current_map_is_refused(self) -> None:
+        service, reader = make_service()
+        reader.files["new.map"] = MAP_TEXT
+        service.load_map("new.map")
+        assert wait_done(service).map is not None
+        reader.files["old.elf"] = build_elf()
+        service.compare("old.elf")
+        snapshot = wait_done(service)
+        assert snapshot.error is not None
+        assert "不一致" in snapshot.error
+        assert "ELF" in snapshot.error
+
+    def test_a_missing_or_oversized_baseline_is_reported_verbatim(self) -> None:
+        service, reader = make_service()
+        self._load_current(service, reader)
+        reader.failures["missing.elf"] = FileReadError("文件不存在：missing.elf")
+        service.compare("missing.elf")
+        assert wait_done(service).error == "文件不存在：missing.elf"
+
+        reader.failures["huge.elf"] = FileReadError(
+            "文件过大：huge.elf（70000000 字节，上限 67108864 字节）"
+        )
+        service.compare("huge.elf")
+        assert "文件过大" in (wait_done(service).error or "")
+        assert service.snapshot().loading is False
+
+    def test_a_failed_comparison_keeps_the_previous_baseline_and_diff(self) -> None:
+        service, reader = make_service()
+        self._load_current(service, reader)
+        reader.files["old.elf"] = build_elf(text_size=0x20)
+        service.compare("old.elf")
+        first = wait_done(service)
+        old_diff = first.diff
+        assert old_diff is not None
+
+        reader.failures["broken.elf"] = FileReadError("文件不存在：broken.elf")
+        service.compare("broken.elf")
+        second = wait_done(service)
+        assert second.error == "文件不存在：broken.elf"
+        assert second.baseline_path == "old.elf"
+        assert second.diff is old_diff
+
+    def test_a_new_current_report_drops_the_old_comparison(self) -> None:
+        service, reader = make_service()
+        self._load_current(service, reader)
+        reader.files["old.elf"] = build_elf(text_size=0x20)
+        service.compare("old.elf")
+        assert wait_done(service).diff is not None
+
+        reader.files["newer.elf"] = build_elf(text_size=0x80)
+        service.load_elf("newer.elf")
+        snapshot = wait_done(service)
+        assert snapshot.source_path == "newer.elf"
+        assert snapshot.baseline_path is None
+        assert snapshot.baseline_elf is None
+        assert snapshot.diff is None
+
+    def test_clear_baseline_drops_the_comparison(self) -> None:
+        service, reader = make_service()
+        self._load_current(service, reader)
+        reader.files["old.elf"] = build_elf(text_size=0x20)
+        service.compare("old.elf")
+        assert wait_done(service).baseline_path == "old.elf"
+
+        service.clear_baseline()
+        wait_until(lambda: service.snapshot().baseline_path is None)
+        snapshot = service.snapshot()
+        assert snapshot.baseline_elf is None
+        assert snapshot.baseline_map is None
+        assert snapshot.diff is None
+        assert snapshot.elf is not None
+        assert snapshot.loading is False
+
+    def test_compare_and_clear_after_shutdown_are_refused(self) -> None:
+        service, _reader = make_service()
+        service.shutdown(2.0)
+        with pytest.raises(RuntimeError, match="已关闭"):
+            service.compare("old.elf")
+        with pytest.raises(RuntimeError, match="已关闭"):
+            service.clear_baseline()
