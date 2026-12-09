@@ -1,7 +1,7 @@
 # EGT — Embedded GUI Toolbench
 
 > 跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）：一个**工具无关**的工作台外壳 + N 个工具。
-> 当前版本 **0.3.2**（0.1.0 的三个工具 + **绘图** + **热图**；0.3.1 把输入层归一化成一份共享内核，0.3.2 加冻结打包）。
+> 当前版本 **0.3.3**（0.1.0 的三个工具 + **绘图** + **热图**；0.3.1 输入层归一化，0.3.2 冻结打包，0.3.3 文件日志 / 插件收集 / CI 矩阵 / Nuitka A/B）。
 >
 > **先读这一行**：原型只在 macOS arm64 上验证过；**PPK2、真实串口、绘图与热图的真实数据源都没有上过真机**
 > （详见 [已验证 / 未验证](#已验证--未验证)）。
@@ -52,11 +52,19 @@ python3 -m venv .venv
 .venv/bin/pip install -e ".[packaging]"      # PyInstaller，只用于构建，不是运行时依赖
 .venv/bin/python scripts/build_binary.py     # macOS: dist/EGT.app + dist/EGT/
 .venv/bin/python scripts/smoke_binary.py     # 版本 / crc 插件 / --demo，offscreen + mock
+
+# A/B 备选：Nuitka 真编译（慢，需 C 编译器）
+.venv/bin/pip install -e ".[packaging-nuitka]"
+.venv/bin/python scripts/build_binary_nuitka.py
+.venv/bin/python scripts/smoke_binary.py --backend nuitka
 ```
 
-macOS arm64 实测：`EGT.app` 约 83 MB，`--version` 冷启动约 0.24 s，`--demo` 落盘 4 个串口会话 +
-1 个 npz。产物是 **ad-hoc 签名、未公证的 arm64 应用**；换机器首次打开、签名/公证、Windows/Linux
-构建与外部插件打包的限制见 [docs/packaging.md](docs/packaging.md)。
+macOS arm64 实测：PyInstaller `EGT.app` 约 83 MB、`--version` 冷启动约 0.24–0.35 s；Nuitka A/B
+（真编译）约 92 MB、`--version` 冷启动约 0.16–0.18 s，但构建约 5–6 分钟、最低 macOS 被钉在构建机 SDK，
+因此**默认仍是 PyInstaller**。两者的 `--demo` 都落盘
+4 个串口会话 + 1 个 npz，并写出非空日志文件。产物是 **ad-hoc 签名、未公证的 arm64 应用**；
+签名/公证、Windows/Linux 构建、外部插件收集（构建时已安装的 `egt.tools` entry point 自动进包）
+与 CI 矩阵（已准备、未在 GitHub 上执行）见 [docs/packaging.md](docs/packaging.md)。
 
 ### 经冒烟验证的启动命令
 
@@ -85,7 +93,7 @@ macOS arm64 实测：`EGT.app` 约 83 MB，`--version` 冷启动约 0.24 s，`--
 | `--demo` | `EGT_DEMO=1` | 启动后自动演示（隐含 `--mock`） |
 | `--open serial,crc,ppk2,plot` | `EGT_OPEN=serial,crc,ppk2,plot` | 启动时激活的工具 id；未知 id 只记一条错误，不影响其它工具 |
 | `--workspace DIR` | `EGT_WORKSPACE=DIR` | 数据落盘目录。默认：可写的当前目录，否则 `~/egt_workspace` |
-| `--log-level debug\|info\|warning\|error` | `EGT_LOG_LEVEL=…` | 日志级别（默认 info），写 stderr。正常运行不产生应用日志 |
+| `--log-level debug\|info\|warning\|error` | `EGT_LOG_LEVEL=…` | 日志级别（默认 info），同时写 stderr 与 `<用户数据目录>/logs/egt.log`（`EGT_LOG_DIR` 可覆盖）；启动时记录一行 |
 | —— | `EGT_CONFIG_DIR=DIR` | 设置文件所在目录。默认是各平台标准的用户配置目录下的 `EGT`；做演示或跑测试时设成临时目录，免得动到真实设置 |
 | —— | `EGT_EXIT_AFTER_MS=N` | 测试钩子：N 毫秒后自动退出 |
 | —— | `QT_QPA_PLATFORM=offscreen` | Qt 自带：不开窗口运行，用于自动化与截图 |
@@ -101,6 +109,7 @@ macOS arm64 实测：`EGT.app` 约 83 MB，`--version` 冷启动约 0.24 s，`--
 | PPK2 每次测量 | `<workspace>/sessions/ppk2_<YYYYmmdd_HHMMSS>/cap_<时间戳>_<6位hex>.npz`，键为 `meta` / `current_ua`(float32) / `logic`(uint8)，**与 `ppk2_mcp` 的 npz 互通** |
 | PPK2 未完结的采集 | 同目录下的 `cap_….ppk2spool` 中转文件（测量进行中一直写入；npz 没能写出时保留）。样本还在——定长记录，格式见 [docs/ppk2-infrastructure.md](docs/ppk2-infrastructure.md)——但原型没有提供恢复命令 |
 | 设置 | `<配置目录>/settings.json` |
+| 日志 | `<用户数据目录>/logs/egt.log`（5 MB × 3 滚动；`EGT_LOG_DIR` 可覆盖；终端同时输出）。macOS 为 `~/Library/Application Support/EGT/logs/egt.log`，Windows 为 `%LOCALAPPDATA%\EGT\logs\egt.log`，Linux 为 `~/.local/share/egt/logs/egt.log` |
 | 绘图 | 自己不落盘。它经串口服务打开的会话落在上面的 `serial_*` 里（默认落盘）；之后可以把那个 `.log` 当文件打开再画一次 |
 | 热图 | 自己不落盘。它经串口服务打开的会话（包括演示里的 `sim://matrix`）落在上面的 `serial_*` 里（默认落盘）；「选已有会话」只是旁听，不开也不关端口 |
 
@@ -203,27 +212,30 @@ src/egt/
 
 ```bash
 cd /Users/andylos/project/embeding_gui_tool
-.venv/bin/python -m pytest -q                     # 全量：2892 条，全部离线
+.venv/bin/python -m pytest -q                     # 全量：2901 条，全部离线
 .venv/bin/python -m pytest tests/architecture -q  # 可执行的分层规则、Python 3.10 语法、文档里的测试引用（148 条）
 .venv/bin/ruff check src tests scripts            # 必须 0 error
 .venv/bin/python scripts/probe_device.py          # 串口自检：本机 5 PASS / 1 SKIP，退出码 0
 .venv/bin/python scripts/probe_ppk2.py            # PPK2 自检：本机 2 PASS / 1 SKIP，退出码 0
 ```
 
-测试全部离线可跑，Qt 走 `offscreen`，**绝不打开真实串口**。按层级：架构 148 / 单元 1785 /
-集成 108 / 界面 851。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
+测试全部离线可跑，Qt 走 `offscreen`，**绝不打开真实串口**。按层级：架构 148 / 单元 1790 /
+集成 112 / 界面 851。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
 退出码为 0；它们**默认不打开任何真实端口**（`tests/integration/test_probe_scripts.py`）——真机检查要你自己点名：
 `--port 端口`，或（仅 PPK2 脚本）`--discover` 探测全部候选口。
 
 ## 已验证 / 未验证
 
-**已验证（2026-12-09，macOS arm64，Python 3.14.7）**
+**已验证（2026-12-10，macOS arm64，Python 3.14.7）**
 
-* 全量 2892 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
+* 全量 2901 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
 * `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在顶部横带的「绘图」页签，24 × 32 的矩阵在「热图」页签里按 10 Hz 刷新并可逐帧回放；npz 用 `np.load` 回读正常。
 * **冻结应用**（PyInstaller 6.22.3 / Python 3.14.7 / macOS arm64）：`--version`、`--open crc`（入口点插件）、
-  `--demo`（四个工具 + 落盘）三条冒烟全部通过，`EGT.app` 约 83 MB；未签名/未公证、仅 arm64
-  （见 [docs/packaging.md](docs/packaging.md)）。
+  `--demo`（四个工具 + 落盘 + 日志文件）三条冒烟全部通过，`EGT.app` 约 83 MB；Nuitka 4.4.2 A/B
+  同样三条通过，产物约 92 MB、`--version` 冷启动约 0.16–0.18 s（但构建慢、最低 macOS 26.0），未切换。
+  未签名/未公证、仅 arm64（见 [docs/packaging.md](docs/packaging.md)）。
+* **文件日志**：真实入口子进程与冻结 `--demo` 都写出非空 `egt.log`；轮转 5 MB × 3，不可写目录
+  不阻止启动（`tests/unit/shared/test_logging_setup.py`、`tests/gui/test_app_smoke.py`）。
 * 绘图工具经三个只读的独立评审，评审清单逐条复核并修复；每个修复都有让撤回它就变红的测试，
 并用变异验证（见 [CHANGELOG](CHANGELOG.md) 0.2.0）。
 * 文档里的每一条测试引用都对着测试树解析过，没有指向不存在的用例或类

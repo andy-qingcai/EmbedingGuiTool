@@ -44,9 +44,10 @@ cd /Users/andylos/project/embeding_gui_tool
 .venv/bin/python -m pytest tests/architecture -q       # 只跑分层规则
 .venv/bin/ruff check src tests scripts                 # 必须 0 error
 .venv/bin/python -m egt                                # 启动工作台（真实串口 + 真实 PPK2）
-.venv/bin/python -m egt --demo                         # 无硬件演示：自动打开三个模拟串口会话 + 一段模拟功耗测量 + 传感器会话的三条曲线（隐含 mock）
+.venv/bin/python -m egt --demo                         # 无硬件演示：自动打开四个模拟串口会话 + 模拟功耗测量 + 传感器会话三条曲线 + 热图矩阵回放（隐含 mock）
 EGT_MOCK=1 .venv/bin/python -m egt                     # 无硬件，只使用模拟后端（不自动打开会话）
 .venv/bin/python scripts/build_binary.py               # 冻结打包（PyInstaller，可选 extra：[packaging]）
+.venv/bin/python scripts/build_binary_nuitka.py         # A/B：Nuitka 真编译（可选 extra：[packaging-nuitka]）
 .venv/bin/python scripts/smoke_binary.py                # 冻结产物冒烟：offscreen + mock，不碰真实端口
 .venv/bin/python scripts/probe_device.py               # 串口环境自检（PASS/SKIP/FAIL/WARN），默认不打开任何真实端口
 .venv/bin/python scripts/probe_ppk2.py                 # PPK2 自检，同上

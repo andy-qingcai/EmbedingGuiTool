@@ -3,6 +3,41 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。每一条都写清"做了什么"与"为什么"。
 
+## [0.3.3] - 2026-12-10
+
+打包的四项收尾：Nuitka A/B、CI 构建矩阵、文件日志、外部插件打包策略。
+
+### 新增
+
+- **文件日志**：`setup_logging` 除 stderr 外写 `<用户数据目录>/logs/egt.log`（5 MB × 3 轮转；
+  `EGT_LOG_DIR` 可覆盖；不可写目录只告警、不阻止启动）。CLI 启动时记一行版本与后端模式。
+  Finder 启动的 `.app` 也能回溯，冻结冒烟会检查日志文件非空。
+- **外部插件收集**：`packaging/plugin_discovery.py` 枚举构建时已安装的全部 `egt.tools`
+  entry point；PyInstaller spec 复制每个 distribution 的元数据并把模块加为隐藏导入，Nuitka
+  构建同样加 `--include-distribution-metadata` / `--include-module`。运行期不能安装插件；
+  构建前 `pip install` 过的第三方插件会随包发布。
+- **Nuitka A/B**：`scripts/build_binary_nuitka.py` + `[packaging-nuitka]` extra；同一 entry、
+  同一三条冒烟（`--version`、`--open crc`、`--demo`）。macOS arm64 / Python 3.14.7 实测：
+  PyInstaller 83 MB / 0.24–0.35 s；Nuitka 92 MB / 0.16–0.18 s（`--version`），但构建约 5–6 分钟、
+  最低 macOS 被钉在构建机 SDK（26.0）——**默认仍用 PyInstaller**，Nuitka 保留为可选。
+- **窗口化冻结健壮性**：Windows `console=False` 的构建里 `sys.stdout` / `sys.stderr` 是
+  `None`，冻结入口把它们指向空设备（`--version` 与启动错误路径不再因写控制台而失败）。
+  `--open` 成功激活后写一条 INFO `已激活工具 <id>`；冻结冒烟在日志文件里验证入口点插件，
+  不依赖控制台文本。
+- **CI 构建矩阵**：`.github/workflows/ci.yml`：ubuntu（Python 3.10、3.12）、Windows、macOS-14
+  跑 ruff + 全量 pytest；同三平台构建冻结产物并跑冒烟、上传 artifact。仓库暂无 remote，
+  **该工作流已准备但未在 GitHub 上执行**。
+
+### 验证
+
+- 全量 2901 条测试通过（pytest 退出码 0），ruff 0。
+- PyInstaller 与 Nuitka 两条冻结产物都通过 `--version` / `--open crc` / `--demo`（4 组串口
+  日志 + 1 个 npz + 非空日志文件）。
+- 窗口化构建（Windows `console=False`）没有 stdout/stderr：冻结入口把它们指向空设备，
+  冒烟对 `--version` 接受空输出（只看退出码），对 `--open crc` 改看日志文件里的
+  `已激活工具 crc`（CLI 成功激活后新增的 INFO 行）——CI 的 Windows 打包任务因此不靠控制台文本。
+- 文件日志测试覆盖写入、轮转、不可写路径与 `EGT_LOG_DIR`；CLI 单元测试被隔离到临时日志目录。
+
 ## [0.3.2] - 2026-12-10
 
 冻结打包：把 EGT 构建成可分发的应用（[docs/packaging.md](docs/packaging.md)）。
@@ -25,7 +60,7 @@
 
 - macOS arm64 / Python 3.14.7 / PyInstaller 6.22.3：`--version` 退出码 0（冷启动约 0.23 s）；
   `--open crc` 退出码 0；`--demo` 退出码 0，4 组串口日志 + 1 个 npz；`EGT.app` 约 83 MB。
-- 全量 2892 条测试通过（pytest 退出码 0），ruff 0。
+- 全量 2892 条测试通过（0.3.2）（pytest 退出码 0），ruff 0。
 
 ### 已知限制
 

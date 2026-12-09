@@ -180,6 +180,11 @@
   其数值计入 `undrawn_values`，快照的 `error` 报一次。
 * **绘图适配器开会话用 `capture=True`**：这个会话是串口工具的会话，"采样数据一律落盘"不因是谁发起的
   打开而例外；`CaptureError` 翻成 `SourceError`，此时没有会话可关。
+* **`--log-level debug` 对 `egt.*` 日志不生效**：主窗口构造时 `LogPanel.set_log_level(logging.INFO)`
+  把 `egt` 命名空间 logger 固定在 INFO，CLI 的 DEBUG 级别只影响非 `egt` logger（根 logger 级别
+  本身已设对，但子 logger 先把它挡住了）。应用内要看 DEBUG 用「视图 → 调试日志」。因此冻结冒烟
+  不依赖 DEBUG 行：`--open` 成功激活会写一条 INFO `已激活工具 <id>`，窗口化构建也能在日志文件里
+  验证入口点插件。
 
 ## 6. 环境
 
