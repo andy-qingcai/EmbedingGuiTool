@@ -168,6 +168,23 @@ class TestIdleWorker:
         assert snapshot.sources == ()
         assert snapshot.spec == FrameSpec()
 
+    def test_a_pulled_snapshot_answers_the_state_right_now(self) -> None:
+        # Growth alone is no snapshot event (the stats are throttled): a pull
+        # must not answer the last published state, which may be a quarter second old.
+        env = make_env()
+        env.claim("s1")
+        env.runtime.post_set_spec(SPEC_PLAIN)
+        snapshot_where(env, lambda s: s.spec == SPEC_PLAIN)
+        env.deliver("s1", plain(1))
+        snapshot_where(env, lambda s: s.total == 1)  # published: the throttle clock starts
+        env.deliver("s1", plain(2))  # a second later the same instant: no stats event for 250 ms
+        wait_until(lambda: env.runtime.read_frame(1)[0] is not None)
+        published = len(env.listener.snapshots()) + len(env.listener.stats_events())
+        snapshot = env.runtime.snapshot()
+        assert (snapshot.total, snapshot.retained, snapshot.first_index) == (2, 2, 0)
+        # Pulling publishes nothing.
+        assert len(env.listener.snapshots()) + len(env.listener.stats_events()) == published
+
     def test_stop_ends_the_thread(self) -> None:
         env = make_env()
         assert env.runtime.stop(2.0) is True
@@ -230,6 +247,44 @@ class TestIngest:
         assert env.read_cells(1)[1] == [2.0, 0.0, 0.0, 0.0]
         assert env.read_cells(2)[0].after_gap is True  # right behind the hole
         assert env.read_cells(3)[0].after_gap is False
+
+    def test_chunks_dropped_one_call_after_the_other_are_one_hole(self) -> None:
+        # The serial adapter delivers record by record: a burst of chunks that
+        # do not fit arrives as many calls, and it is still one hole in the stream.
+        env = make_env(ingest_capacity=2)
+        env.claim("s1")
+        release = park_the_worker(env)
+        env.runtime.post_set_spec(SPEC_PLAIN)
+        for value in (1, 2, 3, 4, 5):
+            env.deliver("s1", plain(value))
+        release.set()
+        snapshot_where(env, lambda s: s.total == 2)
+        snapshot = env.current_snapshot()
+        assert (snapshot.dropped_chunks, snapshot.gaps) == (3, 1)
+        for value in (6, 7):
+            env.deliver("s1", plain(value))
+        snapshot_where(env, lambda s: s.total == 4)
+        assert env.read_cells(2)[0].after_gap is True  # the hole is where the drops were
+        assert env.read_cells(3)[0].after_gap is False
+
+    def test_drops_with_chunks_in_between_are_two_holes(self) -> None:
+        env = make_env(ingest_capacity=1)
+        env.claim("s1")
+        env.runtime.post_set_spec(SPEC_PLAIN)
+        release = park_the_worker(env)
+        env.deliver("s1", plain(1))  # fits
+        env.deliver("s1", plain(2))  # dropped: the queue holds one chunk
+        release.set()
+        env.drained()
+        release = park_the_worker(env)
+        env.deliver("s1", plain(3))  # fits again: behind the first hole
+        env.deliver("s1", plain(4))  # dropped
+        release.set()
+        snapshot_where(env, lambda s: s.total == 2)
+        snapshot = env.current_snapshot()
+        assert (snapshot.dropped_chunks, snapshot.gaps) == (2, 2)
+        assert env.read_cells(0)[0].after_gap is False
+        assert env.read_cells(1)[0].after_gap is True
 
     def test_the_dropped_chunk_count_survives_set_spec_and_detach(self) -> None:
         env = make_env(ingest_capacity=2)

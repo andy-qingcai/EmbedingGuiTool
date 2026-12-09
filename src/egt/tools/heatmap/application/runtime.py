@@ -256,9 +256,16 @@ class HeatmapRuntime:
             self._cond.notify_all()
 
     def snapshot(self) -> HeatmapSnapshot:
-        """The latest published snapshot (O(1)); ``revision=0`` before anything happened."""
+        """The state right now, built under the lock (O(1)).
+
+        ``revision`` is ``0`` before anything was published. This is not the
+        last *published* snapshot: frame growth alone is no event (the stats
+        are throttled), and a caller that lines its frame indices up with what
+        the history holds must not get a state a quarter of a second old.
+        Pulling publishes nothing - the revision is the one of the last event.
+        """
         with self._cond:
-            return self._snapshot
+            return self._build_snapshot_locked(publish=False)
 
     def read_frame(self, index: int) -> tuple[StoredFrame, FrameLayout] | tuple[None, None]:
         """Take frame ``index`` out of the store, together with the layout that split it.
@@ -364,7 +371,14 @@ class HeatmapRuntime:
                 self._pending.append(_Chunks(tuple(fitted)))
             if dropped:
                 # The drop marker keeps its queue position: the stream has its hole there.
-                self._pending.append(_Dropped(dropped, current))
+                # Drops that follow each other with nothing queued in between are one
+                # hole, whether they came in one call (a batch) or one call each (the
+                # serial adapter delivers record by record).
+                last = self._pending[-1] if self._pending else None
+                if isinstance(last, _Dropped) and last.source_id == current:
+                    self._pending[-1] = _Dropped(last.count + dropped, current)
+                else:
+                    self._pending.append(_Dropped(dropped, current))
             if fitted or dropped:
                 self._cond.notify_all()
 
@@ -761,11 +775,13 @@ class HeatmapRuntime:
             self._sources,
         )
 
-    def _build_snapshot_locked(self) -> HeatmapSnapshot:
+    def _build_snapshot_locked(self, *, publish: bool = True) -> HeatmapSnapshot:
+        """Build the snapshot; ``publish`` makes it the current revision's published state."""
         store = self._pipeline.store
         stats = self._pipeline.stats
         latest = store.latest
-        self._revision += 1
+        if publish:
+            self._revision += 1
         self._snapshot = HeatmapSnapshot(
             revision=self._revision,
             source=self._source_info,
