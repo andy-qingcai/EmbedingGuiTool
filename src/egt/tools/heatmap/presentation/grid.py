@@ -199,7 +199,8 @@ class HeatGridView(QWidget):
         return QSize(520, 380)
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(280, 220)
+        # A strip: 120 px is a 24-row picture at 4 px a cell (32 rows: 3 px).
+        return QSize(280, 120)
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
         del event

@@ -47,7 +47,7 @@ class TestActivation:
         assert descriptor.name == "热图"
         assert "矩阵" in descriptor.description
 
-    def test_activate_docks_one_pane_as_a_top_strip_of_its_own(self) -> None:
+    def test_activate_docks_one_pane_as_a_tab_of_the_top_strip(self) -> None:
         host = FakeToolHost()
         module = activate(FakeHeatmapApi(), host)
         assert host.has_pane(PANE_ID)
@@ -55,8 +55,11 @@ class TestActivation:
         assert spec.pane_id == PANE_ID
         assert spec.title == PANE_TITLE
         assert spec.area is PaneArea.TOP
-        # a strip across the top, split off from the plot's: both stay visible
-        assert spec.placement is PanePlacement.SPLIT
+        # A tab of the plot's strip, not a strip of its own: two strips made
+        # the demo need 1074 px of window height, one needs 917
+        # (``tests/gui/test_app_smoke.py::test_the_whole_demo_fits_a_laptop_screen``
+        # pins the arrangement in the real workbench).
+        assert spec.placement is PanePlacement.TAB
         assert isinstance(spec.widget, HeatmapPane)
         assert module.pane is spec.widget
 

@@ -34,11 +34,13 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSlider,
     QSpinBox,
     QTabWidget,
@@ -143,6 +145,22 @@ def describe_layout(layout: FrameLayout) -> str:
 
 def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _scrollable(page: QWidget) -> QScrollArea:
+    """A side page that scrolls instead of growing the pane.
+
+    The pane docks as a strip whose height is the user's. A page that asked
+    for its whole content would push the window past small screens: with three
+    plain pages the pane's minimum was 362 px, 120 of them for the frame
+    format page alone (``test_the_pane_stays_a_strip_whatever_page_is_shown``).
+    """
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    area.setWidget(page)
+    return area
 
 
 class HeatmapPane(QWidget):
@@ -272,28 +290,31 @@ class HeatmapPane(QWidget):
         for name, label in COLORMAPS.items():
             self.colormap_combo.addItem(label, name)
         self.colormap_combo.currentIndexChanged.connect(self._on_colormap_changed)
-        display_grid.addWidget(self.colormap_combo, 0, 1)
+        display_grid.addWidget(self.colormap_combo, 0, 1, 1, 3)
 
         self.auto_range_check = QCheckBox("自动量程（按当前帧）")
         self.auto_range_check.setChecked(True)
         self.auto_range_check.toggled.connect(self._on_range_option_changed)
-        display_grid.addWidget(self.auto_range_check, 1, 0, 1, 2)
+        display_grid.addWidget(self.auto_range_check, 1, 0, 1, 4)
 
+        # One field per row (the range spin boxes are wide): the page fits the
+        # side panel's width, so nothing is cut off at its right-hand edge.
         self.minimum_spin = self._range_spin()
         self.maximum_spin = self._range_spin()
         self.maximum_spin.setValue(255.0)
-        display_grid.addWidget(QLabel("下限"), 2, 0)
-        display_grid.addWidget(self.minimum_spin, 2, 1)
-        display_grid.addWidget(QLabel("上限"), 3, 0)
-        display_grid.addWidget(self.maximum_spin, 3, 1)
         for spin in (self.minimum_spin, self.maximum_spin):
             spin.valueChanged.connect(self._on_range_value_changed)
+        display_grid.addWidget(QLabel("下限"), 2, 0)
+        display_grid.addWidget(self.minimum_spin, 2, 1, 1, 3)
+        display_grid.addWidget(QLabel("上限"), 3, 0)
+        display_grid.addWidget(self.maximum_spin, 3, 1, 1, 3)
 
         self.grid_lines_check = QCheckBox("显示网格线")
         self.grid_lines_check.setChecked(True)
         self.grid_lines_check.toggled.connect(self._on_grid_lines_toggled)
-        display_grid.addWidget(self.grid_lines_check, 4, 0, 1, 2)
+        display_grid.addWidget(self.grid_lines_check, 4, 0, 1, 4)
         display_grid.setColumnStretch(1, 1)
+        display_grid.setColumnStretch(3, 1)
         display_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         spec_page = QWidget()
@@ -325,19 +346,33 @@ class HeatmapPane(QWidget):
         self.apply_button.setToolTip("按这个格式重新切分已收到的字节，帧序号从 0 开始")
         self.apply_button.clicked.connect(self._on_apply_clicked)
 
-        for row, column, caption, widget in (
-            (0, 0, "帧头", self.header_edit),
-            (1, 0, "行", self.rows_spin),
-            (1, 2, "列", self.cols_spin),
-            (2, 0, "数值类型", self.format_combo),
-            (2, 2, "字节序", self.byte_order_combo),
-            (3, 0, "帧头后跳过", self.offset_spin),
-            (4, 0, "整帧长度", self.length_spin),
+        # One field per row (the value-type combo and the byte counts are wide),
+        # except rows and columns, which share one. First things first: in the
+        # smallest strip the page scrolls away from the bottom.
+        for row, caption, widget in (
+            (0, "帧头", self.header_edit),
+            (2, "数值类型", self.format_combo),
+            (3, "字节序", self.byte_order_combo),
+            (4, "帧头后跳过", self.offset_spin),
+            (5, "整帧长度", self.length_spin),
         ):
-            spec_grid.addWidget(QLabel(caption), row, column)
-            spec_grid.addWidget(widget, row, column + 1)
-        spec_grid.addWidget(self.layout_label, 5, 0, 1, 4)
-        spec_grid.addWidget(self.apply_button, 6, 0, 1, 4, Qt.AlignmentFlag.AlignRight)
+            spec_grid.addWidget(QLabel(caption), row, 0)
+            spec_grid.addWidget(widget, row, 1, 1, 3)
+        spec_grid.addWidget(QLabel("行"), 1, 0)
+        spec_grid.addWidget(self.rows_spin, 1, 1)
+        spec_grid.addWidget(QLabel("列"), 1, 2)
+        spec_grid.addWidget(self.cols_spin, 1, 3)
+        # On the first row, not under the fields: in the smallest strip the page
+        # scrolls, and the button must not be the thing to look for.
+        spec_grid.addWidget(
+            self.apply_button,
+            0,
+            2,
+            1,
+            2,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
+        spec_grid.addWidget(self.layout_label, 6, 0, 1, 4)
         spec_grid.setColumnStretch(1, 1)
         spec_grid.setColumnStretch(3, 1)
         spec_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -346,12 +381,23 @@ class HeatmapPane(QWidget):
         self.status_page.setWordWrap(True)
         self.status_page.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.status_page.setContentsMargins(8, 8, 8, 8)
+        # A plain page around the label: a word-wrapped label alone is a poor
+        # citizen of a scroll area (it has a height for width, not a minimum).
+        status_page = QWidget()
+        status_page.setObjectName("heatmap-status-page")
+        status_layout = QVBoxLayout(status_page)
+        status_layout.setContentsMargins(0, 0, 0, 0)
+        status_layout.addWidget(self.status_page)
+        status_layout.addStretch(1)
 
+        self.display_scroll = _scrollable(display_page)
+        self.spec_scroll = _scrollable(spec_page)
+        self.status_scroll = _scrollable(status_page)
         self.side_tabs = QTabWidget()
         self.side_tabs.setMinimumWidth(310)
-        self.side_tabs.addTab(display_page, "显示")
-        self.side_tabs.addTab(spec_page, "帧格式")
-        self.side_tabs.addTab(self.status_page, "状态")
+        self.side_tabs.addTab(self.display_scroll, "显示")
+        self.side_tabs.addTab(self.spec_scroll, "帧格式")
+        self.side_tabs.addTab(self.status_scroll, "状态")
 
         # -- status -----------------------------------------------------------------------
         self.source_label = QLabel("未选择数据源")

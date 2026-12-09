@@ -13,8 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import pytest
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtWidgets import QApplication, QScrollArea, QWidget
 
 from egt.platform.application.settings import SettingsService
 from egt.tools.heatmap.application import messages
@@ -831,6 +831,137 @@ class TestErrors:
         click(qtbot, harness.pane.open_serial_button)
         harness.api.lose_source("数据源不可用：COM9：device lost")
         assert harness.pane.state_label.text() == "由热图工具打开，已断开（已收到的帧保留）"
+
+
+# ---- layout: a strip that stays short ------------------------------------------------------
+
+
+SPEC_FIELDS = (
+    "header_edit",
+    "rows_spin",
+    "cols_spin",
+    "format_combo",
+    "byte_order_combo",
+    "offset_spin",
+    "length_spin",
+    "layout_label",
+    "apply_button",
+)
+DISPLAY_FIELDS = (
+    "colormap_combo",
+    "auto_range_check",
+    "minimum_spin",
+    "maximum_spin",
+    "grid_lines_check",
+)
+PAGES = (
+    (0, "display_scroll", DISPLAY_FIELDS),
+    (1, "spec_scroll", SPEC_FIELDS),
+    (2, "status_scroll", ()),
+)
+
+
+def settle(pane: HeatmapPane, times: int = 6) -> None:
+    """Run the layout requests that showing a page or resizing posted (no sleep)."""
+    for _ in range(times):
+        QApplication.processEvents()
+
+
+def inside_viewport(area: QScrollArea, widget: QWidget) -> bool:
+    """Whether ``widget`` lies wholly inside ``area``'s viewport as laid out right now."""
+    viewport = area.viewport()
+    corner = widget.mapTo(viewport, QPoint(0, 0))
+    return (
+        corner.y() >= 0
+        and corner.y() + widget.height() <= viewport.height()
+        and corner.x() >= 0
+        and corner.x() + widget.width() <= viewport.width()
+    )
+
+
+def show_page(pane: HeatmapPane, index: int) -> None:
+    pane.side_tabs.setCurrentIndex(index)
+    settle(pane)
+
+
+class TestLayout:
+    """The pane docks as a strip whose height is the user's.
+
+    In a real window the pane's minimum was 362 px, 120 of them for the frame
+    format page alone - and with the pane as a strip of its own the demo needed
+    1074 px of window height, more than any laptop screen has.
+    """
+
+    def test_the_pane_stays_a_strip_whatever_page_is_shown(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        heights = []
+        for index, _area, _fields in PAGES:
+            show_page(pane, index)
+            heights.append(pane.minimumSizeHint().height())
+        assert len(set(heights)) == 1  # no page is allowed to grow the pane
+        assert heights[0] <= 240
+
+    def test_a_tall_status_text_does_not_grow_the_pane_either(self, qtbot) -> None:
+        harness = quads_pane(qtbot, 3)
+        pane = harness.pane
+        show_page(pane, 2)
+        assert "最新一帧到达" in pane.status_page.text()
+        assert pane.minimumSizeHint().height() <= 240
+
+    def test_the_test_size_shows_every_page_whole_without_scrolling(self, qtbot) -> None:
+        harness = quads_pane(qtbot, 2)
+        pane = harness.pane  # 760 x 420: about the strip's size hint cut in half
+        for index, area_name, fields in PAGES:
+            show_page(pane, index)
+            area = getattr(pane, area_name)
+            # Each page fills the width it is given (a page keeping its own
+            # would be cut off at the panel's right-hand edge).
+            assert area.widget().width() == area.viewport().width(), pane.side_tabs.tabText(index)
+            assert area.verticalScrollBar().maximum() == 0, pane.side_tabs.tabText(index)
+            for name in fields:
+                assert inside_viewport(area, getattr(pane, name)), name
+
+    def test_no_page_is_cut_off_at_the_right_hand_edge(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        for size in (pane.minimumSizeHint(), pane.size()):
+            pane.resize(size)
+            for index, area_name, _fields in PAGES:
+                show_page(pane, index)
+                area = getattr(pane, area_name)
+                assert area.widget().width() <= area.viewport().width(), pane.side_tabs.tabText(
+                    index
+                )
+
+    def test_in_the_smallest_strip_the_pages_scroll_away_from_what_matters(self, qtbot) -> None:
+        harness = quads_pane(qtbot, 1)
+        pane = harness.pane
+        pane.resize(pane.minimumSizeHint())
+        show_page(pane, 1)
+        assert pane.spec_scroll.verticalScrollBar().maximum() > 0  # the page scrolls...
+        for name in ("header_edit", "rows_spin", "cols_spin", "apply_button"):
+            assert inside_viewport(pane.spec_scroll, getattr(pane, name)), name
+        show_page(pane, 0)
+        assert pane.display_scroll.verticalScrollBar().maximum() > 0
+        for name in ("colormap_combo", "auto_range_check"):
+            assert inside_viewport(pane.display_scroll, getattr(pane, name)), name
+
+    def test_what_scrolled_out_of_view_is_reached_by_scrolling(self, qtbot) -> None:
+        harness = quads_pane(qtbot, 1)
+        pane = harness.pane
+        pane.resize(pane.minimumSizeHint())
+        show_page(pane, 1)
+        assert not inside_viewport(pane.spec_scroll, pane.length_spin)
+        pane.spec_scroll.verticalScrollBar().setValue(
+            pane.spec_scroll.verticalScrollBar().maximum()
+        )
+        settle(pane)
+        # The bottom of the page is what scrolling to the end brings into view:
+        # the last field and the layout hint, whole (one field above them is
+        # cut by the page's own bottom margin - the page cannot scroll further).
+        for name in ("length_spin", "layout_label"):
+            assert inside_viewport(pane.spec_scroll, getattr(pane, name)), name
 
 
 # ---- settings ---------------------------------------------------------------------------

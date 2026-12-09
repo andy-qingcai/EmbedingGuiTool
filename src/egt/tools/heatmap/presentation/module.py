@@ -77,10 +77,13 @@ class HeatmapToolModule(ToolModule):
                 pane_id=PANE_ID,
                 # A strip across the top: the picture needs width, not height, and
                 # it must stay visible next to the sessions (serial panes own
-                # the right area; a tab there hides it behind another pane). It
-                # is split off from the plot's strip: both are watched together.
+                # the right area; a tab there hides it behind another pane). As
+                # a tab of the plot's strip, not as a strip of its own: two
+                # strips asked for 1074 px of window height in the demo, one
+                # strip for 917 - measured in a real window, ADR-0012. The tab
+                # can be dragged apart by hand, and the layout is kept.
                 area=PaneArea.TOP,
-                placement=PanePlacement.SPLIT,
+                placement=PanePlacement.TAB,
             )
         )
         # The pane subscribes first and reads the state second: whatever arrived
