@@ -333,6 +333,27 @@ class TestSourceControls:
         )
         assert [combo.itemText(index) for index in range(1, combo.count())] == ["sensor"]
 
+    def test_the_combo_shows_the_current_source_in_whatever_order_things_arrive(
+        self, qtbot
+    ) -> None:
+        # The list of sessions and the current source come in different
+        # snapshots. With the list first and the attach after it, the combo
+        # used to keep its placeholder over an attached source.
+        harness = make_pane(qtbot)
+        harness.api.seed(sources=[serial_info("s1", "sensor"), serial_info("s2", "gps")])
+        combo = harness.pane.session_combo
+        assert combo.currentText() == "选择已有串口会话…"
+        choose_session(harness, "s1")  # the same list again, a new current source
+        assert combo.currentText() == "sensor"
+        harness.api.lose_source()  # closed elsewhere: it leaves the list
+        assert combo.itemText(1) == "gps" and combo.count() == 2
+        assert combo.currentText() == "选择已有串口会话…"
+
+        later = make_pane(qtbot)  # the attach first, the list after it
+        later.api.seed(source=serial_info("s9", "imu"))
+        later.api.seed(sources=[serial_info("s9", "imu")])
+        assert later.pane.session_combo.currentText() == "imu"
+
     def test_choosing_a_session_attaches_and_names_the_source(self, qtbot) -> None:
         harness = make_pane(qtbot)
         harness.api.seed(sources=[serial_info("s1", "sensor")])

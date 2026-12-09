@@ -169,6 +169,7 @@ class PlotPane(QWidget):
         self._updating_table = False
         self._error_from_snapshot = False
         self._sessions_key: list[tuple[str, str]] = []
+        self._sessions_selected: str | None = None  # the entry the combo last showed
         self._palette_next = 0
         self._build_ui()
         self._load_settings()
@@ -820,11 +821,15 @@ class PlotPane(QWidget):
     def _sync_sessions(self, sources: Sequence[SourceInfo]) -> None:
         # Only alive sessions are listed (the service offers no others), so an
         # entry needs no state of its own: a session that closes leaves the list.
+        # The list and the current source travel in different snapshots: the
+        # demo lists three sessions first and attaches to one of them later, so
+        # the selection follows the current source, not only a new list.
+        current = self._current_source_id()
         key = [(info.source_id, info.display_name) for info in sources]
-        if key == self._sessions_key:
+        if key == self._sessions_key and current == self._sessions_selected:
             return
         self._sessions_key = key
-        current = self._current_source_id()
+        self._sessions_selected = current
         self.session_combo.blockSignals(True)
         try:
             self.session_combo.clear()
