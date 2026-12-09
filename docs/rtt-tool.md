@@ -14,7 +14,13 @@ GDB Server、OpenOCD 的 GDB stub 都可以；DAPLink/CMSIS-DAP 可以用
 3. 填扫描起始地址与大小（默认 `0x20000000` / `0x20000`），点「扫描」找
    `SEGGER RTT` 控制块；找到后通道表列出 up/down 通道。
 4. 点「开始接收」流式读取 up 通道；终端支持文本/HEX、时间戳、自动滚动、清屏。
+   「显示通道」可只看某个 up 通道；终端保留有界历史，切换通道或显示格式会重绘最近数据。
 5. 发送行选择 down 通道，文本/HEX 写入目标环形缓冲。
+
+设置键（`rtt.`）：`rtt.host` `rtt.port` `rtt.scan_start` `rtt.scan_size`
+`rtt.send_channel` `rtt.display_channel`（`-1` = 全部）。构造只读、坏值回退；连接/扫描/
+发送通道/显示通道变化时写入，写失败在面板提示。扫描范围下拉提供
+`0x20000000 / 128 KiB`（Cortex-M）与 `0x10000000 / 64 KiB` 预设，只填字段、不自动扫描。
 
 **安全**：连接、扫描、开始接收、发送都只由用户点击触发；激活工具不打开 socket。
 扫描会经 GDB 读目标内存并更新 up 缓冲的 `RdOff`；发送会写目标内存的 down 缓冲。

@@ -542,10 +542,21 @@ class TestMenus:
         window = make_window(
             FakeTool("serial", "串口工具"),
             FakeTool("plot", "绘图工具"),
+            FakeTool("socket", "网络调试"),
+            FakeTool("firmware", "固件分析"),
+            FakeTool("rtt", "RTT 终端"),
+            FakeTool("hci", "HCI 日志"),
             FakeTool("acme", "第三方工具"),
         )
-        assert window._tool_actions["serial"].shortcut().toString() == "Ctrl+1"
-        assert window._tool_actions["plot"].shortcut().toString() == "Ctrl+3"
+        for tool_id, sequence in {
+            "serial": "Ctrl+1",
+            "plot": "Ctrl+3",
+            "socket": "Ctrl+6",
+            "firmware": "Ctrl+7",
+            "rtt": "Ctrl+8",
+            "hci": "Ctrl+9",
+        }.items():
+            assert window._tool_actions[tool_id].shortcut().toString() == sequence
         assert window._tool_actions["acme"].shortcut().isEmpty()
         assert "Ctrl+3" in window._toolbox_items["plot"].toolTip()
 

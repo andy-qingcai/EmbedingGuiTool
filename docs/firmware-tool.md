@@ -30,6 +30,11 @@ GNU ld map：
 * **概览**：machine/type/entry/build-id、来源路径、节/段数量、Top 符号；
 * **内存**：program headers 或 map 的内存区/段（名称、地址、大小、权限/属性）；
 * **符号**：名称过滤 + 数值排序；表格最多 5000 行，超出有截断提示。
+* **对比**：加载当前 ELF/map 后点「对比基线…」选另一份同类型文件，查看总量
+  （ELF 的 alloc/code/data/bss，或 map 的段合计/各内存区）、段大小 delta 与符号
+  delta（新增/删除/增长/缩小）。同名符号按最大已知大小合并，避免 `.symtab` 与
+  `.dynsym` 重复计数；map 无 size 的符号只比较存在性。状态同时用文字（＋新增 / ↑增长）
+  表达，不只靠颜色。表格最多 5000 行并提示截断。
 
 文件读取有 64 MiB 上限；解析在 `firmware-worker` 线程，快照经桥回到 GUI。
 
@@ -39,6 +44,7 @@ GNU ld map：
 * `.symtab` 与 `.dynsym` 的重复符号各列一条；`SHN_XINDEX` 符号节显示 RESERVED。
 * ELF `alloc_bytes` 是 ALLOC 节大小求和，重叠节（如 `.tbss`）会重复计入。
 * map 没有 size 时 Top 符号按文件顺序取前 20，不按大小。
+* 对比只看大小与存在性，不比较地址（地址变化是正常的）；也不做字节级 BIN/HEX diff。
 * 未用真实厂商 ELF/map 大样本验证；测试用 `struct` 构造 ELF 与文本 map fixture。
 
 ## 4. 测试

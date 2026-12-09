@@ -28,7 +28,7 @@
 | **热图** | `heatmap` | 从一条串口会话或文件读**二进制定长帧**，画成方格热图（火焰 / 灰度 / 彩虹 / Viridis），逐帧回放：暂停 / 继续、单步、拖动、帧率可调；帧数据不过桥，按序号取帧 | 否，但有一条要注意：面板上的「打开串口…」经**串口服务**打开端口，**同样翻转 DTR / RTS**；自开的会话默认落盘、由热图工具在断开 / 换源 / 退出时关闭 |
 | **网络调试** | `socket` | 快速 TCP 客户端 / TCP 服务端 / UDP 收发：文本 / HEX、时间戳、自动滚动、清屏；服务端与 UDP 绑定只允许回环地址 | 否，但会建立网络连接：客户端连接、服务端监听、UDP 绑定都只由用户点击触发；**绝不自动连接** |
 | **固件分析** | `firmware` | 解析 ELF32/ELF64（段、节、符号、build-id）与 GNU ld map（内存区、输出段、符号），看内存布局、段大小与符号占用 | 否，只读文件 |
-| **RTT 终端** | `rtt` | 通过 J-Link GDB Server 的 GDB RSP 接入 SEGGER RTT：自动扫描控制块、上/下行通道、终端收发 | 否，但会连接 GDB Server 并读写目标内存（扫描更新 RdOff、发送写入下行缓冲）；不直接占用探针，需用户先启动 GDB Server |
+| **RTT 终端** | `rtt` | 通过 GDB Server（J-Link / pyOCD / OpenOCD）的 GDB RSP 接入 SEGGER RTT：扫描控制块、上/下行通道、按 up 通道过滤、终端收发、设置记忆 | 否，但会连接 GDB Server 并读写目标内存（扫描更新 RdOff、发送写入下行缓冲）；不直接占用探针，需用户先启动 GDB Server |
 | **HCI 日志** | `hci` | 解析 Android btsnoop：HCI 命令 / 事件 / ACL / SCO / ISO，常用 opcode/事件/LE Meta 名称、地址、过滤与详情 | 否，只读日志文件 |
 | **CRC 计算** | `crc` | CRC-8 / 16 / 32 等常用算法 | 否。同时是"最小可用插件"的参考实现 |
 
@@ -223,15 +223,15 @@ src/egt/
 
 ```bash
 cd /Users/andylos/project/embeding_gui_tool
-.venv/bin/python -m pytest -q                     # 全量：2959 条，全部离线
+.venv/bin/python -m pytest -q                     # 全量：3932 条，全部离线
 .venv/bin/python -m pytest tests/architecture -q  # 可执行的分层规则、Python 3.10 语法、文档里的测试引用（148 条）
 .venv/bin/ruff check src tests scripts packaging   # 必须 0 error
 .venv/bin/python scripts/probe_device.py          # 串口自检：本机 5 PASS / 1 SKIP，退出码 0
 .venv/bin/python scripts/probe_ppk2.py            # PPK2 自检：本机 2 PASS / 1 SKIP，退出码 0
 ```
 
-测试全部离线可跑，Qt 走 `offscreen`，**绝不打开真实串口**。按层级：架构 148 / 单元 1816 /
-集成 113 / 界面 882。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
+测试全部离线可跑，Qt 走 `offscreen`，**绝不打开真实串口**。按层级：架构 156 / 单元 2435 /
+集成 120 / 界面 1221。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
 退出码为 0；它们**默认不打开任何真实端口**（`tests/integration/test_probe_scripts.py`）——真机检查要你自己点名：
 `--port 端口`，或（仅 PPK2 脚本）`--discover` 探测全部候选口。
 
@@ -239,7 +239,7 @@ cd /Users/andylos/project/embeding_gui_tool
 
 **已验证（2026-12-10，macOS arm64，Python 3.14.7）**
 
-* 全量 2959 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
+* 全量 3932 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
 * `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在顶部横带的「绘图」页签，24 × 32 的矩阵在「热图」页签里按 10 Hz 刷新并可逐帧回放；npz 用 `np.load` 回读正常。
 * **冻结应用**（PyInstaller 6.22.3 / Python 3.14.7 / macOS arm64，0.3.4）：`--version`、`--open crc`（入口点插件）、
   `--demo`（四个工具 + 落盘 + 日志文件）三条冒烟全部通过，`EGT.app` 约 83 MB；Nuitka 4.4.2 A/B

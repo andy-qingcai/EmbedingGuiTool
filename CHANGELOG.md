@@ -19,9 +19,16 @@
 - **固件分析（`firmware`）**：ELF32/ELF64（段、节、符号、build-id、符号大小 Top）与
   GNU ld map（内存区、输出段、符号）解析；概览/内存/符号三页，过滤/排序，5000 行截断提示。
   64 MiB 上限，`firmware-worker` 解析，不在 GUI 线程。
+- **固件对比**：加载当前 ELF/map 后选一份同类型基线，比较 alloc/code/data/bss 或 map
+  内存区/段总量、段大小 delta、符号新增/删除/增长/缩小；重复符号按最大已知大小合并，
+  无 size 的 map 符号只比存在性。用于发布前看 Flash/RAM 增长，不比较地址。
 - **RTT 终端（`rtt`）**：经 GDB Server（J-Link / pyOCD / OpenOCD）接入 SEGGER RTT；
   扫描 RAM 找控制块，兼容官方与简化描述符布局、32/64 位；上/下行环形缓冲读写；
   文本/HEX、时间戳、自动滚动、通道表。`rtt-worker` 独占 GDB socket，不直接占用探针。
+- **RTT 使用体验**：`rtt.*` 持久化主机/端口/扫描范围/收发通道（构造只读、坏值回退、写失败提示）；
+  终端按 up 通道过滤并保留有界历史，切换通道/文本/HEX 重绘最近数据；扫描范围预设（Cortex-M
+  0x20000000/128 KiB、0x10000000/64 KiB）；GDB Server 说明明确支持 J-Link / pyOCD / OpenOCD，
+  DAPLink 可经 `pyocd gdbserver` 接入。
 - **HCI 日志（`hci`）**：Android btsnoop 解析（时间戳、方向、丢包），H4 命令/事件/ACL/
   SCO/ISO 解码，常用 opcode/事件/LE Meta 名称、地址、L2CAP 头；类型/方向/文本过滤，
   5000 行表格 + 详情 hex，`hci-worker` 解析。
@@ -32,7 +39,7 @@
 
 ### 验证
 
-- 全量 __TEST_COUNT__ 条测试通过（pytest 退出码 0），ruff 0；导出目录全量 pytest 通过。
+- 全量 3932 条测试通过（pytest 退出码 0），ruff 0；导出目录全量 pytest 通过。
 - 四个新工具全部离线测试：socket 用 loopback TCP/UDP 与假 transport；firmware/HCI 用
   `struct` 构造 ELF/btsnoop；RTT 用合成 RTT 内存与 loopback fake GDB Server；无真实端口。
 - PyInstaller 0.4.0 重建并跑三条冻结冒烟（版本 / crc 插件 / demo）。
