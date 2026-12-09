@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from egt.tools.plot.application.dtos import RawChunk, SourceInfo, SourceKind, SourcePort
 from egt.tools.plot.application.messages import (
     port_scan_failed,
+    serial_capture_unavailable,
     serial_endpoint_invalid,
     serial_open_failed,
     serial_port_busy,
@@ -24,7 +25,7 @@ from egt.tools.plot.application.messages import (
 from egt.tools.plot.application.ports import RawSourceListener, SourceError, Unsubscribe
 from egt.tools.serial.application.dtos import SessionErrorKind, SessionSnapshot
 from egt.tools.serial.application.facade import SerialToolApi
-from egt.tools.serial.application.ports import PortScanError
+from egt.tools.serial.application.ports import CaptureError, PortScanError
 from egt.tools.serial.domain.config import SerialConfig
 from egt.tools.serial.domain.errors import ConfigError, PortInUseError, SessionNotFoundError
 from egt.tools.serial.domain.session import SessionState
@@ -89,7 +90,11 @@ class SerialFacadeSource:
         return self._api.is_endpoint_busy(endpoint)
 
     def open(self, endpoint: str, *, baudrate: int = 115200, label: str | None = None) -> str:
-        """Ask the serial service to open ``endpoint`` (capture stays off)."""
+        """Ask the serial service to open ``endpoint``, recording it like any session.
+
+        The session is the serial tool's in every respect, capture included: what
+        the plot reads is on disk even if the plot is closed a moment later.
+        """
         # SerialConfig would turn a non-string into a device *named* like it
         # (``None`` -> ``"None"``): refuse it here, before the service is asked.
         if not isinstance(endpoint, str):
@@ -100,9 +105,12 @@ class SerialFacadeSource:
         except ConfigError as exc:
             raise SourceError(serial_endpoint_invalid(endpoint, str(exc))) from exc
         try:
-            return self._api.open_session(config)
+            return self._api.open_session(config, capture=True)
         except PortInUseError as exc:
             raise SourceError(serial_port_busy(endpoint)) from exc
+        except CaptureError as exc:
+            # The service created no session: nothing is left to close.
+            raise SourceError(serial_capture_unavailable(endpoint, str(exc))) from exc
 
     def close(self, source_id: str) -> None:
         try:

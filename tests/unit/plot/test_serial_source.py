@@ -17,7 +17,7 @@ from egt.tools.plot.application.dtos import RawChunk, SourceInfo, SourceKind, So
 from egt.tools.plot.application.ports import SourceError
 from egt.tools.plot.infrastructure.serial_source import SerialFacadeSource
 from egt.tools.serial.application.dtos import PortInfo, SessionErrorInfo, SessionErrorKind
-from egt.tools.serial.application.ports import PortScanError
+from egt.tools.serial.application.ports import CaptureError, PortScanError
 from egt.tools.serial.domain.config import SerialConfig
 from egt.tools.serial.domain.errors import ConfigError, PortInUseError, SessionNotFoundError
 from egt.tools.serial.domain.session import SessionState, SessionStatsSnapshot
@@ -124,6 +124,12 @@ class TestOpen:
         assert isinstance(config, SerialConfig)
         assert (config.endpoint, config.baudrate, config.label) == (ENDPOINT, 9600, "板子")
 
+    def test_the_session_records_to_disk_like_every_serial_session(self, api, source) -> None:
+        # The serial tool's sessions record by default; one opened here is no
+        # different, or the bytes would be gone with the pane.
+        source.open(ENDPOINT)
+        assert api.open_capture == [True]
+
     def test_open_defaults(self, api, source) -> None:
         source.open(ENDPOINT)
         (config,) = api.open_calls
@@ -168,6 +174,18 @@ class TestOpen:
             source.open(ENDPOINT)
         assert str(raised.value) == messages.serial_port_busy(ENDPOINT)
         assert len(api.open_calls) == 1  # the service was asked, and said no
+
+    def test_a_capture_that_cannot_start_means_no_session_and_a_source_error(
+        self, api, source
+    ) -> None:
+        # The service creates no session when the capture files cannot be made,
+        # so there is nothing to plot from and nothing left to close.
+        api.capture_error = CaptureError("落盘目录不可写")
+        with pytest.raises(SourceError) as raised:
+            source.open(ENDPOINT)
+        assert str(raised.value) == messages.serial_capture_unavailable(ENDPOINT, "落盘目录不可写")
+        assert isinstance(raised.value.__cause__, CaptureError)
+        assert api.snapshots == []  # nothing was announced as open
 
 
 class TestClose:
@@ -351,6 +369,39 @@ class TestUnsubscribe:
         unsubscribe = source.subscribe(RecordingListener())
         unsubscribe()
         unsubscribe()  # must not raise
+
+    def test_a_delivery_that_passed_the_check_completes_and_then_nothing_arrives(
+        self, api, source
+    ) -> None:
+        """Unsubscribing during a delivery lets that one finish and stops the rest."""
+        entered = threading.Event()
+        release = threading.Event()
+
+        class Blocking(RecordingListener):
+            def on_chunks(self, chunks: list[RawChunk]) -> None:
+                super().on_chunks(chunks)
+                entered.set()
+                assert release.wait(timeout=5)  # unsubscribed meanwhile, from outside
+
+        listener = Blocking()
+        unsubscribe = source.subscribe(listener)
+        emitter = threading.Thread(target=api.emit_records, args=(SESSION_ID, [record()]))
+        emitter.start()
+        try:
+            assert entered.wait(timeout=5)
+            stopper = threading.Thread(target=unsubscribe)
+            stopper.start()
+            stopper.join(timeout=5)  # it does not wait for the delivery to end
+            assert not stopper.is_alive()
+        finally:
+            release.set()
+            emitter.join(timeout=5)
+        assert len(listener.chunk_calls) == 1  # the delivery in flight completed
+
+        api.emit_records(SESSION_ID, [record()])
+        api.emit_session_changed(snapshot())
+        api.emit_stats(snapshot())
+        assert len(listener.chunk_calls) == 1 and listener.changed == []
 
     def test_a_new_subscription_after_unsubscribing_delivers_again(self, api, source) -> None:
         listener = RecordingListener()

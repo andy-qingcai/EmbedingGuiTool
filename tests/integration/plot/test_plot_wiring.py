@@ -199,6 +199,39 @@ class TestSerialSource:
         assert wait_until(lambda: services.serial_api.session(source_id) is None)
         assert services.plot_api.snapshot().source is None
 
+    def test_the_session_the_plot_opens_records_to_disk(
+        self, services: AppServices, tmp_path: Path
+    ) -> None:
+        # Recording is the serial tool's default for a session, and this one is
+        # the serial tool's: closing the pane must not be the end of the bytes.
+        source_id = services.plot_api.open_serial(SENSOR, label="bench")
+        recording = wait_until(
+            lambda: (
+                (s := services.serial_api.session(source_id)) is not None
+                and s.capture is not None
+                and s.stats.rx_bytes >= len("T=25.3,H=61.2,N=1\n")
+            )
+        )
+        assert recording
+        capture = services.serial_api.session(source_id).capture
+        assert capture is not None
+        assert capture.text_path.exists()
+        assert capture.text_path.parent.parent == tmp_path / "sessions"
+
+    def test_a_session_that_cannot_record_is_not_opened_at_all(self, tmp_path: Path) -> None:
+        # The sessions directory cannot be created (a file is in its place), so
+        # the serial service refuses the capture: no session, and the plot says why.
+        (tmp_path / "sessions").write_text("in the way", encoding="utf-8")
+        services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "cfg")
+        try:
+            with pytest.raises(SourceError) as raised:
+                services.plot_api.open_serial(SENSOR)
+            assert "落盘文件建不出来" in str(raised.value)
+            assert services.serial_api.sessions() == []
+            assert services.plot_api.snapshot().owned is False
+        finally:
+            services.shutdown()
+
     def test_a_file_loaded_over_an_owned_session_closes_that_session(
         self, services: AppServices, tmp_path: Path
     ) -> None:

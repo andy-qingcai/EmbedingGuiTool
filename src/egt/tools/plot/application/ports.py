@@ -61,7 +61,9 @@ class SerialSourcePort(Protocol):
         The port is opened asynchronously: a failure (busy, missing, permission
         denied) arrives later through :meth:`RawSourceListener.on_source_changed`
         with ``is_open=False`` and the reason in ``error``. Raises
-        :class:`SourceError` for what can be seen at once (a malformed endpoint).
+        :class:`SourceError` for what can be seen at once (a malformed endpoint,
+        a port another session holds, a session the service could not start
+        recording) - then there is no session to close.
         """
 
     def close(self, source_id: str) -> None:

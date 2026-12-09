@@ -97,8 +97,10 @@ class PlotApi(Protocol):
         Returns the source id at once; the port is opened asynchronously and a
         failure is reported through the snapshot's ``error``. The session is
         this tool's: ``detach``, the next source that replaces it and
-        ``shutdown`` close it. Replaces the current source. Raises
-        ``SourceError`` for a malformed endpoint.
+        ``shutdown`` close it. It records to disk like every session of the
+        serial tool. Replaces the current source. Raises ``SourceError`` for a
+        malformed endpoint, for a port another session holds, and when the
+        session's capture files cannot be created (then no session is opened).
         """
 
     def load_file(self, path: str, *, encoding: str = "utf-8") -> None:

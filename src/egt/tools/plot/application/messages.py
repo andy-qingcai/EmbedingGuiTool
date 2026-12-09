@@ -31,6 +31,14 @@ def serial_port_busy(endpoint: str) -> str:
     return f"串口 {endpoint} 已被另一个会话占用"
 
 
+def serial_capture_unavailable(endpoint: str, reason: str) -> str:
+    return (
+        f"串口 {endpoint} 没有打开：它的落盘文件建不出来（{reason}）。"
+        "绘图打开的会话和串口工具的会话一样默认落盘，请先检查落盘目录，"
+        "或到串口工具里打开这个口再在这里选中它"
+    )
+
+
 def serial_endpoint_invalid(endpoint: str, reason: str) -> str:
     return f"串口地址无效：{endpoint}（{reason}）"
 

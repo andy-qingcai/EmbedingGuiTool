@@ -65,8 +65,10 @@ class FakeSerialApi:
         self.ports: list[PortInfo] = []
         self.busy: set[str] = set()
         self.open_calls: list[SerialConfig] = []
+        self.open_capture: list[bool] = []  # the ``capture`` flag of each call
         self.close_calls: list[str] = []
         self.open_error: Exception | None = None
+        self.capture_error: Exception | None = None  # raised when capture is requested
         self.scan_error: Exception | None = None
         self._listeners: list[SessionListener] = []
         self._next_id = 0
@@ -83,8 +85,11 @@ class FakeSerialApi:
 
     def open_session(self, config: SerialConfig, *, capture: bool = False) -> str:
         self.open_calls.append(config)
+        self.open_capture.append(capture)
         if self.open_error is not None:
             raise self.open_error
+        if capture and self.capture_error is not None:
+            raise self.capture_error  # as the service does: no session is created
         self._next_id += 1
         snapshot = self.add_session(f"sess-{self._next_id}", config=config)
         self.emit_session_changed(snapshot)
