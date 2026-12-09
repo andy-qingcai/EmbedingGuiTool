@@ -41,7 +41,7 @@ class TestActivation:
         spec = host.added[0]
         assert spec.pane_id == PANE_ID
         assert spec.title == PANE_TITLE
-        assert spec.area is PaneArea.RIGHT
+        assert spec.area is PaneArea.TOP  # a strip across the top, next to nothing
         assert isinstance(spec.widget, PlotPane)
         assert module.pane is spec.widget
 

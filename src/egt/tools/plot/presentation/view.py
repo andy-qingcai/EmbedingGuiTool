@@ -31,16 +31,19 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QScrollBar,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -154,7 +157,7 @@ class PlotPane(QWidget):
         self._paused = False
         self._updating_table = False
         self._error_from_snapshot = False
-        self._sessions_key: list[tuple[str, str, bool]] = []
+        self._sessions_key: list[tuple[str, str]] = []
         self._palette_next = 0
         self._build_ui()
         self._load_settings()
@@ -207,6 +210,8 @@ class PlotPane(QWidget):
         self.scrollbar.valueChanged.connect(self._on_scrolled)
 
         # -- series table --------------------------------------------------------------
+        # A page of the side panel: its visibility is the tab widget's. With no
+        # series it shows its headers alone.
         self.series_table = QTableWidget(0, len(_COLUMNS))
         self.series_table.setHorizontalHeaderLabels(_COLUMNS)
         self.series_table.verticalHeader().setVisible(False)
@@ -216,9 +221,7 @@ class PlotPane(QWidget):
         header = self.series_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.series_table.setMaximumHeight(118)
         self.series_table.itemChanged.connect(self._on_table_item_changed)
-        self.series_table.hide()
 
         # -- display options ------------------------------------------------------------
         self.window_combo = QComboBox()
@@ -240,16 +243,6 @@ class PlotPane(QWidget):
 
         self.reset_button = QPushButton("复位缩放")
         self.reset_button.clicked.connect(self.chart.reset_zoom)
-
-        row2 = QHBoxLayout()
-        row2.addWidget(QLabel("显示"))
-        row2.addWidget(self.window_combo)
-        row2.addWidget(QLabel("最近"))
-        row2.addWidget(self.window_spin)
-        row2.addWidget(self.follow_check)
-        row2.addWidget(self.pause_check)
-        row2.addWidget(self.reset_button)
-        row2.addStretch(1)
 
         # -- parser ------------------------------------------------------------------------
         self.kind_combo = QComboBox()
@@ -288,7 +281,6 @@ class PlotPane(QWidget):
 
         self.frame_header_edit = QLineEdit()
         self.frame_header_edit.setPlaceholderText("AA 55（可留空）")
-        self.frame_header_edit.setMaximumWidth(110)
 
         self.frame_length_spin = QSpinBox()
         self.frame_length_spin.setRange(1, 4096)
@@ -300,7 +292,6 @@ class PlotPane(QWidget):
 
         self.field_format_edit = QLineEdit()
         self.field_format_edit.setPlaceholderText("例如 BB8sB")
-        self.field_format_edit.setMaximumWidth(110)
 
         self.field_names_edit = QLineEdit()
         self.field_names_edit.setPlaceholderText("数值字段名，留空为 f1 f2 …")
@@ -308,30 +299,80 @@ class PlotPane(QWidget):
         self.apply_parser_button = QPushButton("应用")
         self.apply_parser_button.clicked.connect(self._on_apply_parser_clicked)
 
-        self.parser_grid = QGridLayout()
+        # -- the side panel: three pages, one visible at a time -----------------------
+        # The pane is laid out wide rather than tall (it docks as a strip across
+        # the window): the chart on the left, everything that configures it on
+        # the right. Stacked below the chart, the controls alone would ask for
+        # half the window's height.
+        display_page = QWidget()
+        display_page.setObjectName("plot-display-page")
+        display_grid = QGridLayout(display_page)
+        display_grid.setContentsMargins(8, 8, 8, 8)
+        display_grid.addWidget(QLabel("范围"), 0, 0)
+        display_grid.addWidget(self.window_combo, 0, 1)
+        display_grid.addWidget(QLabel("最近"), 0, 2)
+        display_grid.addWidget(self.window_spin, 0, 3)
+        display_grid.addWidget(self.follow_check, 1, 0, 1, 2)
+        display_grid.addWidget(self.pause_check, 1, 2)
+        display_grid.addWidget(self.reset_button, 1, 3)
+        display_grid.setColumnStretch(1, 1)
+        display_grid.setColumnStretch(3, 1)
+
+        parser_page = QWidget()
+        parser_page.setObjectName("plot-parser-page")
+        parser_layout = QVBoxLayout(parser_page)
+        parser_layout.setContentsMargins(8, 8, 8, 8)
+        # The pane docks as a strip whose height is the user's, so the fields
+        # scroll instead of growing the pane (no parse kind may push the window
+        # past the screen). The rows are packed for the strip's smallest height:
+        # the text kinds fit it whole; the binary one shows all but its optional
+        # names there.
+        self.parser_scroll = QScrollArea()
+        self.parser_scroll.setWidgetResizable(True)
+        self.parser_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.parser_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        fields = QWidget()
+        fields.setObjectName("plot-parser-fields")
+        self.parser_grid = QGridLayout(fields)
+        self.parser_grid.setContentsMargins(0, 0, 0, 0)
         self.parser_grid.addWidget(QLabel("解析"), 0, 0)
-        self.parser_grid.addWidget(self.kind_combo, 0, 1)
+        self.parser_grid.addWidget(self.kind_combo, 0, 1, 1, 2)
+        self.parser_grid.addWidget(
+            self.apply_parser_button,
+            0,
+            3,
+            1,
+            1,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
         self._parser_labels: dict[QWidget, QLabel] = {}
-        column = 2
-        for label, widget in (
-            ("分隔符", self.delimiter_combo),
-            ("", self.header_combo),
-            ("帧头", self.frame_header_edit),
-            ("帧长", self.frame_length_spin),
-            ("格式", self.field_format_edit),
-            ("", self.byte_order_combo),
-            ("字段名", self.field_names_edit),
+        for row, column, label, widget in (
+            (1, 0, "分隔符", self.delimiter_combo),
+            (2, 0, "", self.header_combo),
+            (1, 0, "帧长", self.frame_length_spin),
+            (1, 2, "字节序", self.byte_order_combo),
+            (2, 0, "格式", self.field_format_edit),
+            (3, 0, "帧头", self.frame_header_edit),
+            (4, 0, "字段名", self.field_names_edit),
+            (5, 0, "正则", self.pattern_edit),
         ):
             caption = QLabel(label)
             self._parser_labels[widget] = caption
-            self.parser_grid.addWidget(caption, 0, column)
-            self.parser_grid.addWidget(widget, 0, column + 1)
-            column += 2
-        self.parser_grid.setColumnStretch(column - 1, 1)  # the field names take what is left
-        self.parser_grid.addWidget(self.apply_parser_button, 0, column)
-        self._pattern_label = QLabel("正则")
-        self.parser_grid.addWidget(self._pattern_label, 1, 0)
-        self.parser_grid.addWidget(self.pattern_edit, 1, 1, 1, column - 1)
+            self.parser_grid.addWidget(caption, row, column)
+            self.parser_grid.addWidget(widget, row, column + 1, 1, 1 if column else 3)
+        self.parser_grid.setColumnStretch(1, 1)
+        self.parser_grid.setColumnStretch(3, 1)
+        # A short page stays packed at the top of the scroll area instead of
+        # spreading its rows over the height it was given.
+        self.parser_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.parser_scroll.setWidget(fields)
+        parser_layout.addWidget(self.parser_scroll)
+
+        self.side_tabs = QTabWidget()
+        self.side_tabs.addTab(self.series_table, "曲线")
+        self.side_tabs.addTab(display_page, "显示")
+        self.side_tabs.addTab(parser_page, "解析")
+        self.side_tabs.setMinimumWidth(330)
 
         # -- status -----------------------------------------------------------------------
         self.stats_label = QLabel()
@@ -346,17 +387,19 @@ class PlotPane(QWidget):
 
         layout = QVBoxLayout(self)
         layout.addLayout(row0)
-        state_row = QHBoxLayout()
-        state_row.addWidget(self.source_label)
-        state_row.addWidget(self.state_label)
-        state_row.addStretch(1)
-        layout.addLayout(state_row)
-        layout.addWidget(self.chart, 1)
-        layout.addWidget(self.scrollbar)
-        layout.addWidget(self.series_table)
-        layout.addLayout(row2)
-        layout.addLayout(self.parser_grid)
-        layout.addWidget(self.stats_label)
+        body = QHBoxLayout()
+        chart_column = QVBoxLayout()
+        chart_column.addWidget(self.chart, 1)
+        chart_column.addWidget(self.scrollbar)
+        body.addLayout(chart_column, 1)
+        body.addWidget(self.side_tabs)
+        layout.addLayout(body, 1)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.source_label)
+        status_row.addWidget(self.state_label)
+        status_row.addStretch(1)
+        status_row.addWidget(self.stats_label)
+        layout.addLayout(status_row)
         layout.addWidget(self.notice_label)
         layout.addWidget(self.error_label)
         self._update_parser_fields()
@@ -628,7 +671,6 @@ class PlotPane(QWidget):
                 self._paint_swatch(name)
         finally:
             self._updating_table = False
-        self.series_table.setVisible(bool(self._traces))
 
     def _paint_swatch(self, name: str) -> None:
         swatch = self._swatches.get(name)
@@ -820,6 +862,7 @@ class PlotPane(QWidget):
         for widget, shown in (
             (self.delimiter_combo, kind is ParseKind.DELIMITED),
             (self.header_combo, kind is ParseKind.DELIMITED),
+            (self.pattern_edit, kind is ParseKind.REGEX),
             (self.frame_header_edit, kind is ParseKind.BINARY),
             (self.frame_length_spin, kind is ParseKind.BINARY),
             (self.field_format_edit, kind is ParseKind.BINARY),
@@ -829,9 +872,6 @@ class PlotPane(QWidget):
             widget.setVisible(shown)
             caption = self._parser_labels[widget]
             caption.setVisible(shown and bool(caption.text()))
-        regex = kind is ParseKind.REGEX
-        self._pattern_label.setVisible(regex)
-        self.pattern_edit.setVisible(regex)
 
     # ---- errors and notices ------------------------------------------------------------------
 

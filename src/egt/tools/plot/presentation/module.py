@@ -75,7 +75,10 @@ class PlotToolModule(ToolModule):
                 widget=pane,
                 title=PANE_TITLE,
                 pane_id=PANE_ID,
-                area=PaneArea.RIGHT,
+                # A strip across the top: the chart needs width, not height, and
+                # it must stay visible next to the sessions (serial panes own
+                # the right area; a tab there hides it behind another pane).
+                area=PaneArea.TOP,
             )
         )
         # The pane subscribes first and reads the state second: whatever arrived

@@ -9,9 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, QRect, Qt
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from egt.platform.application.settings import SettingsService
 from egt.tools.plot.application.ports import SourceError
@@ -179,7 +179,7 @@ class TestRows:
         click(qtbot, harness.pane.clear_button)
         assert harness.pane.row_count == 0
         assert harness.pane.series_names == ()
-        assert harness.pane.series_table.isHidden()
+        assert harness.pane.series_table.rowCount() == 0  # the page shows its headers alone
         assert not harness.pane.clear_button.isEnabled()
 
     def test_a_parser_change_restarts_the_copy(self, qtbot) -> None:
@@ -528,6 +528,91 @@ class TestParserBar:
             SETTING_PARSER, ParserSpec(kind=ParseKind.REGEX, pattern="(").to_dict()
         )
         assert harness.pane.stored_parser() is None
+
+
+# ---- parser page layout -----------------------------------------------------------------------
+# The pane docks as a strip across the window: its height is the user's, and no
+# parse kind may make the pane demand more of it (a window pushed past the
+# screen cannot be resized back by every user).
+
+TEXT_KINDS = (ParseKind.AUTO, ParseKind.DELIMITED, ParseKind.KEY_VALUE, ParseKind.REGEX)
+ESSENTIAL_BINARY_FIELDS = (
+    "kind_combo",
+    "frame_length_spin",
+    "field_format_edit",
+    "byte_order_combo",
+)
+
+
+def settle(pane: PlotPane) -> None:
+    """Run the layout requests that choosing a kind posted (no sleep involved)."""
+    for _ in range(4):
+        QApplication.processEvents()
+
+
+def inside_viewport(pane: PlotPane, widget: QWidget) -> bool:
+    viewport = pane.parser_scroll.viewport()
+    corner = widget.mapTo(viewport, QPoint(0, 0))
+    return viewport.rect().contains(QRect(corner, widget.size()))
+
+
+class TestParserLayout:
+    def test_no_parse_kind_raises_the_side_panels_minimum_height(self, qtbot) -> None:
+        # The pane's minimum is a fixed frame around the taller of the chart and
+        # the side panel, so a side panel of one height for every kind keeps
+        # the pane (and with it the window) at one minimum height.
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        pane.side_tabs.setCurrentIndex(2)
+        smallest = pane.side_tabs.minimumSizeHint().height()
+        for kind in ParseKind:
+            choose(pane.kind_combo, kind)
+            settle(pane)
+            assert pane.side_tabs.minimumSizeHint().height() == smallest, kind
+
+    @pytest.mark.parametrize("kind", TEXT_KINDS, ids=[kind.value for kind in TEXT_KINDS])
+    def test_a_text_kind_fits_the_strip_whole(self, qtbot, kind) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        pane.resize(pane.minimumSizeHint())
+        pane.side_tabs.setCurrentIndex(2)
+        choose(pane.kind_combo, kind)
+        settle(pane)
+        assert pane.parser_scroll.verticalScrollBar().maximum() == 0
+
+    def test_the_binary_essentials_are_in_view_even_in_the_smallest_strip(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        pane.resize(pane.minimumSizeHint())
+        pane.side_tabs.setCurrentIndex(2)
+        choose(pane.kind_combo, ParseKind.BINARY)
+        settle(pane)
+        for name in (*ESSENTIAL_BINARY_FIELDS, "apply_parser_button"):
+            assert inside_viewport(pane, getattr(pane, name)), name
+
+    def test_a_tall_pane_shows_every_field_of_every_kind_without_scrolling(self, qtbot) -> None:
+        harness = make_pane(qtbot)  # 760 px tall
+        pane = harness.pane
+        pane.side_tabs.setCurrentIndex(2)
+        for kind in ParseKind:
+            choose(pane.kind_combo, kind)
+            settle(pane)
+            assert pane.parser_scroll.verticalScrollBar().maximum() == 0, kind
+            for name in (
+                "kind_combo",
+                "delimiter_combo",
+                "header_combo",
+                "pattern_edit",
+                "frame_header_edit",
+                "frame_length_spin",
+                "byte_order_combo",
+                "field_format_edit",
+                "field_names_edit",
+                "apply_parser_button",
+            ):
+                widget = getattr(pane, name)
+                if not widget.isHidden():
+                    assert inside_viewport(pane, widget), f"{name} for {kind}"
 
 
 # ---- display options -----------------------------------------------------------------------
