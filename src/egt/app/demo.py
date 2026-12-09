@@ -1,11 +1,12 @@
-"""No-hardware demo: three simulated endpoints side by side and a power trace.
+"""No-hardware demo: four simulated endpoints side by side, a power trace and a heatmap.
 
 ``egt --demo`` (implies the mock backends) activates the serial tool, opens one
 session per simulated device - each in a different display format - and types a
 line into the echo device; it also activates the PPK2 tool and starts a
-measurement on the simulated probe, and shows the sensor session as curves in
-the plot tool. It does only what a user could click: the tools' public module
-API and the ``SerialToolApi`` / ``Ppk2Api`` / ``PlotApi`` facades. Nothing
+measurement on the simulated probe, shows the sensor session as curves in
+the plot tool, and opens the simulated matrix device in the heatmap tool. It
+does only what a user could click: the tools' public module API and the
+``SerialToolApi`` / ``Ppk2Api`` / ``PlotApi`` / ``HeatmapApi`` facades. Nothing
 here touches transports or widgets directly.
 """
 
@@ -19,7 +20,15 @@ from dataclasses import dataclass
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from egt.app.bootstrap import PLOT_TOOL_ID, PPK2_TOOL_ID, SERIAL_TOOL_ID, AppServices
+from egt.app.bootstrap import (
+    HEATMAP_TOOL_ID,
+    PLOT_TOOL_ID,
+    PPK2_TOOL_ID,
+    SERIAL_TOOL_ID,
+    AppServices,
+)
+from egt.tools.heatmap.domain.spec import FrameSpec
+from egt.tools.heatmap.presentation.module import HeatmapToolModule
 from egt.tools.plot.presentation.module import PlotToolModule
 from egt.tools.ppk2.application.dtos import ProbeInfo, ProbeState
 from egt.tools.ppk2.domain.model import MeasurementMode
@@ -57,6 +66,10 @@ DEMO_ECHO_ENDPOINT = "sim://echo"
 DEMO_GREETING = "EGT demo: 你好，回显设备\r\n"
 #: The session the plot tool draws in the demo (``T=..,H=..,N=..`` lines).
 DEMO_PLOT_ENDPOINT = "sim://sensor"
+#: The device the heatmap tool opens in the demo, and its frame format:
+#: ``AA 55 | seq u8 | 24 rows x 32 cols uint8 | xor u8``.
+DEMO_MATRIX_ENDPOINT = "sim://matrix"
+DEMO_MATRIX_SPEC = FrameSpec(header_hex="AA 55", rows=24, cols=32, cell_offset=1, frame_length=772)
 
 
 def _apply_demo_options(
@@ -232,6 +245,34 @@ def start_plot_demo(window, services: AppServices) -> bool:
     return True
 
 
+def start_heatmap_demo(window, services: AppServices) -> bool:
+    """Activate the heatmap tool and open the simulated matrix device in it.
+
+    The tool opens the session itself - through the serial service, as after
+    a click on "打开串口…" - so the session is the tool's own: recorded to
+    disk like any other, and closed when the tool is shut down. The frame
+    format is applied for this run only; what the user saved is not touched.
+    Returns whether the session was opened.
+    """
+    tool = services.registry.get(HEATMAP_TOOL_ID)
+    if not isinstance(tool, HeatmapToolModule):
+        _LOG.warning("热图工具未注册，无法演示热图")
+        return False
+    window.activate_tool(HEATMAP_TOOL_ID)
+    if HEATMAP_TOOL_ID not in window.active_tools():
+        # The shell has already reported why. Opening a port for a pane that is
+        # not there would leave a recorded session nobody can see or close.
+        _LOG.error("热图工具激活失败，演示不打开模拟矩阵设备")
+        return False
+    try:
+        services.heatmap_api.set_spec(DEMO_MATRIX_SPEC)
+        source_id = services.heatmap_api.open_serial(DEMO_MATRIX_ENDPOINT, label="热图阵列（模拟）")
+    except Exception:  # noqa: BLE001 - a demo step is never fatal
+        _LOG.exception("热图演示：打开模拟矩阵设备失败")
+        return False
+    return source_id is not None
+
+
 #: The demo's steps, in order, and the name each is reported under. The PPK2
 #: pane goes first: the serial sessions split off the newest pane in the area,
 #: so every pane ends up side by side.
@@ -239,6 +280,7 @@ DEMO_STEPS = (
     ("功耗测量", start_power_demo),
     ("串口会话", open_demo_sessions),
     ("曲线", start_plot_demo),
+    ("热图", start_heatmap_demo),
 )
 
 

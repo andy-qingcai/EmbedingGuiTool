@@ -19,12 +19,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtWidgets import QDockWidget
+from PyQt6.QtWidgets import QApplication, QDockWidget
 from pytestqt.exceptions import TimeoutError as QtTimeoutError
 
 from egt.app import cli, demo
 from egt.app.bootstrap import AppServices, build_services
-from egt.app.demo import DEMO_GREETING, open_demo_sessions, start_plot_demo, start_power_demo
+from egt.app.demo import (
+    DEMO_GREETING,
+    open_demo_sessions,
+    start_heatmap_demo,
+    start_plot_demo,
+    start_power_demo,
+)
+from egt.tools.heatmap.presentation.view import HeatmapPane
 from egt.tools.plot.presentation.view import PlotPane
 from egt.tools.ppk2.presentation.view import Ppk2ToolPane
 from egt.tools.serial.domain.session import SessionState
@@ -226,7 +233,7 @@ def test_the_real_entry_point_runs_the_demo_and_exits_cleanly(tmp_path: Path) ->
     assert (tmp_path / "config").is_dir()
 
     captures = list((tmp_path / "sessions").glob("serial_*/*.log"))
-    assert len(captures) == 3
+    assert len(captures) == 4  # three serial devices and the heatmap's matrix device
     assert any("T=" in path.read_text(encoding="utf-8") for path in captures)
     # The demo's power trace was finalised by the shutdown path, not cut off.
     traces = list((tmp_path / "sessions").glob("ppk2_*/*.npz"))
@@ -289,9 +296,96 @@ def test_plot_demo_draws_the_sensor_session_as_three_curves(qtbot, tmp_path: Pat
     assert services.plot_api.read_rows(0, 3) is not None
 
 
-def test_a_demo_step_that_raises_is_reported_and_the_others_still_run(
-    monkeypatch, caplog
+def test_heatmap_demo_shows_the_simulated_matrix_as_frames(qtbot, tmp_path: Path) -> None:
+    """Matrix device -> serial facade -> heatmap worker -> bridge -> pane, on the real graph."""
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    window = services.create_main_window()
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        assert start_heatmap_demo(window, services) is True
+        assert "heatmap" in window.active_tools()
+        pane = window.findChild(HeatmapPane)
+        assert pane is not None and pane.error_text == ""
+        qtbot.waitUntil(
+            lambda: pane.shown_index is not None and pane.shown_index >= 1, timeout=SETTLE_MS
+        )
+        assert pane.shown_frame is not None
+        assert (pane.shown_frame.rows, pane.shown_frame.cols) == (24, 32)
+        # The demo's frame format is this run's only: the settings were never written.
+        assert services.heatmap_api.snapshot().spec == demo.DEMO_MATRIX_SPEC
+        assert "帧" in pane.frame_label.text() and "还没有帧" not in pane.frame_label.text()
+        # The heatmap opened the session itself: it is the tool's own, recorded on disk.
+        source = services.heatmap_api.snapshot().source
+        assert source is not None and source.is_open
+        assert services.heatmap_api.snapshot().owned is True
+    finally:
+        window.shutdown_tools()  # deactivation detaches and closes the tool's session
+        services.shutdown()
+    assert services.heatmap_api.snapshot().total > 0  # the frames stay readable
+
+
+def test_heatmap_demo_opens_no_port_when_the_tool_fails_to_show(
+    qtbot, tmp_path: Path, monkeypatch
 ) -> None:
+    """A demo step opens nothing for a pane that is not there.
+
+    The shell reports the failed activation itself; a session opened anyway
+    would sit on disk with nobody able to see or close it.
+    """
+    from egt.tools.heatmap.presentation.module import HeatmapToolModule
+
+    def refuse(self, host) -> None:  # noqa: ANN001 - the module's own signature
+        raise RuntimeError("dock refused")
+
+    monkeypatch.setattr(HeatmapToolModule, "activate", refuse)
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    window = services.create_main_window()
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        assert start_heatmap_demo(window, services) is False
+        assert "heatmap" not in window.active_tools()
+        assert services.serial_api.sessions() == []  # no device was opened
+        assert services.heatmap_api.snapshot().source is None
+    finally:
+        window.shutdown_tools()
+        services.shutdown()
+
+
+def test_the_whole_demo_fits_a_laptop_screen(qtbot, tmp_path: Path) -> None:
+    """The heatmap must not add a second strip to the top of the window.
+
+    As a strip of its own the demo asked for 1074 px of window height at
+    minimum (offscreen: this test's own metric); as a tab of the plot's
+    strip it asks for 852, and 917 with the real window's fonts (ADR-0012
+    has the numbers). ``test_heatmap_demo_shows_the_simulated_matrix_as_frames``
+    shows the tab itself works; this one pins the arrangement that keeps the
+    window short.
+    """
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    window = services.create_main_window()
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        open_demo_sessions(window, services, settle_ms=0)
+        assert start_plot_demo(window, services) is True
+        assert start_heatmap_demo(window, services) is True
+        for _ in range(20):  # let the docks settle their minimum sizes
+            QApplication.processEvents()
+        assert window.minimumSizeHint().height() <= 900
+        plot_dock = window.findChild(QDockWidget, "plot.main")
+        heat_dock = window.findChild(QDockWidget, "heatmap.main")
+        assert plot_dock is not None and heat_dock is not None
+        # One strip with two tabs, not two strips: both tools stay one click apart.
+        assert heat_dock in window.tabifiedDockWidgets(plot_dock)
+        assert window.tabifiedDockWidgets(plot_dock) == [heat_dock]
+    finally:
+        window.shutdown_tools()
+        services.shutdown()
+
+
+def test_a_demo_step_that_raises_is_reported_and_the_others_still_run(monkeypatch, caplog) -> None:
     """The demo is a convenience: one step failing must not stop the rest, nor the app."""
     ran: list[str] = []
 
@@ -365,7 +459,7 @@ def test_the_real_entry_point_runs_the_demo_with_a_settings_directory_that_canno
     assert completed.returncode == 0, completed.stderr[-2000:]
     assert "启动失败" not in completed.stderr and "Traceback" not in completed.stderr
     assert not (config / "settings.json").exists()  # nothing pretends it was saved
-    assert len(list((tmp_path / "sessions").glob("serial_*/*.log"))) == 3  # the demo ran
+    assert len(list((tmp_path / "sessions").glob("serial_*/*.log"))) == 4  # the demo ran
     traces = list((tmp_path / "sessions").glob("ppk2_*/*.npz"))
     assert len(traces) == 1  # its power trace was finalised by the shutdown path
 

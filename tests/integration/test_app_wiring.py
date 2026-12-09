@@ -77,7 +77,12 @@ def test_mock_mode_lists_only_virtual_ports(services: AppServices) -> None:
     ports = services.serial_api.list_ports()
     assert ports, "mock mode must offer the simulated devices"
     assert all(port.kind is PortKind.VIRTUAL for port in ports)
-    assert {port.device for port in ports} >= {"sim://sensor", "sim://echo", "sim://binary"}
+    assert {port.device for port in ports} >= {
+        "sim://sensor",
+        "sim://echo",
+        "sim://binary",
+        "sim://matrix",
+    }
 
 
 def test_production_mode_also_offers_virtual_ports(tmp_path: Path) -> None:
@@ -90,7 +95,7 @@ def test_production_mode_also_offers_virtual_ports(tmp_path: Path) -> None:
 
 def test_registry_holds_the_builtin_and_the_discovered_tool(services: AppServices) -> None:
     ids = {module.descriptor.id for module in services.registry.all()}
-    assert {"serial", "crc"} <= ids
+    assert {"serial", "ppk2", "plot", "heatmap", "crc"} <= ids
     assert services.discovery_issues == ()
 
 
@@ -156,7 +161,7 @@ def test_sim_session_end_to_end_with_capture(
 def test_shutdown_stops_every_service_in_order_whatever_one_of_them_does(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
-    """The plot tool reads the serial one, so it stops first; the probe comes last.
+    """The plot and heatmap tools read the serial one, so they stop first; the probe comes last.
 
     A service whose stopping raises must not keep the next one running: this
     is what ``aboutToQuit`` calls, and nothing would stop them afterwards.
@@ -165,7 +170,7 @@ def test_shutdown_stops_every_service_in_order_whatever_one_of_them_does(
     services.serial_api.open_session(SerialConfig(endpoint="sim://sensor"))
     stopped: list[str] = []
 
-    def watch(name: str, api, *, raises: bool) -> None:  # noqa: ANN001 - any of the three services
+    def watch(name: str, api, *, raises: bool) -> None:  # noqa: ANN001 - any of the services
         original = api.shutdown
 
         def shutdown(*args, **kwargs) -> None:
@@ -177,11 +182,12 @@ def test_shutdown_stops_every_service_in_order_whatever_one_of_them_does(
         monkeypatch.setattr(api, "shutdown", shutdown)
 
     watch("plot", services.plot_api, raises=True)
+    watch("heatmap", services.heatmap_api, raises=False)
     watch("serial", services.serial_api, raises=False)
     watch("ppk2", services.ppk2_api, raises=False)
     with caplog.at_level(logging.ERROR):
         services.shutdown()  # nothing escapes: it runs inside a Qt slot in the application
-    assert stopped == ["plot", "serial", "ppk2"]
+    assert stopped == ["plot", "heatmap", "serial", "ppk2"]
     assert "停止绘图服务失败" in caplog.text
     assert services.serial_api.sessions() == []  # stopped all the same
 

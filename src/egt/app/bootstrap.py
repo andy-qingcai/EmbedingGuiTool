@@ -14,6 +14,8 @@ backends is the same code a real device runs:
 * plot - the same either way: it reads serial sessions through the serial
   tool's facade (so it opens ports only through the mock or real backends the
   serial tool was given) and files from disk.
+* heatmap - the same either way, built like the plot tool: serial sessions
+  through the serial tool's facade, files from disk.
 """
 
 from __future__ import annotations
@@ -35,6 +37,14 @@ from egt.shared.clock import SystemClock
 from egt.shared.events import EventBus
 from egt.shared.logging_setup import setup_logging
 from egt.shared.paths import resolve_workspace_dir, user_config_dir
+from egt.tools.heatmap.application.facade import SERVICE_KEY as HEATMAP_SERVICE_KEY
+from egt.tools.heatmap.application.facade import HeatmapApi
+from egt.tools.heatmap.application.service import HeatmapService
+from egt.tools.heatmap.infrastructure.file_source import FileSource as HeatmapFileSource
+from egt.tools.heatmap.infrastructure.serial_source import (
+    SerialFacadeSource as HeatmapSerialSource,
+)
+from egt.tools.heatmap.presentation.module import HeatmapToolModule
 from egt.tools.plot.application.facade import SERVICE_KEY as PLOT_SERVICE_KEY
 from egt.tools.plot.application.facade import PlotApi
 from egt.tools.plot.application.service import PlotService
@@ -77,6 +87,7 @@ ENTRY_POINT_GROUP = "egt.tools"
 SERIAL_TOOL_ID = "serial"
 PPK2_TOOL_ID = "ppk2"
 PLOT_TOOL_ID = "plot"
+HEATMAP_TOOL_ID = "heatmap"
 
 #: Settings every install starts with (stored user values override).
 DEFAULT_SETTINGS: Mapping[str, object] = {
@@ -115,10 +126,11 @@ class _CompositePortScanner:
 
 
 #: The services of :class:`AppServices` in the order they are stopped, with the
-#: name the log uses for each. The plot tool reads the serial one and closes a
-#: session through it, so it goes first; the probe comes last.
+#: name the log uses for each. The plot and heatmap tools read the serial one
+#: and close a session through it, so they go first; the probe comes last.
 SHUTDOWN_ORDER = (
     ("绘图", "plot_api"),
+    ("热图", "heatmap_api"),
     ("串口", "serial_api"),
     ("功耗", "ppk2_api"),
 )
@@ -134,6 +146,7 @@ class AppServices:
     serial_api: SerialToolApi
     ppk2_api: Ppk2Api
     plot_api: PlotApi
+    heatmap_api: HeatmapApi
     workspace_dir: Path
     config_dir: Path
     services: Mapping[str, object]
@@ -143,8 +156,8 @@ class AppServices:
     def shutdown(self) -> None:
         """Stop every service, in dependency order, whatever the one before did.
 
-        The plot tool reads the serial one and closes a session through it, so
-        it goes first; the probe comes last. Each service is stopped even when
+        The plot and heatmap tools read the serial one and close a session
+        through it, so they go first; the probe comes last. Each service is stopped even when
         the one before raised: a probe left measuring because another shutdown
         failed would never be told to stop. This runs on ``aboutToQuit``, where
         an exception would end the process - it is logged instead (Chinese, so
@@ -234,12 +247,21 @@ def build_services(
         serial_source=SerialFacadeSource(serial_api), file_source=FileSource(), clock=clock
     )
 
+    # The heatmap tool is built the same way: it shares nothing with the plot
+    # tool but the serial facade both read.
+    heatmap_api: HeatmapApi = HeatmapService(
+        serial_source=HeatmapSerialSource(serial_api),
+        file_source=HeatmapFileSource(),
+        clock=clock,
+    )
+
     registry = ToolRegistry()
     # These tools need a service injected, so the composition root registers
     # them itself instead of leaving them to entry-point discovery.
     registry.register(SerialToolModule(serial_api))
     registry.register(Ppk2ToolModule(ppk2_api))
     registry.register(PlotToolModule(plot_api))
+    registry.register(HeatmapToolModule(heatmap_api))
     discovery = EntryPointDiscovery(ENTRY_POINT_GROUP).discover()
     for module in discovery.modules:
         registry.register(module)
@@ -253,12 +275,14 @@ def build_services(
         serial_api=serial_api,
         ppk2_api=ppk2_api,
         plot_api=plot_api,
+        heatmap_api=heatmap_api,
         workspace_dir=workspace,
         config_dir=config_root,
         services={
             SERVICE_KEY: serial_api,
             PPK2_SERVICE_KEY: ppk2_api,
             PLOT_SERVICE_KEY: plot_api,
+            HEATMAP_SERVICE_KEY: heatmap_api,
         },
         discovery_issues=discovery.issues,
         mock=mock,
@@ -279,6 +303,7 @@ __all__ = [
     "ENV_MOCK",
     "ENV_OPEN",
     "ENTRY_POINT_GROUP",
+    "HEATMAP_TOOL_ID",
     "PLOT_TOOL_ID",
     "PPK2_TOOL_ID",
     "SERIAL_TOOL_ID",

@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="egt",
         description=(
             "EGT 嵌入式工具箱：可插拔的跨平台嵌入式 GUI 工具集"
-            "（内置：多串口调试、功耗分析 PPK2、绘图、CRC 计算）。"
+            "（内置：多串口调试、功耗分析 PPK2、绘图、热图、CRC 计算）。"
         ),
     )
     parser.add_argument("--version", action="version", version=f"egt {__version__}")
@@ -51,8 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--demo",
         action="store_true",
         help=(
-            "启动后自动打开三个模拟串口会话、开始一段模拟功耗测量，"
-            "并绘制传感器会话的曲线（隐含 --mock），用于无硬件演示"
+            "启动后自动打开四个模拟串口会话、开始一段模拟功耗测量、"
+            "绘制传感器会话的曲线，并在热图工具里回放模拟矩阵设备"
+            "（隐含 --mock），用于无硬件演示"
         ),
     )
     parser.add_argument(
@@ -147,8 +148,9 @@ def run(
     app.setApplicationDisplayName("EGT 嵌入式工具箱")
     window = options.create_main_window()
     app.installEventFilter(QuitThroughWindow(window))
-    # One connection: the order (the plot tool closes a session it opened
-    # through the serial service, so it goes first; the probe comes last) and
+    # One connection: the order (the plot and heatmap tools close a session
+    # they opened through the serial service, so they go first; the probe
+    # comes last) and
     # the guarding of each step live in one place, AppServices.shutdown().
     # A plain function, not the bound method: PyQt keeps a weak reference to
     # the receiver of a bound method, and AppServices (a slots dataclass)
