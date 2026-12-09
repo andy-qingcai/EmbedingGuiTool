@@ -12,12 +12,13 @@ Endpoint grammar (see ``docs/serial-infrastructure.md`` for the full table):
   writes land in B's buffer and vice versa, no echo. Both directions are
   capped at 1 MiB; overflow drops the OLDEST bytes, counts them in
   ``overflow_bytes`` and logs one warning.
-* ``sim://sensor`` / ``sim://echo`` / ``sim://binary`` - canned devices.
+* ``sim://sensor`` / ``sim://echo`` / ``sim://binary`` / ``sim://matrix`` - canned devices.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -408,10 +409,72 @@ class _BinaryDevice(_SimDevice):
         return b"\xAA\x55" + body + bytes([xor])
 
 
+class _MatrixDevice(_SimDevice):
+    """One frame per 100 ms: ``AA 55 | seq u8 | 24 x 32 bytes | xor u8`` (772 bytes).
+
+    A frame is a 24-row by 32-column picture of uint8 values: a hot spot
+    travelling a Lissajous figure over a cold background, with two warm
+    patches fixed in the bottom corners. No randomness anywhere - every run
+    sends the same pictures, so a test can check a cell by its number. The
+    checksum is the XOR of every byte after the ``AA 55`` magic (seq and the
+    cells), which lets a reader skip both the sequence number and the tail.
+    """
+
+    __slots__ = ("_period_ns", "_next_ns", "_seq")
+
+    PERIOD_NS = 100_000_000
+    ROWS = 24
+    COLS = 32
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._next_ns: int | None = None
+        self._seq = 0
+
+    def poll(self, now_ns: int) -> None:
+        if self._next_ns is None:
+            self._next_ns = now_ns + self.PERIOD_NS
+        while self._next_ns <= now_ns:
+            self.outbox += self._frame(self._seq)
+            self._seq = (self._seq + 1) & 0xFF
+            self._next_ns += self.PERIOD_NS
+
+    def feed(self, data: bytes) -> None:
+        return  # the device ignores commands
+
+    def next_wake_ns(self) -> int | None:
+        return self._next_ns
+
+    def _frame(self, seq: int) -> bytes:
+        # x = sin(3t), y = sin(2t + 90 deg): a closed figure over 256 frames.
+        phase = seq / 256.0 * 2.0 * math.pi
+        hot_x = (self.COLS - 1) / 2.0 * (1.0 + math.sin(3.0 * phase))
+        hot_y = (self.ROWS - 1) / 2.0 * (1.0 + math.sin(2.0 * phase + math.pi / 2.0))
+        cells = bytearray(self.ROWS * self.COLS)
+        for row in range(self.ROWS):
+            for column in range(self.COLS):
+                value = 18.0  # the cold background
+                value += self._blob(column, row, hot_x, hot_y, 2.2, 237.0)
+                value += self._blob(column, row, 2.0, self.ROWS - 2.0, 2.5, 90.0)
+                value += self._blob(column, row, self.COLS - 3.0, self.ROWS - 2.0, 3.5, 60.0)
+                cells[row * self.COLS + column] = min(255, max(0, round(value)))
+        body = bytes([seq & 0xFF]) + bytes(cells)
+        xor = 0
+        for byte in body:
+            xor ^= byte
+        return b"\xAA\x55" + body + bytes([xor])
+
+    @staticmethod
+    def _blob(x: float, y: float, cx: float, cy: float, sigma: float, peak: float) -> float:
+        """A round hill of ``peak`` at ``(cx, cy)``; cells are squares, so x and y count alike."""
+        return peak * math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2.0 * sigma * sigma))
+
+
 _DEVICE_TYPES: dict[str, type[_SimDevice]] = {
     "sensor": _SensorDevice,
     "echo": _EchoDevice,
     "binary": _BinaryDevice,
+    "matrix": _MatrixDevice,
 }
 
 
@@ -424,7 +487,7 @@ def parse_sim_endpoint(endpoint: str) -> str | None:
     return name if name in _DEVICE_TYPES else None
 
 
-#: Three VIRTUAL PortInfo entries handed out when EGT runs in mock mode (EGT_MOCK=1).
+#: The virtual PortInfo entries handed out when EGT runs in mock mode (EGT_MOCK=1).
 SIM_PORTS: tuple[PortInfo, ...] = (
     PortInfo(
         device="sim://sensor",
@@ -444,11 +507,17 @@ SIM_PORTS: tuple[PortInfo, ...] = (
         hwid="virtual",
         kind=PortKind.VIRTUAL,
     ),
+    PortInfo(
+        device="sim://matrix",
+        description="EGT 模拟设备：矩阵帧源（每 100 ms 一帧 AA 55..，24 行 × 32 列，用于热图演示）",
+        hwid="virtual",
+        kind=PortKind.VIRTUAL,
+    ),
 )
 
 
 class SimPortScanner:
-    """Lists exactly the three canned ``sim://`` devices."""
+    """Lists exactly the canned ``sim://`` devices."""
 
     def list_ports(self) -> list[PortInfo]:
         return list(SIM_PORTS)
@@ -565,7 +634,7 @@ class SimTransport:
 
 
 class SimTransportFactory:
-    """Creates :class:`SimTransport` for ``sim://sensor|echo|binary``.
+    """Creates :class:`SimTransport` for ``sim://sensor|echo|binary|matrix``.
 
     ``clock`` defaults to :class:`SystemClock`; tests inject ``ManualClock``
     for fully deterministic device timing.
@@ -582,7 +651,7 @@ class SimTransportFactory:
         if kind is None:
             raise TransportError(
                 TransportErrorKind.UNSUPPORTED,
-                f"sim 后端不支持端点 {config.endpoint}（可用：sim://sensor、sim://echo、sim://binary）",
+                f"sim 后端不支持端点 {config.endpoint}（可用：sim://sensor、sim://echo、sim://binary、sim://matrix）",
             )
         device = _DEVICE_TYPES[kind]()
         return SimTransport(config.endpoint, device, self._clock)

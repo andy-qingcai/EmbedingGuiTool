@@ -249,7 +249,7 @@ def test_binary_frames_structure_timing_and_xor() -> None:
     clock.advance(300_000_000)
     frame0 = binary.read(0.05, 256)
     assert len(frame0) == 13
-    assert frame0[:2] == b"\xAA\x55"
+    assert frame0[:2] == b"\xaa\x55"
     assert frame0[2] == 8  # payload length
     assert frame0[3] == 0  # seq starts at 0
     assert frame0[4:12] == bytes(range(8))  # payload: seq+i
@@ -265,6 +265,45 @@ def test_binary_frames_structure_timing_and_xor() -> None:
     binary.write(b"ignored")  # binary device ignores input
     assert binary.read(0.01, 256) == b""
     binary.close()
+
+
+#: ``sim://matrix``: AA 55 | seq | 24 x 32 cells | xor.
+MATRIX_FRAME = 772
+
+
+def test_matrix_frames_structure_timing_xor_and_picture() -> None:
+    clock, matrix = make_sim("matrix")
+    assert matrix.read(0.01, 1024) == b""  # first frame due 100 ms after open
+    clock.advance(100_000_000)
+    frame0 = matrix.read(0.05, 1024)
+    assert len(frame0) == MATRIX_FRAME and frame0[:2] == b"\xaa\x55" and frame0[2] == 0
+    xor = 0
+    for byte in frame0[2:-1]:
+        xor ^= byte
+    assert frame0[-1] == xor
+    cells0 = frame0[3:-1]
+    assert len(cells0) == 24 * 32  # rows by columns, uint8 each
+    assert all(18 <= value <= 255 for value in cells0)  # 18: the cold background
+    clock.advance(2_100_000_000)  # 21 more frames due, drained in two pieces
+    frames = matrix.read(0.05, 1024) + matrix.read(0.05, 65536)
+    assert len(frames) == 21 * MATRIX_FRAME
+    assert [frames[index * MATRIX_FRAME + 2] for index in range(21)] == list(range(1, 22))
+    cells21 = frames[20 * MATRIX_FRAME + 3 : 21 * MATRIX_FRAME - 1]
+    assert cells21 != cells0  # the picture moves on from frame to frame
+    matrix.write(b"ignored")  # the matrix device ignores input
+    assert matrix.read(0.01, 1024) == b""
+    matrix.close()
+
+
+def test_matrix_frames_are_the_same_on_every_run() -> None:
+    def first_frame() -> bytes:
+        clock, matrix = make_sim("matrix")
+        clock.advance(100_000_000)
+        frame = matrix.read(0.05, 1024)
+        matrix.close()
+        return frame
+
+    assert first_frame() == first_frame()  # no randomness: a test may know its cells
 
 
 def test_sim_overflow_caps_outbox_counts_and_warns_once(caplog: pytest.LogCaptureFixture) -> None:
@@ -303,9 +342,12 @@ def test_sim_lifecycle_errors() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("endpoint", ["sim://sensor", "sim://echo", "sim://binary", "SIM://ECHO"])
+@pytest.mark.parametrize(
+    "endpoint",
+    ["sim://sensor", "sim://echo", "sim://binary", "sim://matrix", "SIM://ECHO"],
+)
 def test_parse_sim_endpoint_valid(endpoint: str) -> None:
-    assert parse_sim_endpoint(endpoint) in {"sensor", "echo", "binary"}
+    assert parse_sim_endpoint(endpoint) in {"sensor", "echo", "binary", "matrix"}
 
 
 @pytest.mark.parametrize(
@@ -319,7 +361,13 @@ def test_parse_sim_endpoint_invalid(endpoint: str) -> None:
 def test_sim_ports_constants() -> None:
     from egt.tools.serial.application.dtos import PortKind
 
-    assert [port.device for port in SIM_PORTS] == ["sim://sensor", "sim://echo", "sim://binary"]
+    assert [port.device for port in SIM_PORTS] == [
+        "sim://sensor",
+        "sim://echo",
+        "sim://binary",
+        "sim://matrix",
+    ]
+    assert all(port.description.startswith("EGT 模拟设备") for port in SIM_PORTS)
     assert all(port.kind is PortKind.VIRTUAL for port in SIM_PORTS)
     scanner = SimPortScanner()
     assert scanner.list_ports() == list(SIM_PORTS)
@@ -330,6 +378,7 @@ def test_sim_factory_create_malformed_is_unsupported() -> None:
     with pytest.raises(TransportError) as exc_info:
         factory.create(SerialConfig("sim://teleporter"))
     assert exc_info.value.kind is TransportErrorKind.UNSUPPORTED
+    assert "sim://matrix" in str(exc_info.value)  # the message names every device there is
 
 
 # ---------------------------------------------------------------------------
