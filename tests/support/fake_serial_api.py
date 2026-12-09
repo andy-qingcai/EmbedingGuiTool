@@ -121,13 +121,18 @@ class FakeSerialApi:
         config: SerialConfig | None = None,
         state: SessionState = SessionState.OPEN,
         encoding: str = "utf-8",
+        framing: FramingMode = FramingMode.LINE,
     ) -> SessionSnapshot:
-        """Register a session the way the service holds one, without announcing it."""
+        """Register a session the way the service holds one, without announcing it.
+
+        Framing defaults to the serial tool's default (whole lines).
+        """
         snapshot = make_snapshot(
             session_id=session_id,
             config=config if config is not None else SerialConfig(endpoint=DEFAULT_ENDPOINT),
             state=state,
             encoding=encoding,
+            framing=framing,
         )
         self.snapshots.append(snapshot)
         return snapshot

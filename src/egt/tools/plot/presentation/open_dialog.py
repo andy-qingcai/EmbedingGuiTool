@@ -1,0 +1,246 @@
+"""The "open a serial port for the plot" dialog.
+
+``api.list_serial_ports()`` may block for seconds, so it runs on a background
+Python thread and comes back through a queued Qt signal; meanwhile the dialog
+shows "枚举中…". The endpoint field is the source of truth: picking a port
+fills it, typing a URL (``sim://sensor``, ``pair://x#a`` …) works directly.
+
+Nothing is opened here. The dialog only collects an endpoint, a baudrate and a
+label; the pane then asks the facade, which asks the serial service - the one
+owner of every port. That request leaves from the user's click on 「打开」 and
+from nowhere else.
+
+Settings keys (prefix ``plot.last.``): ``plot.last.endpoint`` ``plot.last.baudrate``
+``plot.last.label``.
+"""
+
+from __future__ import annotations
+
+import threading
+
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from egt.platform.application.settings import SettingsService
+from egt.tools.plot.application.dtos import SourcePort
+from egt.tools.plot.application.facade import PlotApi
+
+SETTINGS_PREFIX = "plot.last."
+DEFAULT_BAUDRATE = 115200
+
+#: Offered baudrates; the field stays editable for anything else.
+BAUDRATES = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1_000_000, 2_000_000)
+
+
+class OpenSerialDialog(QDialog):
+    """Collect an endpoint, a baudrate and a label for ``PlotApi.open_serial``."""
+
+    #: Port enumeration finished on the worker thread (a list of SourcePort, may be empty).
+    ports_loaded = pyqtSignal(object)
+    #: Port enumeration failed on the worker thread.
+    ports_failed = pyqtSignal(str)
+
+    def __init__(
+        self,
+        api: PlotApi,
+        settings: SettingsService | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("打开串口（绘图）")
+        self._api = api
+        self._settings = settings if settings is not None else SettingsService()
+        self._scanning = False
+        self._started = False
+
+        # ---- port row ------------------------------------------------------------
+        self.port_combo = QComboBox()
+        self.port_combo.addItem("（手动输入地址）", None)
+        self.port_combo.currentIndexChanged.connect(self._on_port_selected)
+
+        self.refresh_button = QPushButton("刷新")
+        self.refresh_button.clicked.connect(self.refresh_ports)
+
+        self.enum_status_label = QLabel("")
+
+        port_row = QHBoxLayout()
+        port_row.addWidget(self.port_combo, 1)
+        port_row.addWidget(self.refresh_button)
+
+        # ---- fields ---------------------------------------------------------------
+        self.endpoint_edit = QLineEdit()
+        self.endpoint_edit.setPlaceholderText("COM3 / /dev/cu.usbserial-1420 / sim://sensor")
+        self.endpoint_edit.textChanged.connect(self._validate)
+
+        self.baud_combo = QComboBox()
+        self.baud_combo.setEditable(True)
+        for preset in BAUDRATES:
+            self.baud_combo.addItem(str(preset))
+        self.baud_combo.setCurrentText(str(DEFAULT_BAUDRATE))
+        self.baud_combo.editTextChanged.connect(lambda _text: self._validate())
+
+        self.label_edit = QLineEdit()
+        self.label_edit.setPlaceholderText("可选：曲线表与数据源栏里显示的名字")
+        self.label_edit.textChanged.connect(lambda _text: self._validate())
+
+        self.busy_label = QLabel()
+        self.busy_label.setWordWrap(True)
+
+        self.error_label = QLabel()
+        self.error_label.setWordWrap(True)
+        self.error_label.hide()
+
+        self.note_label = QLabel("打开串口会翻转 DTR / RTS，可能复位接在这个口上的板子。")
+        self.note_label.setWordWrap(True)
+
+        form = QFormLayout()
+        form.addRow("串口地址", self.endpoint_edit)
+        form.addRow("波特率", self.baud_combo)
+        form.addRow("名称", self.label_edit)
+
+        self._buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self._buttons.button(QDialogButtonBox.StandardButton.Ok).setText("打开")
+        self._buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        self._buttons.accepted.connect(self.accept)
+        self._buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(port_row)
+        layout.addWidget(self.enum_status_label)
+        layout.addLayout(form)
+        layout.addWidget(self.busy_label)
+        layout.addWidget(self.note_label)
+        layout.addWidget(self.error_label)
+        layout.addWidget(self._buttons)
+
+        self.ports_loaded.connect(self._on_ports_loaded)
+        self.ports_failed.connect(self._on_ports_failed)
+        self._restore()
+        self._validate()
+
+    # ---- result -------------------------------------------------------------------
+
+    @property
+    def endpoint(self) -> str:
+        return self.endpoint_edit.text().strip()
+
+    @property
+    def baudrate(self) -> int | None:
+        """The typed baudrate, or ``None`` when it is not a positive integer."""
+        text = self.baud_combo.currentText().strip()
+        return int(text) if text.isdigit() and int(text) > 0 else None
+
+    @property
+    def label(self) -> str | None:
+        return self.label_edit.text().strip() or None
+
+    # ---- lifecycle ----------------------------------------------------------------
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if not self._started:
+            self._started = True
+            self.refresh_ports()
+
+    def accept(self) -> None:  # noqa: N802 - Qt override
+        self._validate()
+        if self.error_label.isVisible():
+            return
+        self._save()
+        super().accept()
+
+    def _restore(self) -> None:
+        self.endpoint_edit.setText(str(self._settings.get(SETTINGS_PREFIX + "endpoint", "") or ""))
+        self.label_edit.setText(str(self._settings.get(SETTINGS_PREFIX + "label", "") or ""))
+        baudrate = self._settings.get(SETTINGS_PREFIX + "baudrate", DEFAULT_BAUDRATE)
+        self.baud_combo.setCurrentText(str(baudrate if baudrate else DEFAULT_BAUDRATE))
+
+    def _save(self) -> None:
+        self._settings.set(SETTINGS_PREFIX + "endpoint", self.endpoint)
+        self._settings.set(SETTINGS_PREFIX + "baudrate", self.baudrate or DEFAULT_BAUDRATE)
+        self._settings.set(SETTINGS_PREFIX + "label", self.label or "")
+
+    # ---- validation ----------------------------------------------------------------
+
+    def _validate(self) -> None:
+        problem = ""
+        if not self.endpoint:
+            problem = "请输入串口地址"
+        elif self.baudrate is None:
+            problem = "波特率必须是正整数"
+        self.error_label.setText(problem)
+        self.error_label.setVisible(bool(problem))
+        ok = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok.setEnabled(not problem)
+        try:
+            busy = bool(self.endpoint) and self._api.is_endpoint_busy(self.endpoint)
+            self.busy_label.setText("这个端口已被另一个会话占用，打开会失败。" if busy else "")
+        except Exception as exc:  # noqa: BLE001 - reported where the user types
+            self.busy_label.setText(f"无法确认端口状态：{exc}")
+
+    # ---- port enumeration (background thread -> signals) ----------------------------
+
+    def refresh_ports(self) -> None:
+        if self._scanning:
+            return
+        self._scanning = True
+        self.refresh_button.setEnabled(False)
+        self.enum_status_label.setText("枚举中…")
+        self.port_combo.blockSignals(True)
+        self.port_combo.clear()
+        self.port_combo.addItem("（手动输入地址）", None)
+        self.port_combo.blockSignals(False)
+
+        def work() -> None:
+            try:
+                ports = self._api.list_serial_ports()
+            except Exception as exc:  # noqa: BLE001 - every failure must be visible
+                self.ports_failed.emit(str(exc))
+            else:
+                self.ports_loaded.emit(ports)
+
+        threading.Thread(target=work, daemon=True, name="plot-port-scan").start()
+
+    def _on_ports_loaded(self, ports: object) -> None:
+        self._scanning = False
+        self.refresh_button.setEnabled(True)
+        self.port_combo.blockSignals(True)
+        self.port_combo.clear()
+        self.port_combo.addItem("（手动输入地址）", None)
+        listed = (
+            [port for port in ports if isinstance(port, SourcePort)]
+            if isinstance(ports, list)
+            else []
+        )
+        for port in listed:
+            self.port_combo.addItem(
+                port.device if not port.description else f"{port.device} - {port.description}",
+                port.device,
+            )
+        self.port_combo.blockSignals(False)
+        self.enum_status_label.setText(
+            f"找到 {len(listed)} 个串口" if listed else "没有找到串口：可以手动输入地址"
+        )
+
+    def _on_ports_failed(self, message: str) -> None:
+        self._scanning = False
+        self.refresh_button.setEnabled(True)
+        self.enum_status_label.setText(f"枚举串口失败：{message}（可以手动输入地址）")
+
+    def _on_port_selected(self, index: int) -> None:
+        device = self.port_combo.itemData(index)
+        if device:
+            self.endpoint_edit.setText(str(device))

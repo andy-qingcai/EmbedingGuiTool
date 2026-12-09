@@ -1,0 +1,640 @@
+"""PlotPane tests: rows, traces, source controls, parser bar, display options, errors.
+
+The pane is driven the way the module drives it: the fake api delivers its
+events synchronously to a small adapter that forwards them to the pane.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import pytest
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import QWidget
+
+from egt.platform.application.settings import SettingsService
+from egt.tools.plot.application.ports import SourceError
+from egt.tools.plot.domain.spec import ParseKind, ParserSpec
+from egt.tools.plot.domain.store import SeriesStore
+from egt.tools.plot.presentation.view import (
+    DEFAULT_WINDOW_POINTS,
+    NOTICE_MS,
+    SETTING_PARSER,
+    SETTING_SERIES_COLORS,
+    SETTING_SERIES_HIDDEN,
+    SETTING_WINDOW_MODE,
+    SETTING_WINDOW_POINTS,
+    PlotPane,
+)
+from tests.gui.plot.fake_api import FakePlotApi, make_batch, serial_info
+
+pytestmark = pytest.mark.gui
+
+LEFT = Qt.MouseButton.LeftButton
+
+
+# ---- helpers ----------------------------------------------------------------------
+
+
+class Wire:
+    """What the module's bridge does, without the queue: events straight into the pane."""
+
+    def __init__(self, pane: PlotPane) -> None:
+        self.pane = pane
+
+    def on_rows(self, batch) -> None:  # noqa: ANN001 - PlotListener
+        self.pane.apply_batch(batch)
+
+    def on_snapshot(self, snapshot) -> None:  # noqa: ANN001 - PlotListener
+        self.pane.apply_snapshot(snapshot)
+
+    def on_stats(self, snapshot) -> None:  # noqa: ANN001 - PlotListener
+        self.pane.apply_stats(snapshot)
+
+
+@dataclass
+class Harness:
+    api: FakePlotApi
+    settings: SettingsService
+    pane: PlotPane = field(init=False)
+    colours: list[QColor | None] = field(default_factory=list)
+    colour_requests: list[QColor] = field(default_factory=list)
+    files: list[str | None] = field(default_factory=list)
+    serials: list[tuple[str, int, str | None] | None] = field(default_factory=list)
+
+
+def make_pane(
+    qtbot, *, settings: SettingsService | None = None, sync: bool = True, **keywords
+) -> Harness:
+    harness = Harness(api=FakePlotApi(**keywords), settings=settings or SettingsService())
+
+    def colour_picker(initial: QColor) -> QColor | None:
+        harness.colour_requests.append(initial)
+        return harness.colours.pop(0) if harness.colours else None
+
+    pane = PlotPane(
+        harness.api,
+        settings=harness.settings,
+        color_picker=colour_picker,
+        file_picker=lambda _parent: harness.files.pop(0) if harness.files else None,
+        serial_picker=lambda *_args: harness.serials.pop(0) if harness.serials else None,
+    )
+    harness.pane = pane
+    qtbot.addWidget(pane)
+    pane.resize(680, 760)
+    pane.show()
+    harness.api.subscribe(Wire(pane))
+    if sync:
+        pane.rebuild()
+    return harness
+
+
+def choose(combo, data: object) -> None:  # noqa: ANN001 - test helper
+    index = combo.findData(data)
+    assert index >= 0, f"{data!r} is not offered"
+    combo.setCurrentIndex(index)
+
+
+def click(qtbot, widget: QWidget) -> None:
+    qtbot.mouseClick(widget, LEFT)
+
+
+def table_text(pane: PlotPane, row: int, column: int) -> str:
+    item = pane.series_table.item(row, column)
+    assert item is not None
+    return item.text()
+
+
+def sensor_lines(lines: int) -> str:
+    return "".join(f"T={25 + i}.3,H={60 + i}.2,N={i}\n" for i in range(lines))
+
+
+def choose_session(harness: Harness, source_id: str) -> None:
+    combo = harness.pane.session_combo
+    combo.activated.emit(combo.findData(source_id))
+
+
+# ---- rows ---------------------------------------------------------------------------
+
+
+class TestRows:
+    def test_rebuild_reads_the_rows_that_were_already_there(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(20), notify=False)  # never delivered to the pane
+        assert harness.pane.row_count == 0
+        harness.pane.rebuild()
+        assert harness.pane.row_count == 20
+        assert harness.pane.series_names == ("T", "H", "N")
+        assert harness.pane.value_at("T", 3) == 28.3
+        assert harness.pane.value_at("N", 19) == 19.0
+
+    def test_a_batch_adds_only_the_rows_the_copy_lacks(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.pane.apply_batch(make_batch(0, [1.0, 2.0, 3.0]))
+        assert harness.pane.row_count == 3
+        harness.pane.apply_batch(make_batch(0, [1.0, 2.0, 3.0]))  # a duplicate changes nothing
+        assert harness.pane.row_count == 3
+        harness.pane.apply_batch(make_batch(2, [3.0, 4.0, 5.0]))  # overlap: only the new tail
+        assert harness.pane.row_count == 5
+        assert harness.pane.value_at("ch1", 4) == 5.0
+
+    def test_rows_that_skipped_past_the_display_are_read_back(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(10), notify=False)
+        harness.api.feed_text(sensor_lines(5))  # rows 10..15 do arrive
+        assert harness.pane.row_count == 15  # rows 0..10 came from the facade
+        assert harness.pane.value_at("N", 0) == 0.0
+
+    def test_a_copy_rebuilt_after_eviction_starts_where_the_rows_start(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.store = SeriesStore(max_rows=64)
+        harness.api.push_values([float(index) for index in range(100)], notify=False)
+        assert harness.api.store.first_index > 0
+        harness.pane.rebuild()
+        assert harness.pane.first_index == harness.api.store.first_index
+        assert harness.pane.row_count == harness.api.store.row_count
+
+    def test_a_new_source_restarts_the_copy_from_zero(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(8))
+        harness.api.seed(sources=[serial_info("s1", "sensor")])
+        choose_session(harness, "s1")
+        assert harness.pane.row_count == 0
+        harness.api.feed_text(sensor_lines(3))
+        assert harness.pane.row_count == 3
+
+    def test_detaching_keeps_the_rows_on_screen(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.seed(source=serial_info("s1", "sensor"))
+        harness.api.feed_text(sensor_lines(8))
+        click(qtbot, harness.pane.detach_button)
+        assert harness.pane.row_count == 8
+        assert harness.pane.source_label.text() == "未选择数据源"
+        assert not harness.pane.detach_button.isEnabled()
+
+    def test_clear_empties_the_copy_and_the_table(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(8))
+        click(qtbot, harness.pane.clear_button)
+        assert harness.pane.row_count == 0
+        assert harness.pane.series_names == ()
+        assert harness.pane.series_table.isHidden()
+        assert not harness.pane.clear_button.isEnabled()
+
+    def test_a_parser_change_restarts_the_copy(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(8))
+        click(qtbot, harness.pane.apply_parser_button)  # the same spec, re-applied
+        assert harness.pane.row_count == 0
+
+    def test_an_overflow_rebuilds_the_copy_and_the_notice_fades(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(30), notify=False)  # the display missed it all
+        assert harness.pane.row_count == 0
+        harness.pane.show_overflow(4)
+        assert harness.pane.row_count == 30
+        assert "丢弃了 4 个显示事件" in harness.pane.notice_text
+        qtbot.waitUntil(lambda: harness.pane.notice_text == "", timeout=NOTICE_MS + 2000)
+
+    def test_chunks_the_worker_dropped_are_counted_in_the_status_line(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.seed(dropped_chunks=4)
+        assert "丢弃块 4" in harness.pane.stats_label.text()
+        assert "文本行 0" in harness.pane.stats_label.text()
+
+
+# ---- traces and the table ----------------------------------------------------------------
+
+
+class TestTraces:
+    def test_series_list_in_order_of_arrival_with_distinct_colours(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(3))
+        pane = harness.pane
+        assert pane.series_table.rowCount() == 3
+        assert [table_text(pane, row, 2) for row in range(3)] == ["T", "H", "N"]
+        colours = [pane.trace(name).color.name() for name in pane.series_names]
+        assert len(set(colours)) == 3
+
+    def test_the_table_shows_last_min_max_from_the_stats(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(3))
+        harness.api.emit_stats()
+        pane = harness.pane
+        assert [table_text(pane, 0, column) for column in (3, 4, 5)] == ["27.3", "25.3", "27.3"]
+        assert [table_text(pane, 2, column) for column in (3, 4, 5)] == ["2", "0", "2"]
+        assert pane.stats_label.text().startswith("行 3（保留 3，环形丢弃 0）")
+
+    def test_an_unchecked_series_is_hidden_and_remembered(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(2))
+        pane = harness.pane
+        shown = pane.series_table.item(1, 0)
+        assert shown is not None
+        shown.setCheckState(Qt.CheckState.Unchecked)
+        assert pane.trace("H").visible is False
+        assert pane.trace("T").visible is True
+        assert harness.settings.get(SETTING_SERIES_HIDDEN) == ["H"]
+        again = make_pane(qtbot, settings=harness.settings)
+        again.api.feed_text(sensor_lines(2))
+        assert again.pane.trace("H").visible is False
+        assert again.pane.trace("T").visible is True
+
+    def test_rechecking_a_series_shows_it_again(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(2))
+        pane = harness.pane
+        shown = pane.series_table.item(0, 0)
+        assert shown is not None
+        shown.setCheckState(Qt.CheckState.Unchecked)
+        shown.setCheckState(Qt.CheckState.Checked)
+        assert pane.trace("T").visible is True
+        assert harness.settings.get(SETTING_SERIES_HIDDEN) == []
+
+    def test_picking_a_colour_recolours_the_series_and_is_remembered(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(2))
+        before = harness.pane.trace("T").color
+        harness.colours.append(QColor("#123456"))
+        harness.pane._swatches["T"].click()
+        assert harness.colour_requests == [before]
+        assert harness.pane.trace("T").color.name() == "#123456"
+        assert harness.settings.get(SETTING_SERIES_COLORS) == {"T": "#123456"}
+        again = make_pane(qtbot, settings=harness.settings)
+        again.api.feed_text(sensor_lines(2))
+        assert again.pane.trace("T").color.name() == "#123456"
+        assert again.pane.trace("H").color.name() != "#123456"
+
+    def test_cancelling_the_colour_dialog_changes_nothing(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(2))
+        before = harness.pane.trace("T").color.name()
+        harness.pane._swatches["T"].click()  # the picker answers None
+        assert harness.pane.trace("T").color.name() == before
+        assert harness.settings.get(SETTING_SERIES_COLORS) is None
+
+    def test_series_that_disappear_leave_the_table(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(2))
+        choose(harness.pane.kind_combo, ParseKind.KEY_VALUE)
+        click(qtbot, harness.pane.apply_parser_button)
+        harness.api.feed_text("x=1\n")  # the new parser restarted the rows: only x exists
+        assert harness.pane.series_names == ("x",)
+        assert harness.pane.series_table.rowCount() == 1
+
+
+# ---- source controls ------------------------------------------------------------------------
+
+
+class TestSourceControls:
+    def test_alive_sessions_are_listed_and_a_closed_one_leaves_the_list(self, qtbot) -> None:
+        # The service offers alive sessions only (an opening one counts as
+        # alive), so a listed entry carries no state of its own.
+        harness = make_pane(qtbot)
+        harness.api.seed(sources=[serial_info("s1", "sensor"), serial_info("s2", "gps")])
+        combo = harness.pane.session_combo
+        assert [combo.itemText(index) for index in range(1, combo.count())] == ["sensor", "gps"]
+        assert combo.isEnabled()
+        harness.api.seed(
+            sources=[serial_info("s1", "sensor"), serial_info("s2", "gps", is_open=False)]
+        )
+        assert [combo.itemText(index) for index in range(1, combo.count())] == ["sensor"]
+
+    def test_choosing_a_session_attaches_and_names_the_source(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.seed(sources=[serial_info("s1", "sensor")])
+        choose_session(harness, "s1")
+        assert harness.api.requests.count("attach_serial") == 1
+        assert harness.pane.source_label.text() == "sensor"
+        assert harness.pane.state_label.text() == ""
+        assert harness.pane.detach_button.isEnabled()
+
+    def test_choosing_the_placeholder_or_the_current_session_does_nothing(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.seed(sources=[serial_info("s1", "sensor")], source=serial_info("s1", "sensor"))
+        harness.pane.session_combo.activated.emit(0)
+        choose_session(harness, "s1")
+        assert "attach_serial" not in harness.api.requests
+
+    def test_a_session_that_vanished_is_reported_not_crashed(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.seed(sources=[serial_info("s1", "sensor")])
+        harness.api.sources.clear()
+        choose_session(harness, "s1")
+        assert "没有这个数据源" in harness.pane.error_text
+
+    def test_without_a_serial_service_no_session_can_be_opened(self, qtbot) -> None:
+        harness = make_pane(qtbot, with_serial=False)
+        assert harness.pane.session_combo.count() == 1
+        assert not harness.pane.session_combo.isEnabled()
+        harness.serials.append(("COM9", 115200, None))
+        click(qtbot, harness.pane.open_serial_button)
+        assert harness.pane.error_text != ""
+        assert harness.api.opened == []
+
+    def test_open_serial_goes_through_the_picker(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.serials.append(("COM9", 230400, "lab"))
+        click(qtbot, harness.pane.open_serial_button)
+        assert harness.api.opened == [("COM9", 230400, "lab")]
+        assert harness.pane.source_label.text() == "lab"
+        assert harness.pane.state_label.text() == "由绘图工具打开"
+        assert harness.api.snapshot().owned is True
+
+    def test_cancelling_the_port_dialog_opens_nothing(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        click(qtbot, harness.pane.open_serial_button)
+        assert harness.api.opened == []
+
+    def test_a_port_that_fails_to_open_is_explained_and_keeps_the_rows(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(5))
+        harness.api.open_error = SourceError("串口 COM9 打开失败：busy")
+        harness.serials.append(("COM9", 115200, None))
+        click(qtbot, harness.pane.open_serial_button)
+        assert harness.pane.error_text == "串口 COM9 打开失败：busy"
+        assert harness.pane.row_count == 5  # a refused request renumbers nothing
+
+    def test_an_unexpected_failure_is_still_shown(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.open_error = RuntimeError("boom")
+        harness.serials.append(("COM9", 115200, None))
+        click(qtbot, harness.pane.open_serial_button)
+        assert harness.pane.error_text == "打开串口失败：boom"
+
+    def test_a_file_is_loaded_with_the_chosen_encoding(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.pane.encoding_combo.setCurrentText("gbk")
+        harness.files.append("/tmp/log/a.csv")
+        click(qtbot, harness.pane.open_file_button)
+        snapshot = harness.api.snapshot()
+        assert snapshot.source is not None
+        assert snapshot.source.display_name == "a.csv"
+        assert snapshot.source.encoding == "gbk"
+        assert snapshot.loading is True
+        assert harness.pane.state_label.text() == "读取中…"
+        assert not harness.pane.open_file_button.isEnabled()
+        assert harness.pane.open_file_button.text() == "读取中…"
+        assert not harness.pane.session_combo.isEnabled()
+        harness.api.finish_loading()
+        assert harness.pane.open_file_button.isEnabled()
+        assert harness.pane.open_file_button.text() == "打开文件…"
+        assert harness.pane.source_label.text() == "a.csv"
+        assert harness.settings.get("plot.last.encoding") == "gbk"
+
+    def test_cancelling_the_file_dialog_loads_nothing(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        click(qtbot, harness.pane.open_file_button)
+        assert "load_file" not in harness.api.requests
+
+    def test_a_refused_file_is_reported_inline_and_keeps_the_rows(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(4))
+        harness.api.load_error = SourceError("文件过大：a.csv 有 90.0 MB，上限 32 MB")
+        harness.files.append("/tmp/a.csv")
+        click(qtbot, harness.pane.open_file_button)
+        assert harness.pane.error_text.startswith("文件过大：a.csv")
+        assert harness.pane.row_count == 4
+
+    def test_an_async_file_error_reaches_the_error_label(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.files.append("/tmp/missing.csv")
+        click(qtbot, harness.pane.open_file_button)
+        harness.api.finish_loading(error="文件不存在：/tmp/missing.csv")
+        assert harness.pane.error_text == "文件不存在：/tmp/missing.csv"
+        assert harness.pane.open_file_button.isEnabled()
+
+
+# ---- parser bar ------------------------------------------------------------------------------
+
+SPECS = [
+    ("auto", ParserSpec()),
+    (
+        "delimited-semicolon-no-header",
+        ParserSpec(kind=ParseKind.DELIMITED, delimiter=";", header=False),
+    ),
+    ("delimited-tab-header", ParserSpec(kind=ParseKind.DELIMITED, delimiter="\t", header=True)),
+    ("delimited-automatic", ParserSpec(kind=ParseKind.DELIMITED)),
+    ("key-value", ParserSpec(kind=ParseKind.KEY_VALUE)),
+    ("regex", ParserSpec(kind=ParseKind.REGEX, pattern=r"(?P<t>\d+\.?\d*),\s*(?P<h>\d+)")),
+    (
+        "binary",
+        ParserSpec.binary(
+            frame_header_hex="AA 55", frame_length=13, field_format="BB8sB", field_names="s p x"
+        ),
+    ),
+    ("binary-big-endian", ParserSpec.binary(frame_length=4, byte_order=">", field_format="HH")),
+]
+
+
+class TestParserBar:
+    @pytest.mark.parametrize(("name", "spec"), SPECS, ids=[name for name, _spec in SPECS])
+    def test_every_spec_round_trips_through_the_bar(self, qtbot, name, spec) -> None:
+        harness = make_pane(qtbot)
+        harness.pane.fill_parser_bar(spec)
+        assert harness.pane.parser_spec() == spec
+
+    @pytest.mark.parametrize(("name", "spec"), SPECS, ids=[name for name, _spec in SPECS])
+    def test_every_spec_survives_the_settings(self, qtbot, name, spec) -> None:
+        harness = make_pane(qtbot)
+        harness.settings.set(SETTING_PARSER, spec.to_dict())
+        assert harness.pane.stored_parser() == spec
+        again = make_pane(qtbot, settings=harness.settings, sync=False)
+        assert again.pane.parser_spec() == spec  # offered in the bar from the start
+
+    @pytest.mark.parametrize(
+        ("kind", "shown"),
+        [
+            (ParseKind.AUTO, ()),
+            (ParseKind.KEY_VALUE, ()),
+            (ParseKind.DELIMITED, ("delimiter", "header")),
+            (ParseKind.REGEX, ("pattern",)),
+            (ParseKind.BINARY, ("hex", "length", "format", "order", "names")),
+        ],
+    )
+    def test_only_the_fields_of_the_chosen_kind_are_shown(self, qtbot, kind, shown) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        choose(pane.kind_combo, kind)
+        widgets = {
+            "delimiter": pane.delimiter_combo,
+            "header": pane.header_combo,
+            "pattern": pane.pattern_edit,
+            "hex": pane.frame_header_edit,
+            "length": pane.frame_length_spin,
+            "format": pane.field_format_edit,
+            "order": pane.byte_order_combo,
+            "names": pane.field_names_edit,
+        }
+        assert set(shown) <= set(widgets)
+        for name, widget in widgets.items():
+            assert widget.isHidden() == (name not in shown), f"{name} for {kind}"
+
+    def test_a_typed_delimiter_is_taken_literally(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        choose(pane.kind_combo, ParseKind.DELIMITED)
+        choose(pane.delimiter_combo, "custom")
+        pane.delimiter_combo.setEditText("|")
+        assert pane.parser_spec().delimiter == "|"
+
+    def test_a_known_delimiter_fills_its_own_item(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        pane.fill_parser_bar(ParserSpec(kind=ParseKind.DELIMITED, delimiter=";"))
+        assert pane.delimiter_combo.currentData() == ";"
+        pane.fill_parser_bar(ParserSpec(kind=ParseKind.DELIMITED, delimiter="|"))
+        assert pane.delimiter_combo.currentData() == "custom"
+        assert pane.delimiter_combo.currentText() == "|"
+
+    def test_applying_a_parser_sends_it_and_saves_it(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        choose(pane.kind_combo, ParseKind.REGEX)
+        pane.pattern_edit.setText(r"(?P<x>\d+)")
+        click(qtbot, pane.apply_parser_button)
+        assert harness.api.parser == ParserSpec(kind=ParseKind.REGEX, pattern=r"(?P<x>\d+)")
+        assert harness.settings.get(SETTING_PARSER) == harness.api.parser.to_dict()
+
+    def test_an_unusable_parser_is_explained_and_changes_nothing(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(4))
+        pane = harness.pane
+        choose(pane.kind_combo, ParseKind.REGEX)
+        pane.pattern_edit.setText("(?P<a>x)(?P<b>")  # does not compile
+        click(qtbot, pane.apply_parser_button)
+        assert pane.error_text != ""
+        assert harness.api.parser == ParserSpec()
+        assert pane.row_count == 4
+        assert harness.settings.get(SETTING_PARSER) is None
+
+    def test_typing_is_not_clobbered_by_routine_snapshots(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        choose(pane.kind_combo, ParseKind.REGEX)
+        pane.pattern_edit.setText(r"(?P<a>\d+)")
+        click(qtbot, pane.apply_parser_button)
+        pane.pattern_edit.setText(r"(?P<b>\d+)")  # typed, not applied
+        harness.api.emit_stats()
+        harness.api.seed(dropped_chunks=1)  # a structural push with the same parser
+        assert pane.pattern_edit.text() == r"(?P<b>\d+)"
+        harness.api.seed(parser=ParserSpec(kind=ParseKind.REGEX, pattern=r"(?P<c>\d+)"))
+        assert pane.pattern_edit.text() == r"(?P<c>\d+)"  # applied elsewhere: the bar follows
+
+    def test_an_unusable_saved_parser_is_ignored(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.settings.set(
+            SETTING_PARSER, ParserSpec(kind=ParseKind.REGEX, pattern="(").to_dict()
+        )
+        assert harness.pane.stored_parser() is None
+
+
+# ---- display options -----------------------------------------------------------------------
+
+
+class TestDisplayOptions:
+    def test_window_mode_and_size_drive_the_chart_and_are_saved(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        assert pane.chart.window_points == DEFAULT_WINDOW_POINTS
+        pane.window_spin.setValue(50)
+        assert pane.chart.window_points == 50
+        assert harness.settings.get(SETTING_WINDOW_POINTS) == 50
+        pane.window_combo.setCurrentIndex(1)
+        assert pane.chart.follow_all
+        assert not pane.window_spin.isEnabled()
+        assert harness.settings.get(SETTING_WINDOW_MODE) == "all"
+        pane.window_combo.setCurrentIndex(0)
+        assert not pane.chart.follow_all
+        assert pane.window_spin.isEnabled()
+
+    def test_settings_restore_the_window(self, qtbot) -> None:
+        settings = SettingsService(defaults={SETTING_WINDOW_MODE: "all", SETTING_WINDOW_POINTS: 77})
+        harness = make_pane(qtbot, settings=settings)
+        assert harness.pane.chart.follow_all
+        assert harness.pane.chart.window_points == 77
+        assert harness.pane.window_spin.value() == 77
+        assert harness.pane.window_combo.currentData() == "all"
+
+    def test_the_follow_checkbox_tracks_the_chart_both_ways(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(100))
+        pane = harness.pane
+        assert pane.follow_check.isChecked()
+        pane.chart.zoom_x(0.5)
+        assert not pane.follow_check.isChecked()
+        pane.follow_check.setChecked(True)
+        assert pane.chart.following
+
+    def test_reset_zoom_returns_to_the_automatic_view(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(100))
+        pane = harness.pane
+        pane.chart.grab()
+        pane.chart.zoom_x(0.5)
+        pane.chart.zoom_y(0.5)
+        assert not pane.chart.y_auto
+        click(qtbot, pane.reset_button)
+        assert pane.chart.y_auto and pane.chart.following
+        assert pane.follow_check.isChecked()
+
+    def test_pause_holds_the_picture_while_rows_keep_coming(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(100))
+        pane = harness.pane
+        assert pane.chart.range_x() == (0.0, 100.0)
+        pane.pause_check.setChecked(True)
+        assert pane.is_paused
+        harness.api.feed_text(sensor_lines(50))
+        assert pane.row_count == 150  # the copy grows in the background
+        assert pane.chart.range_x() == (0.0, 100.0)  # the picture stays where it was
+        pane.pause_check.setChecked(False)
+        assert not pane.is_paused
+        assert pane.chart.range_x() == (0.0, 150.0)
+
+    def test_the_scrollbar_works_only_when_not_following(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(1000))
+        pane = harness.pane
+        assert not pane.scrollbar.isEnabled()
+        pane.window_combo.setCurrentIndex(1)
+        pane.chart.zoom_x(0.5)
+        assert pane.scrollbar.isEnabled()
+        pane.scrollbar.setValue(300)
+        assert pane.chart.range_x() == (300.0, 800.0)
+        pane.follow_check.setChecked(True)
+        assert not pane.scrollbar.isEnabled()
+
+
+# ---- errors -----------------------------------------------------------------------
+
+
+class TestErrors:
+    def test_a_snapshot_error_is_shown_until_an_action_succeeds(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.seed(error="串口 COM9 打开失败：busy")
+        assert harness.pane.error_text == "串口 COM9 打开失败：busy"
+        harness.api.seed(error=None)
+        assert harness.pane.error_text == ""
+
+    def test_stats_pushes_do_not_wipe_an_error(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.seed(error="x")
+        harness.api.emit_stats()
+        assert harness.pane.error_text == "x"
+
+    def test_a_source_that_dies_keeps_the_rows_and_explains(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.seed(source=serial_info("s1", "sensor"))
+        harness.api.feed_text(sensor_lines(6))
+        harness.api.lose_source("数据源不可用：sensor：device lost")
+        assert harness.pane.row_count == 6
+        assert harness.pane.error_text == "数据源不可用：sensor：device lost"
+        assert harness.pane.state_label.text() == "已断开（已收到的数据保留）"
+
+    def test_an_owned_session_that_dies_says_whose_it_was_and_that_it_is_gone(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.open_serial("COM9")
+        harness.api.lose_source("数据源不可用：COM9：device lost")
+        assert harness.pane.state_label.text() == "由绘图工具打开，已断开（已收到的数据保留）"
