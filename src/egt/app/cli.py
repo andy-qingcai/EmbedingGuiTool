@@ -25,7 +25,7 @@ from egt.app.bootstrap import (
     log_level_from,
     setup_logging,
 )
-from egt.app.demo import open_demo_sessions, start_power_demo
+from egt.app.demo import open_demo_sessions, start_plot_demo, start_power_demo
 
 _LOG = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="egt",
         description=(
             "EGT 嵌入式工具箱：可插拔的跨平台嵌入式 GUI 工具集"
-            "（内置：多串口调试、功耗分析 PPK2、CRC 计算）。"
+            "（内置：多串口调试、功耗分析 PPK2、绘图、CRC 计算）。"
         ),
     )
     parser.add_argument("--version", action="version", version=f"egt {__version__}")
@@ -51,8 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--demo",
         action="store_true",
         help=(
-            "启动后自动打开三个模拟串口会话并开始一段模拟功耗测量"
-            "（隐含 --mock），用于无硬件演示"
+            "启动后自动打开三个模拟串口会话、开始一段模拟功耗测量，"
+            "并绘制传感器会话的曲线（隐含 --mock），用于无硬件演示"
         ),
     )
     parser.add_argument(
@@ -147,6 +147,9 @@ def run(
     app.setApplicationDisplayName("EGT 嵌入式工具箱")
     window = options.create_main_window()
     app.installEventFilter(QuitThroughWindow(window))
+    # Order matters: the plot tool closes a session it opened through the
+    # serial service, so it shuts down first; the probe comes last.
+    app.aboutToQuit.connect(options.plot_api.shutdown)
     app.aboutToQuit.connect(options.serial_api.shutdown)
     app.aboutToQuit.connect(options.ppk2_api.shutdown)
     window.show()
@@ -160,6 +163,7 @@ def run(
         # in the area, so every pane ends up side by side.
         start_power_demo(window, options)
         open_demo_sessions(window, options)
+        start_plot_demo(window, options)
     if on_ready is not None:
         on_ready(window)
     if exit_after_ms:

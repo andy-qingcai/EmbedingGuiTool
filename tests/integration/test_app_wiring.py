@@ -69,8 +69,7 @@ def recorder(services: AppServices):
     off = services.serial_api.subscribe(rec)
     yield rec
     off()
-    services.serial_api.shutdown()
-    services.ppk2_api.shutdown()
+    services.shutdown()
 
 
 def test_mock_mode_lists_only_virtual_ports(services: AppServices) -> None:
@@ -85,8 +84,7 @@ def test_production_mode_also_offers_virtual_ports(tmp_path: Path) -> None:
     services = build_services(mock=False, workspace_dir=tmp_path, config_dir=tmp_path / "config")
     ports = services.serial_api.list_ports()
     assert "sim://sensor" in {port.device for port in ports}
-    services.serial_api.shutdown()
-    services.ppk2_api.shutdown()
+    services.shutdown()
 
 
 def test_registry_holds_the_builtin_and_the_discovered_tool(services: AppServices) -> None:
@@ -218,6 +216,5 @@ class TestPpk2Wiring:
         would open it, and tests never open real ports."""
         services = build_services(mock=False, workspace_dir=tmp_path, config_dir=tmp_path / "cfg")
         assert services.ppk2_api.snapshot().state is ProbeState.DISCONNECTED
-        services.serial_api.shutdown()
-        services.ppk2_api.shutdown()
+        services.shutdown()
 

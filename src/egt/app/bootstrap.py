@@ -11,6 +11,9 @@ backends is the same code a real device runs:
 * PPK2 - production: ``Ppk2Gateway(PySerialPortFactory())``; mock: the same
   gateway on ``MockPortFactory.default_pair()``. Every measurement is captured
   to npz under ``<workspace>/sessions/ppk2_<timestamp>/``.
+* plot - the same either way: it reads serial sessions through the serial
+  tool's facade (so it opens ports only through the mock or real backends the
+  serial tool was given) and files from disk.
 """
 
 from __future__ import annotations
@@ -32,6 +35,12 @@ from egt.shared.clock import SystemClock
 from egt.shared.events import EventBus
 from egt.shared.logging_setup import setup_logging
 from egt.shared.paths import resolve_workspace_dir, user_config_dir
+from egt.tools.plot.application.facade import SERVICE_KEY as PLOT_SERVICE_KEY
+from egt.tools.plot.application.facade import PlotApi
+from egt.tools.plot.application.service import PlotService
+from egt.tools.plot.infrastructure.file_source import FileSource
+from egt.tools.plot.infrastructure.serial_source import SerialFacadeSource
+from egt.tools.plot.presentation.module import PlotToolModule
 from egt.tools.ppk2.application.facade import SERVICE_KEY as PPK2_SERVICE_KEY
 from egt.tools.ppk2.application.facade import Ppk2Api
 from egt.tools.ppk2.application.ports import ProbeGateway
@@ -67,6 +76,7 @@ ENV_EXIT_AFTER_MS = "EGT_EXIT_AFTER_MS"
 ENTRY_POINT_GROUP = "egt.tools"
 SERIAL_TOOL_ID = "serial"
 PPK2_TOOL_ID = "ppk2"
+PLOT_TOOL_ID = "plot"
 
 #: Settings every install starts with (stored user values override).
 DEFAULT_SETTINGS: Mapping[str, object] = {
@@ -113,11 +123,18 @@ class AppServices:
     event_bus: EventBus
     serial_api: SerialToolApi
     ppk2_api: Ppk2Api
+    plot_api: PlotApi
     workspace_dir: Path
     config_dir: Path
     services: Mapping[str, object]
     discovery_issues: tuple[DiscoveryIssue, ...]
     mock: bool
+
+    def shutdown(self) -> None:
+        """Stop every service, in dependency order (the plot tool reads the serial one)."""
+        self.plot_api.shutdown()
+        self.serial_api.shutdown()
+        self.ppk2_api.shutdown()
 
     def create_main_window(self) -> MainWindow:
         window = MainWindow(
@@ -191,11 +208,18 @@ def build_services(
         ppk2_gateway, NpzCaptureRepository(workspace / "sessions", clock=clock), clock
     )
 
+    # The plot tool opens ports only by asking the serial service, and reads
+    # what it subscribes to: the same facade the serial tool publishes.
+    plot_api: PlotApi = PlotService(
+        serial_source=SerialFacadeSource(serial_api), file_source=FileSource(), clock=clock
+    )
+
     registry = ToolRegistry()
-    # Both tools need a service injected, so the composition root registers them
-    # itself instead of leaving them to entry-point discovery.
+    # These tools need a service injected, so the composition root registers
+    # them itself instead of leaving them to entry-point discovery.
     registry.register(SerialToolModule(serial_api))
     registry.register(Ppk2ToolModule(ppk2_api))
+    registry.register(PlotToolModule(plot_api))
     discovery = EntryPointDiscovery(ENTRY_POINT_GROUP).discover()
     for module in discovery.modules:
         registry.register(module)
@@ -208,9 +232,14 @@ def build_services(
         event_bus=event_bus,
         serial_api=serial_api,
         ppk2_api=ppk2_api,
+        plot_api=plot_api,
         workspace_dir=workspace,
         config_dir=config_root,
-        services={SERVICE_KEY: serial_api, PPK2_SERVICE_KEY: ppk2_api},
+        services={
+            SERVICE_KEY: serial_api,
+            PPK2_SERVICE_KEY: ppk2_api,
+            PLOT_SERVICE_KEY: plot_api,
+        },
         discovery_issues=discovery.issues,
         mock=mock,
     )
@@ -230,6 +259,7 @@ __all__ = [
     "ENV_MOCK",
     "ENV_OPEN",
     "ENTRY_POINT_GROUP",
+    "PLOT_TOOL_ID",
     "PPK2_TOOL_ID",
     "SERIAL_TOOL_ID",
     "AppServices",

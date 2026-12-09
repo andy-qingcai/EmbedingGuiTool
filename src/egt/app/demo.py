@@ -3,9 +3,10 @@
 ``egt --demo`` (implies the mock backends) activates the serial tool, opens one
 session per simulated device - each in a different display format - and types a
 line into the echo device; it also activates the PPK2 tool and starts a
-measurement on the simulated probe. It does only what a user could click: the
-tools' public module API and the ``SerialToolApi`` / ``Ppk2Api`` facades.
-Nothing here touches transports or widgets directly.
+measurement on the simulated probe, and shows the sensor session as curves in
+the plot tool. It does only what a user could click: the tools' public module
+API and the ``SerialToolApi`` / ``Ppk2Api`` / ``PlotApi`` facades. Nothing
+here touches transports or widgets directly.
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ from dataclasses import dataclass
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from egt.app.bootstrap import PPK2_TOOL_ID, SERIAL_TOOL_ID, AppServices
+from egt.app.bootstrap import PLOT_TOOL_ID, PPK2_TOOL_ID, SERIAL_TOOL_ID, AppServices
+from egt.tools.plot.presentation.module import PlotToolModule
 from egt.tools.ppk2.application.dtos import ProbeInfo, ProbeState
 from egt.tools.ppk2.domain.model import MeasurementMode
 from egt.tools.serial.application.facade import SerialToolApi
@@ -53,6 +55,8 @@ DEMO_SESSIONS: tuple[DemoSession, ...] = (
 
 DEMO_ECHO_ENDPOINT = "sim://echo"
 DEMO_GREETING = "EGT demo: 你好，回显设备\r\n"
+#: The session the plot tool draws in the demo (``T=..,H=..,N=..`` lines).
+DEMO_PLOT_ENDPOINT = "sim://sensor"
 
 
 def _apply_demo_options(
@@ -194,4 +198,36 @@ def start_power_demo(
         hop.delivered.emit(devices)
 
     threading.Thread(target=work, daemon=True, name="egt-demo-ppk2").start()
+
+
+def start_plot_demo(window, services: AppServices) -> bool:
+    """Activate the plot tool and draw the simulated sensor session's curves.
+
+    The session was opened by :func:`open_demo_sessions` and is looked up by
+    its endpoint, so one the facade refused is simply not plotted. No port is
+    opened here: the plot tool only reads a session that already exists.
+    Returns whether a session was attached.
+    """
+    tool = services.registry.get(PLOT_TOOL_ID)
+    if not isinstance(tool, PlotToolModule):
+        _LOG.warning("绘图工具未注册，无法演示曲线")
+        return False
+    window.activate_tool(PLOT_TOOL_ID)
+    sensor = next(
+        (
+            snapshot.session_id
+            for snapshot in services.serial_api.sessions()
+            if snapshot.config.endpoint == DEMO_PLOT_ENDPOINT
+        ),
+        None,
+    )
+    if sensor is None:
+        _LOG.warning("演示：%s 会话未打开，绘图面板留空", DEMO_PLOT_ENDPOINT)
+        return False
+    try:
+        services.plot_api.attach_serial(sensor)
+    except Exception:  # noqa: BLE001 - a demo step is never fatal
+        _LOG.exception("绘图演示：连接传感器会话失败")
+        return False
+    return True
 

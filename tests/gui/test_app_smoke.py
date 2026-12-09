@@ -22,7 +22,8 @@ from pytestqt.exceptions import TimeoutError as QtTimeoutError
 
 from egt.app import cli
 from egt.app.bootstrap import build_services
-from egt.app.demo import DEMO_GREETING, open_demo_sessions, start_power_demo
+from egt.app.demo import DEMO_GREETING, open_demo_sessions, start_plot_demo, start_power_demo
+from egt.tools.plot.presentation.view import PlotPane
 from egt.tools.ppk2.presentation.view import Ppk2ToolPane
 from egt.tools.serial.domain.session import SessionState
 from egt.tools.serial.infrastructure.binlog import read_binlog
@@ -62,7 +63,7 @@ def workbench(qtbot, tmp_path: Path):
     ids = open_demo_sessions(window, services, settle_ms=0)
     yield services, window, ids, tmp_path
     window.shutdown_tools()
-    services.serial_api.shutdown()
+    services.shutdown()
 
 
 def test_demo_opens_three_sessions_as_dock_panes(workbench) -> None:
@@ -257,11 +258,33 @@ def test_power_demo_shows_a_live_trace_on_the_simulated_probe(qtbot, tmp_path: P
         )
     finally:
         window.shutdown_tools()  # deactivation stops the measurement and finalises
-        services.serial_api.shutdown()
-        services.ppk2_api.shutdown()
+        services.shutdown()
 
     traces = list((tmp_path / "sessions").glob("ppk2_*/*.npz"))
     assert len(traces) == 1
+
+
+def test_plot_demo_draws_the_sensor_session_as_three_curves(qtbot, tmp_path: Path) -> None:
+    """Sensor session -> serial facade -> plot worker -> bridge -> chart, on the real graph."""
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    window = services.create_main_window()
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        ids = open_demo_sessions(window, services, settle_ms=0)
+        assert start_plot_demo(window, services) is True
+        pane = window.findChild(PlotPane)
+        assert pane is not None and "plot" in window.active_tools()
+        qtbot.waitUntil(lambda: pane.row_count >= 3, timeout=SETTLE_MS)
+        assert pane.series_names == ("T", "H", "N")
+        assert pane.chart.has_data and pane.error_text == ""
+        # The plot reads a session that already exists: the demo opened no fourth one.
+        assert len(services.serial_api.sessions()) == len(ids) == 3
+    finally:
+        window.shutdown_tools()  # deactivation detaches the source
+        services.shutdown()
+    # The detach was still queued when the worker stopped: the rows stay readable.
+    assert services.plot_api.read_rows(0, 3) is not None
 
 
 @pytest.mark.app_exec  # runs app.exec() in-process: must be last (see conftest.py)
@@ -328,5 +351,4 @@ def test_quit_is_routed_through_the_window_close(qtbot, tmp_path: Path) -> None:
     # must pass through: swallowing it too kept `egt --demo` alive forever.
     assert guard.eventFilter(app, QEvent(QEvent.Type.Quit)) is False
     app.removeEventFilter(guard)
-    services.serial_api.shutdown()
-    services.ppk2_api.shutdown()
+    services.shutdown()
