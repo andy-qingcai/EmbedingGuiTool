@@ -180,6 +180,25 @@ class TestLineCost:
         assert result.values == (("T", 25.3),)
 
     @pytest.mark.parametrize(
+        "spec",
+        [ParserSpec(kind=ParseKind.AUTO), ParserSpec(kind=ParseKind.DELIMITED)],
+        ids=["auto", "delimited"],
+    )
+    def test_a_wide_line_is_numbered_in_time_proportional_to_its_columns(self, spec) -> None:
+        # Every column is named the first time it carries a number. Walking the
+        # list of names again for each new one made a line of n columns cost n
+        # squared (8 000 columns: 0.4 s per line, under the service's lock).
+        parser = build_line_parser(spec)
+        count = 16_000
+        line = " ".join(str(index % 10) for index in range(count))  # 32 KiB, one number per column
+        started = time.perf_counter()
+        result = parser.parse(line)
+        elapsed = time.perf_counter() - started
+        assert len(result.values) == count
+        assert result.values[-1] == (f"ch{count}", float((count - 1) % 10))
+        assert elapsed < 0.1, f"{count} columns took {elapsed * 1000:.1f} ms"
+
+    @pytest.mark.parametrize(
         "line",
         [
             "a=1",  # the shortest pair
@@ -275,11 +294,37 @@ class TestDelimited:
         assert parser.parse("   ").is_empty
         assert parser.parse("temp,hum").is_header  # still the first real line
 
-    def test_the_space_delimiter_treats_extra_spaces_as_empty_columns(self) -> None:
-        # An exact split: positions are kept, so "1   2" has two empty columns.
+    def test_the_space_delimiter_splits_on_runs_of_whitespace(self) -> None:
+        # Padded numbers keep their column: output lined up with ``%5.1f`` is
+        # read right only when a run of spaces is one separator. An exact split
+        # counted the padding as empty columns, and a number that grew a digit
+        # slid into the next series (three such lines opened seven series).
         parser = build_line_parser(ParserSpec(kind=ParseKind.DELIMITED, delimiter=" "))
+        assert parser.parse("  25.3   61.2    7").values == (
+            ("ch1", 25.3),
+            ("ch2", 61.2),
+            ("ch3", 7.0),
+        )
+        assert parser.parse(" 125.3  161.2   17").values == (
+            ("ch1", 125.3),
+            ("ch2", 161.2),
+            ("ch3", 17.0),
+        )
+        assert parser.parse("1025.3 1161.2  117").values == (
+            ("ch1", 1025.3),
+            ("ch2", 1161.2),
+            ("ch3", 117.0),
+        )
+        assert parser.names == ("ch1", "ch2", "ch3")
         assert parser.parse("1   2 3").values == (("ch1", 1.0), ("ch2", 2.0), ("ch3", 3.0))
-        assert parser.parse("9   8 7").values == (("ch1", 9.0), ("ch2", 8.0), ("ch3", 7.0))
+
+    def test_the_tab_delimiter_stays_exact(self) -> None:
+        # Only the single space means "runs of whitespace": a tab is literal, so
+        # an empty column keeps its place (the names are numbered in order of
+        # first use; which position they belong to is what matters here).
+        parser = build_line_parser(ParserSpec(kind=ParseKind.DELIMITED, delimiter="\t"))
+        assert parser.parse("1\t\t3").values == (("ch1", 1.0), ("ch2", 3.0))
+        assert parser.parse("4\t5\t6").values == (("ch1", 4.0), ("ch3", 5.0), ("ch2", 6.0))
 
 
 class TestRegex:

@@ -4,6 +4,9 @@ PROCESSING output lands here. One row is one parsed line (or frame) at a
 monotonic integer index counting from the start of the source; each series
 holds one ``float`` per row (``NaN`` = no value in that row). The store is a
 ring: past ``max_rows`` the oldest rows are dropped and counted, never silently.
+It also takes at most ``max_series`` series (``MAX_SERIES`` by default), for the
+same reason: a value of a series beyond them is counted (:attr:`undrawn_values`)
+and never stored.
 
 Two instances exist in a running tool - the worker's authoritative one and the
 display's copy - and each is owned by one thread (no locks inside).
@@ -27,6 +30,11 @@ from egt.tools.plot.domain.errors import StoreError
 MAX_COLUMNS = 4000
 #: Largest ``bucket_rows`` (bucket counts are stored in one byte).
 MAX_BUCKET_ROWS = 255
+#: Most series one store holds by default. Every series is a column over every
+#: retained row, so the number of series bounds the memory as much as the number
+#: of rows does: a device that prints a new key name on every line (an id, a
+#: timestamp) would otherwise open a series per line, none of them ever closed.
+MAX_SERIES = 32
 
 _NAN = math.nan
 _INF = math.inf
@@ -133,13 +141,18 @@ class _Series:
 class SeriesStore:
     """Rows of named numbers at a monotonically growing index, bounded, with summaries."""
 
-    def __init__(self, *, max_rows: int = 200_000, bucket_rows: int = 8) -> None:
+    def __init__(
+        self, *, max_rows: int = 200_000, bucket_rows: int = 8, max_series: int = MAX_SERIES
+    ) -> None:
         if max_rows < bucket_rows:
             raise ValueError(f"max_rows must be >= bucket_rows, got {max_rows!r}")
         if not 1 <= bucket_rows <= MAX_BUCKET_ROWS:
             raise ValueError(f"bucket_rows must be in 1..{MAX_BUCKET_ROWS}, got {bucket_rows!r}")
+        if not 1 <= int(max_series):
+            raise ValueError(f"max_series must be >= 1, got {max_series!r}")
         self.max_rows = int(max_rows)
         self.bucket_rows = int(bucket_rows)
+        self.max_series = int(max_series)
         # Rows dropped per eviction: a bucket-aligned sixteenth of the capacity,
         # so that the O(rows) compaction amortises over many appends.
         self._evict_rows = max(bucket_rows, (max_rows // 16 // bucket_rows) * bucket_rows)
@@ -149,6 +162,8 @@ class SeriesStore:
         self._next_index = 0
         self._dropped = 0
         self._gap_rows = 0
+        self._undrawn = 0
+        self._refused = False
 
     # ---- ingestion -----------------------------------------------------------------
 
@@ -160,6 +175,8 @@ class SeriesStore:
         self._next_index = 0
         self._dropped = 0
         self._gap_rows = 0
+        self._undrawn = 0
+        self._refused = False
 
     def restart_at(self, index: int) -> None:
         """Forget everything and let the next appended row be ``index``.
@@ -171,16 +188,24 @@ class SeriesStore:
         self._first_index = index
         self._next_index = index
 
-    def add_series(self, name: str) -> None:
-        """Make room for a series: its earlier rows (if any) are gaps."""
+    def add_series(self, name: str) -> bool:
+        """Make room for a series: its earlier rows (if any) are gaps.
+
+        False once the store holds :attr:`max_series` series and ``name`` is a
+        new one: nothing is ever stored under it (counted, see
+        :attr:`undrawn_values`).
+        """
         if name in self._series:
-            return
+            return True
+        if len(self._series) >= self.max_series:
+            return False
         series = _Series()
         if self.row_count:
             series.values = array("d", [_NAN]) * self.row_count
             for _ in range(self._bucket_count()):
                 series.open_bucket()
         self._series[name] = series
+        return True
 
     def append(
         self, index: int, timestamp_ns: int, values: Mapping[str, float] | None = None
@@ -203,6 +228,10 @@ class SeriesStore:
         alone exceeds the capacity, in which case the store restarts at the new
         position and counts what it had as dropped. A start before the end
         raises :class:`StoreError`.
+
+        A column that names a series the store cannot take any more
+        (:attr:`max_series`) is left out; its values are counted in
+        :attr:`undrawn_values` and belong to no series.
         """
         count = len(timestamps)
         for name, column in columns.items():
@@ -214,8 +243,14 @@ class SeriesStore:
             raise StoreError(
                 f"non-monotonic append: start index {start_index} < next {self._next_index}"
             )
-        for name in columns:
-            self.add_series(name)
+        # Checked and committed from here on.
+        taken: dict[str, Sequence[float]] = {}
+        for name, column in columns.items():
+            if self.add_series(name):
+                taken[name] = column
+            else:
+                self._refused = True
+                self._undrawn += sum(1 for value in column if _is_value(value))
         gap = start_index - self._next_index
         if gap > self.max_rows:
             gone = self._dropped + self.row_count  # ``restart_at`` clears the counters
@@ -225,7 +260,7 @@ class SeriesStore:
         if gap:
             self._push(gap, array("q", [timestamps[0]]) * gap, ())
             self._gap_rows += gap
-        self._push(count, timestamps, tuple(columns.items()))
+        self._push(count, timestamps, tuple(taken.items()))
         self._evict_if_full()
         return gap + count
 
@@ -265,6 +300,16 @@ class SeriesStore:
     def series(self) -> tuple[str, ...]:
         """Series names, in order of first appearance."""
         return tuple(self._series)
+
+    @property
+    def series_full(self) -> bool:
+        """Whether a series was refused because the store holds ``max_series`` already."""
+        return self._refused
+
+    @property
+    def undrawn_values(self) -> int:
+        """Values that came for a refused series: they are in no series, so they are not drawn."""
+        return self._undrawn
 
     # ---- reads ----------------------------------------------------------------------
 

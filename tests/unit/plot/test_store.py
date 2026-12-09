@@ -9,7 +9,7 @@ from array import array
 import pytest
 
 from egt.tools.plot.domain.errors import StoreError
-from egt.tools.plot.domain.store import MAX_COLUMNS, ColumnStats, SeriesStore
+from egt.tools.plot.domain.store import MAX_COLUMNS, MAX_SERIES, ColumnStats, SeriesStore
 
 NAN = math.nan
 INF = math.inf
@@ -151,6 +151,16 @@ class TestGapsAndErrors:
         store.extend(0, [1, 2], {"a": [INF, -INF]})
         assert store.stats("a") == ColumnStats(0, None, None, None)
         assert store.aggregate("a", 0, 2, 2) == [None, None]
+
+    def test_an_empty_read_clips_its_start_to_the_first_retained_row(self) -> None:
+        # The caller loops from the start it is given: told a start that was
+        # evicted, it would ask for the same empty range again and again.
+        store = SeriesStore(max_rows=16, bucket_rows=8)
+        store.extend(0, list(range(24)), {"a": [float(index) for index in range(24)]})
+        assert store.first_index == 8
+        for start, end in ((0, 8), (5, 7), (3, 3)):
+            first, timestamps, columns = store.read(start, end)
+            assert (first, len(timestamps), columns) == (8, 0, [])
 
     def test_adding_a_known_series_again_changes_nothing(self) -> None:
         store = fed()
@@ -312,6 +322,35 @@ class TestAggregate:
             values, start, end, columns
         )
 
+    @pytest.mark.parametrize(
+        ("rows", "gap_rows", "columns", "expected"),
+        [
+            # the gap buckets end the slot: folded, they would make the last value NaN
+            (32, (24, 32), 1, [(1.0, 1.0, 1.0, 1.0, 24)]),
+            # the gap buckets are a slot of their own: folded, they would be a column of NaNs
+            (
+                64,
+                (16, 32),
+                4,
+                [(1.0, 1.0, 1.0, 1.0, 16), None] + [(1.0, 1.0, 1.0, 1.0, 16)] * 2,
+            ),
+        ],
+        ids=["gap-last", "gap-alone"],
+    )
+    def test_whole_buckets_of_gaps_leave_no_trace_on_the_bucket_path(
+        self, rows: int, gap_rows: tuple[int, int], columns: int, expected: list[Slot]
+    ) -> None:
+        # Whole 8-row buckets are all gaps. Folded from the summaries they must
+        # leave no trace: read row by row they contribute nothing.
+        values = [1.0] * rows
+        values[gap_rows[0] : gap_rows[1]] = [NAN] * (gap_rows[1] - gap_rows[0])
+        store = SeriesStore(bucket_rows=8)
+        store.extend(0, list(range(rows)), {"v": values})
+        slots = store.aggregate("v", 0, rows, columns)
+        assert rows >= 2 * store.bucket_rows * columns  # the summaries are what is read
+        assert slots == expected
+        assert slots == reference_slots(values, 0, rows, columns)
+
     def test_a_slot_with_a_spike_keeps_its_extremes(self) -> None:
         store = SeriesStore()
         values = [0.0] * 1000
@@ -320,3 +359,59 @@ class TestAggregate:
         store.extend(0, list(range(1000)), {"v": values})
         slots = store.aggregate("v", 0, 1000, 10)
         assert slots[7] == (0.0, 0.0, -999.0, 1234.0, 100)
+
+
+class TestSeriesLimit:
+    """The store takes at most ``max_series`` series: each one is a column over every row."""
+
+    def test_series_past_the_limit_are_refused_and_their_values_counted(self) -> None:
+        store = SeriesStore(max_series=2)
+        added = store.extend(
+            0, [1, 2], {"a": [1.0, NAN], "b": [NAN, 2.0], "c": [3.0, 4.0], "d": [NAN, 7.0]}
+        )
+        assert added == 2  # the rows arrive all the same
+        assert store.series == ("a", "b")
+        assert store.series_full is True
+        assert store.undrawn_values == 3  # c twice and d once: a gap is not a value
+        assert store.value_at("c", 0) is None and store.value_at("d", 1) is None
+        assert [name for name, _column in store.read(0, 2)[2]] == ["a", "b"]
+
+    def test_nothing_is_refused_while_there_is_room(self) -> None:
+        store = SeriesStore(max_series=3)
+        columns = {name: [1.0, 2.0, 3.0] for name in "abc"}
+        store.extend(0, [1, 2, 3], columns)
+        store.extend(3, [4], {name: [4.0] for name in "cba"})  # the known series go on
+        assert store.series == ("a", "b", "c")
+        assert store.series_full is False and store.undrawn_values == 0
+
+    def test_a_known_series_goes_on_while_a_new_one_is_refused(self) -> None:
+        store = SeriesStore(max_series=2)
+        store.extend(0, [1], {"a": [1.0], "b": [2.0]})
+        assert store.extend(1, [2], {"b": [5.0], "c": [6.0]}) == 1
+        assert store.value_at("b", 1) == 5.0 and store.value_at("c", 1) is None
+        assert store.undrawn_values == 1
+
+    def test_a_series_refused_once_stays_refused_while_the_rows_go_on(self) -> None:
+        # Evicting rows frees row memory, not a series' column: the series on
+        # show must not change under the user's eyes as the ring turns.
+        store = SeriesStore(max_rows=16, bucket_rows=8, max_series=1)
+        store.extend(0, list(range(40)), {"a": [1.0] * 40, "b": [2.0] * 40})
+        assert store.dropped_rows > 0
+        assert store.series == ("a",) and store.series_full is True
+        assert store.undrawn_values == 40
+
+    def test_clear_forgets_the_refusal(self) -> None:
+        store = SeriesStore(max_series=1)
+        store.extend(0, [1], {"a": [1.0], "b": [2.0]})
+        store.clear()
+        assert store.series_full is False and store.undrawn_values == 0
+        store.extend(0, [1], {"b": [2.0]})  # the next stream may start with any series
+        assert store.series == ("b",) and store.undrawn_values == 0
+
+    def test_the_default_limit_is_thirty_two(self) -> None:
+        assert SeriesStore().max_series == MAX_SERIES == 32
+
+    @pytest.mark.parametrize("max_series", [0, -1])
+    def test_the_limit_must_be_positive(self, max_series: int) -> None:
+        with pytest.raises(ValueError, match="max_series"):
+            SeriesStore(max_series=max_series)

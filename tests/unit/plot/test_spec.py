@@ -41,7 +41,7 @@ class TestValidated:
             spec = ParserSpec(kind=ParseKind.DELIMITED, delimiter=delimiter)
             assert spec.validated() is spec
 
-    @pytest.mark.parametrize("delimiter", ["", "   ", "\t ", " \t ", " " * 9])
+    @pytest.mark.parametrize("delimiter", ["", "   ", "\t ", " \t ", " " * 9, "abcdefghi"])
     def test_a_delimited_spec_rejects_other_whitespace_and_overlong_delimiters(
         self, delimiter: str
     ) -> None:
@@ -123,6 +123,14 @@ class TestRoundTrip:
         assert spec.frame_length == 0  # bool is not a length
         assert spec.byte_order == ">"
         assert spec.field_names == ("a", "b")
+
+
+    def test_field_names_typed_as_one_string_are_split(self) -> None:
+        # A hand-written settings file may give the names the way the field does.
+        spec = ParserSpec.from_dict({"kind": "binary", "field_names": "len seq,xor"})
+        assert spec.field_names == ("len", "seq", "xor")
+        stripped = ParserSpec.from_dict({"kind": "binary", "field_names": ["a", " b ", ""]})
+        assert stripped.field_names == ("a", "b")
 
 
 class TestConstructors:

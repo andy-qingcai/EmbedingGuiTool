@@ -220,6 +220,12 @@ def _compile(pattern: str) -> re.Pattern[str]:
 def _split(line: str, delimiter: str | None) -> list[str]:
     if delimiter is None:
         parts = line.split(",") if "," in line else line.split()
+    elif delimiter == " ":
+        # Runs of whitespace, as documented for the single space: numbers padded
+        # to a width (``%5.1f``) then keep their column from line to line. An
+        # exact split would count the padding as empty columns, and a number
+        # that grows a digit would slide into the next series.
+        parts = line.split()
     else:
         parts = line.split(delimiter)
     return [part.strip() for part in parts]
@@ -232,6 +238,7 @@ class _DelimitedParser:
         self._header_names: tuple[str, ...] | None = None
         self._awaiting_first_line = header is None or header is True
         self._column_names: list[str | None] = []
+        self._named_columns = 0  # how many positions got a name so far
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -266,8 +273,11 @@ class _DelimitedParser:
             self._column_names.append(None)
         name = self._column_names[position]
         if name is None:
-            numbered = sum(1 for known in self._column_names if known is not None)
-            name = f"ch{numbered + 1}"
+            # A position is named exactly once, so counting them as they come
+            # gives the same numbers as counting the list would - in O(1), where
+            # a scan per new column made a line of n columns cost n squared.
+            self._named_columns += 1
+            name = f"ch{self._named_columns}"
             self._column_names[position] = name
         return name
 
