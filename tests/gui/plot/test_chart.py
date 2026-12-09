@@ -13,7 +13,13 @@ import time
 import numpy as np
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QColor, QMouseEvent, QWheelEvent
+from PyQt6.QtGui import (
+    QColor,
+    QMouseEvent,
+    QNativeGestureEvent,
+    QPointingDevice,
+    QWheelEvent,
+)
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from egt.tools.plot.domain.store import SeriesStore
@@ -134,6 +140,55 @@ def wheel(chart: LineChart, pos: QPoint, delta: int, *, ctrl: bool = False) -> N
         False,
     )
     QApplication.sendEvent(chart, event)
+
+
+def pixel_wheel(
+    chart: LineChart, pos: QPoint, dx: int, dy: int = 0, *, angle: int = 0
+) -> None:
+    """A trackpad-style wheel event: pixel deltas, usually with no wheel angle."""
+    event = QWheelEvent(
+        QPointF(pos),
+        QPointF(chart.mapToGlobal(pos)),
+        QPoint(dx, dy),
+        QPoint(0, angle),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(chart, event)
+
+
+def native_gesture(
+    chart: LineChart,
+    kind: Qt.NativeGestureType,
+    pos: QPoint,
+    *,
+    value: float = 0.0,
+    delta: QPointF | None = None,
+) -> None:
+    """Send the platform gesture a trackpad produces (pinch / two-finger pan)."""
+    event = QNativeGestureEvent(
+        kind,
+        QPointingDevice.primaryPointingDevice(),
+        2,
+        QPointF(pos),
+        QPointF(pos),
+        QPointF(chart.mapToGlobal(pos)),
+        value,
+        delta if delta is not None else QPointF(),
+    )
+    QApplication.sendEvent(chart, event)
+
+
+def double_click(chart: LineChart, pos: QPoint) -> None:
+    send_mouse(
+        chart,
+        QEvent.Type.MouseButtonDblClick,
+        pos,
+        button=Qt.MouseButton.LeftButton,
+        buttons=Qt.MouseButton.LeftButton,
+    )
 
 
 def drag(chart: LineChart, start: QPoint, end: QPoint) -> None:
@@ -557,6 +612,145 @@ class TestZoomAndPan:
         drag(chart, centre(chart), QPoint(10, 10))
         assert chart.range_x() == (0.0, 0.0)
         assert chart.y_auto and chart.following
+
+
+# ---- trackpad and native gestures -----------------------------------------------------
+# A trackpad's two-finger slide is a wheel event with only pixel deltas; the
+# pinch and pan gestures arrive as native gesture events. Both must move the
+# view the way the equivalent mouse drag does (content follows the fingers).
+
+
+class TestTrackpadAndGestures:
+    def test_a_horizontal_pixel_slide_pans_x_without_zooming(self, qtbot) -> None:
+        chart = make_chart(qtbot, make_store({"a": [1.0] * 1000}), [Trace("a", _RED)])
+        chart.show_window(200)  # (800, 1000), following
+        chart.grab()
+        x0, x1 = chart.range_x()
+        before_y = chart.range_y()
+        pixel_wheel(chart, centre(chart), 40)
+        after_x0, after_x1 = chart.range_x()
+        assert after_x1 - after_x0 == pytest.approx(x1 - x0)  # no zoom
+        assert after_x0 == pytest.approx(x0 - 40 / plot_width(chart) * (x1 - x0))
+        assert not chart.following
+        assert chart.range_y() == before_y  # a pan keeps the vertical range in place
+
+    def test_a_vertical_pixel_slide_pans_y_and_makes_it_manual(self, qtbot) -> None:
+        chart = make_chart(
+            qtbot, make_store({"a": [float(row) for row in range(100)]}), [Trace("a", _RED)]
+        )
+        chart.show_window(200)
+        chart.grab()
+        before = chart.range_y()
+        assert before is not None and chart.y_auto
+        pixel_wheel(chart, centre(chart), 0, 20)
+        after = chart.range_y()
+        assert not chart.y_auto
+        assert after is not None
+        assert after[1] - after[0] == pytest.approx(before[1] - before[0])
+        assert after[0] == pytest.approx(
+            before[0] + 20 / plot_height(chart) * (before[1] - before[0])
+        )
+
+    def test_a_pinch_zooms_x_around_the_gesture(self, qtbot) -> None:
+        chart = make_chart(qtbot, make_store({"a": [1.0] * 1000}), [Trace("a", _RED)])
+        chart.show_all()
+        chart.grab()
+        position = centre(chart)
+        anchor = (position.x() - _MARGIN_LEFT) / plot_width(chart)
+        native_gesture(chart, Qt.NativeGestureType.ZoomNativeGesture, position, value=0.25)
+        x0, x1 = chart.range_x()
+        assert x1 - x0 == pytest.approx(800.0)  # 1 / (1 + 0.25) of the span
+        assert x0 == pytest.approx(1000 * anchor - 1000 * anchor * 0.8)
+        assert x1 == pytest.approx(1000 * anchor + (1000 - 1000 * anchor) * 0.8)
+        assert not chart.following
+        before = chart.range_x()
+        native_gesture(
+            chart, Qt.NativeGestureType.ZoomNativeGesture, position, value=float("nan")
+        )
+        assert chart.range_x() == before  # an ill-finite value changes nothing
+
+    def test_pixels_win_over_a_wheel_angle_on_the_same_event(self, qtbot) -> None:
+        # A device may report both: the pixels pan, the angle does not zoom too.
+        chart = make_chart(qtbot, make_store({"a": [1.0] * 1000}), [Trace("a", _RED)])
+        chart.show_window(200)
+        chart.grab()
+        x0, x1 = chart.range_x()
+        pixel_wheel(chart, centre(chart), 40, angle=120)
+        after_x0, after_x1 = chart.range_x()
+        assert after_x1 - after_x0 == pytest.approx(x1 - x0)
+        assert after_x0 == pytest.approx(x0 - 40 / plot_width(chart) * (x1 - x0))
+
+    def test_gestures_and_pixel_wheels_on_an_empty_chart_do_nothing(self, qtbot) -> None:
+        chart = make_chart(qtbot)
+        chart.grab()  # no frame either: the placeholder is all there is
+        position = centre(chart)
+        pixel_wheel(chart, position, 40)
+        native_gesture(chart, Qt.NativeGestureType.ZoomNativeGesture, position, value=0.5)
+        native_gesture(
+            chart, Qt.NativeGestureType.PanNativeGesture, position, delta=QPointF(40, 0)
+        )
+        assert chart.range_x() == (0.0, 0.0)
+        assert chart.following and chart.y_auto
+
+    def test_a_native_pan_gesture_pans_like_a_drag(self, qtbot) -> None:
+        chart = make_chart(qtbot, make_store({"a": [1.0] * 1000}), [Trace("a", _RED)])
+        chart.show_window(200)  # (800, 1000)
+        chart.grab()
+        x0, x1 = chart.range_x()
+        native_gesture(
+            chart,
+            Qt.NativeGestureType.PanNativeGesture,
+            centre(chart),
+            delta=QPointF(40, 0),
+        )
+        after_x0, after_x1 = chart.range_x()
+        assert after_x1 - after_x0 == pytest.approx(x1 - x0)
+        assert after_x0 == pytest.approx(x0 - 40 / plot_width(chart) * (x1 - x0))
+        assert not chart.following
+
+    def test_gestures_and_wheels_outside_the_plot_change_nothing(self, qtbot) -> None:
+        chart = make_chart(qtbot, make_store({"a": [1.0] * 1000}), [Trace("a", _RED)])
+        chart.show_window(200)
+        chart.grab()
+        before = chart.range_x()
+        outside = QPoint(2, 2)  # in the left margin, not the plot
+        wheel(chart, outside, 120)
+        pixel_wheel(chart, outside, 40)
+        native_gesture(
+            chart, Qt.NativeGestureType.ZoomNativeGesture, outside, value=0.5
+        )
+        native_gesture(
+            chart,
+            Qt.NativeGestureType.PanNativeGesture,
+            outside,
+            delta=QPointF(40, 0),
+        )
+        assert chart.range_x() == before
+        assert chart.following and chart.y_auto
+
+    def test_double_click_restores_the_automatic_view(self, qtbot) -> None:
+        chart = make_chart(qtbot, make_store({"a": [1.0] * 1000}), [Trace("a", _RED)])
+        chart.show_all()
+        chart.grab()
+        chart.zoom_x(0.5)
+        chart.zoom_y(0.5)
+        assert not chart.following and not chart.y_auto
+        chart.grab()
+        double_click(chart, centre(chart))
+        assert chart.following and chart.y_auto
+        assert chart.range_x() == (0.0, 1000.0)
+
+    def test_the_chart_offers_the_hand_cursor_and_says_how_to_interact(self, qtbot) -> None:
+        chart = make_chart(qtbot, make_store({"a": [1.0] * 100}), [Trace("a", _RED)])
+        chart.show_all()
+        chart.grab()
+        assert chart.cursor().shape() is Qt.CursorShape.OpenHandCursor
+        assert "双击复位" in chart.toolTip() and "捏合" in chart.toolTip()
+        start = centre(chart)
+        send_mouse(chart, QEvent.Type.MouseButtonPress, start)
+        assert chart.cursor().shape() is Qt.CursorShape.ClosedHandCursor
+        send_mouse(chart, QEvent.Type.MouseButtonRelease, start, button=Qt.MouseButton.LeftButton)
+        assert chart.cursor().shape() is Qt.CursorShape.OpenHandCursor
 
 
 # ---- hover --------------------------------------------------------------------------

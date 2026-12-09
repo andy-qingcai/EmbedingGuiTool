@@ -43,6 +43,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QScrollBar,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -218,6 +219,13 @@ class PlotPane(QWidget):
         self.chart.set_store(self._store)
         self.chart.set_follow_listener(self._on_chart_follow_changed)
         self.chart.set_view_listener(self._sync_scrollbar)
+        # One gray line under the chart says how to navigate it; it never
+        # widens the pane (Ignored horizontally) and costs a text line of height.
+        self.chart_hint = _styled(
+            "滚轮缩放 · 双指滑动平移 · 捏合缩放 · 双击复位", "#6e7781"
+        )
+        self.chart_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.chart_hint.setToolTip(self.chart.toolTip())
         self.scrollbar = QScrollBar(Qt.Orientation.Horizontal)
         self.scrollbar.valueChanged.connect(self._on_scrolled)
 
@@ -257,6 +265,13 @@ class PlotPane(QWidget):
 
         self.reset_button = QPushButton("复位缩放")
         self.reset_button.clicked.connect(self.chart.reset_zoom)
+
+        self.zoom_out_button = QPushButton("缩小")
+        self.zoom_out_button.setToolTip("缩小：可见范围放大到 125%（以中心为锚点）")
+        self.zoom_out_button.clicked.connect(self._on_zoom_out_clicked)
+        self.zoom_in_button = QPushButton("放大")
+        self.zoom_in_button.setToolTip("放大：可见范围缩到 80%（以中心为锚点）")
+        self.zoom_in_button.clicked.connect(self._on_zoom_in_clicked)
 
         # -- parser ------------------------------------------------------------------------
         self.kind_combo = QComboBox()
@@ -328,7 +343,13 @@ class PlotPane(QWidget):
         display_grid.addWidget(self.window_spin, 0, 3)
         display_grid.addWidget(self.follow_check, 1, 0, 1, 2)
         display_grid.addWidget(self.pause_check, 1, 2)
-        display_grid.addWidget(self.reset_button, 1, 3)
+        view_buttons = QHBoxLayout()
+        view_buttons.setContentsMargins(0, 0, 0, 0)
+        view_buttons.addWidget(self.zoom_out_button)
+        view_buttons.addWidget(self.zoom_in_button)
+        view_buttons.addWidget(self.reset_button)
+        view_buttons.addStretch(1)
+        display_grid.addLayout(view_buttons, 2, 0, 1, 4)
         display_grid.setColumnStretch(1, 1)
         display_grid.setColumnStretch(3, 1)
 
@@ -404,6 +425,7 @@ class PlotPane(QWidget):
         body = QHBoxLayout()
         chart_column = QVBoxLayout()
         chart_column.addWidget(self.chart, 1)
+        chart_column.addWidget(self.chart_hint)
         chart_column.addWidget(self.scrollbar)
         body.addLayout(chart_column, 1)
         body.addWidget(self.side_tabs)
@@ -988,6 +1010,12 @@ class PlotPane(QWidget):
 
     def _on_scrolled(self, value: int) -> None:
         self.chart.scroll_to(value)
+
+    def _on_zoom_in_clicked(self) -> None:
+        self.chart.zoom_x(0.8, 0.5)
+
+    def _on_zoom_out_clicked(self) -> None:
+        self.chart.zoom_x(1.25, 0.5)
 
     def _on_chart_follow_changed(self, following: bool) -> None:
         self.follow_check.blockSignals(True)

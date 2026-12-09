@@ -800,6 +800,37 @@ class TestDisplayOptions:
         assert pane.chart.y_auto and pane.chart.following
         assert pane.follow_check.isChecked()
 
+    def test_the_pane_says_how_to_navigate_the_chart(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        hint = harness.pane.chart_hint.text()
+        assert "滚轮缩放" in hint
+        assert "双指滑动" in hint and "捏合缩放" in hint and "双击复位" in hint
+        assert not harness.pane.chart_hint.isHidden()
+
+    def test_the_zoom_buttons_scale_the_visible_span(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(100))
+        pane = harness.pane
+        pane.chart.grab()
+        x0, x1 = pane.chart.range_x()
+        click(qtbot, pane.zoom_in_button)
+        zoomed = pane.chart.range_x()
+        assert zoomed[1] - zoomed[0] == pytest.approx((x1 - x0) * 0.8)
+        click(qtbot, pane.zoom_out_button)
+        back = pane.chart.range_x()
+        assert back[1] - back[0] == pytest.approx(x1 - x0)
+        assert not pane.chart.following  # a zoom is a view the user chose
+
+    def test_the_zoom_buttons_are_safe_without_data(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        pane.chart.grab()  # no rows: no frame yet
+        click(qtbot, pane.zoom_in_button)
+        click(qtbot, pane.zoom_out_button)
+        assert pane.chart.range_x() == (0.0, 0.0)
+        assert pane.error_text == ""
+        assert pane.chart.following and pane.chart.y_auto
+
     def test_pause_holds_the_picture_while_rows_keep_coming(self, qtbot) -> None:
         harness = make_pane(qtbot)
         harness.api.feed_text(sensor_lines(100))
