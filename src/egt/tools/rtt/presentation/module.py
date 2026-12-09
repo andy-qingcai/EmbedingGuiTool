@@ -54,7 +54,10 @@ class RttToolModule(ToolModule):
         return ToolDescriptor(
             id="rtt",
             name="RTT 终端",
-            description="通过 J-Link GDB Server 接入 SEGGER RTT：通道、收发、终端",
+            description=(
+                "通过 GDB Server（J-Link、pyOCD gdbserver、OpenOCD）接入 SEGGER RTT："
+                "通道、收发、终端"
+            ),
         )
 
     def activate(self, host: ToolHost) -> None:
@@ -84,7 +87,7 @@ class RttToolModule(ToolModule):
         self._unsubscribe_api = api.subscribe(bridge)
         self._unsubscribe_pane_closed = host.on_pane_closed(self._on_pane_closed)
 
-        pane = RttPane(api)
+        pane = RttPane(api, settings=host.settings)
         self._pane = pane
         host.add_pane(
             PaneSpec(
