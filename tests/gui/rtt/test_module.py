@@ -5,12 +5,20 @@ from __future__ import annotations
 import pytest
 from PyQt6.QtCore import QCoreApplication, QEvent
 
+from egt.platform.application.settings import SettingsService
 from egt.platform.presentation.api import PaneArea, PanePlacement
 from egt.tools.rtt.presentation.module import PANE_ID, PANE_TITLE, RttToolModule
-from egt.tools.rtt.presentation.view import RttPane
+from egt.tools.rtt.presentation.view import (
+    SETTING_HOST,
+    SETTING_PORT,
+    SETTING_SCAN_SIZE,
+    SETTING_SCAN_START,
+    RttPane,
+)
 from tests.gui.rtt.conftest import keep
 from tests.gui.rtt.fake_api import FakeRttApi
 from tests.gui.rtt.fake_host import FakeToolHost
+from tests.support.settings_store import CountingStore
 
 pytestmark = pytest.mark.gui
 
@@ -198,3 +206,22 @@ class TestOwnedService:
         module.activate(host)
         keep(module)
         assert module.api is not None and module.api is not first
+
+    def test_the_pane_gets_the_host_settings(self) -> None:
+        store = CountingStore(
+            {
+                SETTING_HOST: "10.0.0.5",
+                SETTING_PORT: 5000,
+                SETTING_SCAN_START: 0x10000000,
+                SETTING_SCAN_SIZE: 0x10000,
+            }
+        )
+        host = FakeToolHost(_settings=SettingsService(store))
+        module = activate(FakeRttApi(), host)
+        pane = module.pane
+        assert pane is not None
+        assert pane.host_edit.text() == "10.0.0.5"
+        assert pane.port_spin.value() == 5000
+        assert pane.scan_start_edit.text() == "0x10000000"
+        assert pane.scan_size_edit.text() == "0x10000"
+        assert store.saves == 0  # activating reads, it never writes
