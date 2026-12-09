@@ -34,7 +34,7 @@ class TestActivation:
         assert descriptor.name == "绘图"
         assert "曲线" in descriptor.description
 
-    def test_activate_adds_one_pane_on_the_right(self, qtbot) -> None:
+    def test_activate_docks_one_pane_as_a_top_strip(self, qtbot) -> None:
         host = FakeToolHost()
         module = activate(qtbot, FakePlotApi(), host)
         assert host.has_pane(PANE_ID)

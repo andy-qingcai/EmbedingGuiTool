@@ -6,6 +6,7 @@ events synchronously to a small adapter that forwards them to the pane.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 import pytest
@@ -14,9 +15,12 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from egt.platform.application.settings import SettingsService
+from egt.tools.plot.application import messages
 from egt.tools.plot.application.ports import SourceError
 from egt.tools.plot.domain.spec import ParseKind, ParserSpec
 from egt.tools.plot.domain.store import SeriesStore
+from egt.tools.plot.presentation import view
+from egt.tools.plot.presentation.chart import MIN_SPAN
 from egt.tools.plot.presentation.view import (
     DEFAULT_WINDOW_POINTS,
     NOTICE_MS,
@@ -28,6 +32,8 @@ from egt.tools.plot.presentation.view import (
     PlotPane,
 )
 from tests.gui.plot.fake_api import FakePlotApi, make_batch, serial_info
+from tests.gui.plot.test_chart import centre, drag
+from tests.support.settings_store import CountingStore
 
 pytestmark = pytest.mark.gui
 
@@ -203,6 +209,15 @@ class TestRows:
         assert "丢弃块 4" in harness.pane.stats_label.text()
         assert "文本行 0" in harness.pane.stats_label.text()
 
+    def test_the_values_past_the_curve_cap_are_counted_in_the_status_line(self, qtbot) -> None:
+        # The store keeps 32 curves; what the 33rd column onwards held is not
+        # drawn, and the line says how much of it was lost to the cap.
+        harness = make_pane(qtbot)
+        harness.api.feed_text(",".join(str(index) for index in range(40)) + "\n")
+        harness.api.emit_stats()
+        assert len(harness.pane.series_names) == 32
+        assert "未绘制 8 个数值" in harness.pane.stats_label.text()
+
 
 # ---- traces and the table ----------------------------------------------------------------
 
@@ -251,6 +266,23 @@ class TestTraces:
         shown.setCheckState(Qt.CheckState.Checked)
         assert pane.trace("T").visible is True
         assert harness.settings.get(SETTING_SERIES_HIDDEN) == []
+
+    def test_the_remembered_hidden_names_are_bounded_and_those_on_show_come_first(
+        self, qtbot, monkeypatch
+    ) -> None:
+        # Hidden names are remembered so a series stays hidden next run; the
+        # list cannot grow with every series ever hidden.
+        monkeypatch.setattr(view, "MAX_REMEMBERED_SERIES", 3)
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(2))
+        pane = harness.pane
+        pane._hidden.update(f"old{index}" for index in range(10))  # hidden in earlier runs
+        shown = pane.series_table.item(1, 0)
+        assert shown is not None
+        shown.setCheckState(Qt.CheckState.Unchecked)  # H, on show now
+        remembered = harness.settings.get(SETTING_SERIES_HIDDEN)
+        assert len(remembered) == 3
+        assert "H" in remembered and remembered == sorted(remembered)
 
     def test_picking_a_colour_recolours_the_series_and_is_remembered(self, qtbot) -> None:
         harness = make_pane(qtbot)
@@ -322,7 +354,17 @@ class TestSourceControls:
         harness.api.seed(sources=[serial_info("s1", "sensor")])
         harness.api.sources.clear()
         choose_session(harness, "s1")
-        assert "没有这个数据源" in harness.pane.error_text
+        assert harness.pane.error_text == messages.source_not_found("s1")
+
+    def test_a_device_port_another_session_holds_is_refused_and_nothing_is_opened(
+        self, qtbot
+    ) -> None:
+        harness = make_pane(qtbot)
+        harness.api.busy = {"COM3"}
+        harness.serials.append(("COM3", 115200, None))
+        click(qtbot, harness.pane.open_serial_button)
+        assert harness.pane.error_text == messages.serial_port_busy("COM3")
+        assert harness.api.opened == []
 
     def test_without_a_serial_service_no_session_can_be_opened(self, qtbot) -> None:
         harness = make_pane(qtbot, with_serial=False)
@@ -425,6 +467,15 @@ SPECS = [
         ),
     ),
     ("binary-big-endian", ParserSpec.binary(frame_length=4, byte_order=">", field_format="HH")),
+    (
+        "carrying-other-kinds",
+        ParserSpec.binary(
+            frame_header_hex="AA 55",
+            frame_length=13,
+            field_format="BB8sB",
+            field_names="len seq xor",
+        ).replacing(delimiter="|", header=True, pattern=r"(?P<t>\d+)"),
+    ),
 ]
 
 
@@ -470,6 +521,27 @@ class TestParserBar:
         assert set(shown) <= set(widgets)
         for name, widget in widgets.items():
             assert widget.isHidden() == (name not in shown), f"{name} for {kind}"
+
+    def test_what_was_typed_for_the_other_kinds_survives_switching_and_applying(
+        self, qtbot
+    ) -> None:
+        # ParserSpec carries the fields of the kinds not in use; applying one
+        # kind must not throw away what the user typed for another.
+        harness = make_pane(qtbot)
+        pane = harness.pane
+        pane.fill_parser_bar(ParserSpec(kind=ParseKind.DELIMITED, delimiter=";", header=False))
+        choose(pane.kind_combo, ParseKind.REGEX)
+        pane.pattern_edit.setText(r"(?P<x>\d+)")
+        click(qtbot, pane.apply_parser_button)
+        applied = harness.api.parser
+        assert applied.kind is ParseKind.REGEX and applied.pattern == r"(?P<x>\d+)"
+        assert (applied.delimiter, applied.header) == (";", False)
+
+        choose(pane.kind_combo, ParseKind.DELIMITED)  # back: still offered
+        assert pane.delimiter_combo.currentData() == ";"
+        assert pane.header_combo.currentData() is False
+        click(qtbot, pane.apply_parser_button)
+        assert harness.api.parser.replacing(kind=ParseKind.REGEX) == applied
 
     def test_a_typed_delimiter_is_taken_literally(self, qtbot) -> None:
         harness = make_pane(qtbot)
@@ -678,6 +750,38 @@ class TestDisplayOptions:
         assert not pane.is_paused
         assert pane.chart.range_x() == (0.0, 150.0)
 
+    def test_a_view_chosen_while_paused_stays_when_the_pause_ends(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(100))
+        pane = harness.pane
+        pane.pause_check.setChecked(True)
+        pane.chart.zoom_x(0.5)  # the user looks at something while paused
+        chosen = pane.chart.range_x()
+        harness.api.feed_text(sensor_lines(50))
+        pane.pause_check.setChecked(False)
+        assert pane.chart.range_x() == chosen  # not the newest 100 rows
+        assert not pane.chart.following and not pane.follow_check.isChecked()
+
+    def test_the_smallest_window_stays_as_wide_when_dragged(self, qtbot) -> None:
+        # The control's minimum is the chart's smallest span. With a narrower
+        # window allowed (two rows against the chart's four) the first drag
+        # widened the view without the user asking for it.
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(20))
+        pane = harness.pane
+        smallest = pane.window_spin.minimum()
+        assert smallest == MIN_SPAN
+        pane.window_spin.setValue(smallest)
+        assert pane.chart.range_x() == (20.0 - MIN_SPAN, 20.0)
+        pane.chart.resize(420, 260)  # laid out by hand: no event loop ran yet
+        pane.chart.grab()
+        middle = centre(pane.chart)
+        drag(pane.chart, middle, middle + QPoint(60, 0))
+        x0, x1 = pane.chart.range_x()
+        assert x1 - x0 == pytest.approx(MIN_SPAN)  # as wide as before, and moved left
+        assert 20.0 - MIN_SPAN - 1.0 < x0 < 20.0 - MIN_SPAN
+        assert not pane.chart.following
+
     def test_the_scrollbar_works_only_when_not_following(self, qtbot) -> None:
         harness = make_pane(qtbot)
         harness.api.feed_text(sensor_lines(1000))
@@ -718,8 +822,140 @@ class TestErrors:
         assert harness.pane.error_text == "数据源不可用：sensor：device lost"
         assert harness.pane.state_label.text() == "已断开（已收到的数据保留）"
 
+    def test_a_request_error_is_cleared_by_the_next_successful_request(self, qtbot) -> None:
+        harness = make_pane(qtbot)
+        harness.api.seed(source=serial_info("s1", "sensor"))
+        harness.api.detach_error = RuntimeError("boom")
+        click(qtbot, harness.pane.detach_button)
+        assert harness.pane.error_text == "断开失败：boom"
+        harness.api.detach_error = None
+        click(qtbot, harness.pane.detach_button)
+        assert harness.pane.error_text == ""
+
+    def test_an_overflow_whose_rebuild_fails_says_so_and_never_claims_a_rebuild(
+        self, qtbot
+    ) -> None:
+        harness = make_pane(qtbot)
+        harness.api.feed_text(sensor_lines(30), notify=False)
+        harness.api.read_rows_error = RuntimeError("读不出")
+        harness.pane.show_overflow(4)  # a Qt slot: nothing may escape it
+        assert "丢弃了 4 个显示事件" in harness.pane.error_text
+        assert "重建失败" in harness.pane.error_text and "读不出" in harness.pane.error_text
+        assert harness.pane.notice_text == ""  # the notice that says "rebuilt" stays down
+        assert harness.pane.row_count == 0  # and nothing pretends the rows are there
+
     def test_an_owned_session_that_dies_says_whose_it_was_and_that_it_is_gone(self, qtbot) -> None:
         harness = make_pane(qtbot)
         harness.api.open_serial("COM9")
         harness.api.lose_source("数据源不可用：COM9：device lost")
         assert harness.pane.state_label.text() == "由绘图工具打开，已断开（已收到的数据保留）"
+
+
+# ---- settings ---------------------------------------------------------------------------
+# The pane is filled from the settings and writes them from the user's actions
+# only. Every write runs inside a Qt slot, where an exception would end the
+# application: a store that cannot be written is reported there instead.
+
+
+class TestSettings:
+    def test_building_the_pane_writes_nothing_to_the_settings(self, qtbot) -> None:
+        # Filling a control is not the user changing it: a slot that saves
+        # would write the default window size over a missing key.
+        store = CountingStore()
+        settings = SettingsService(store)
+        make_pane(qtbot, settings=settings)
+        assert store.saves == 0
+        assert not settings.has(SETTING_WINDOW_POINTS) and not settings.has(SETTING_WINDOW_MODE)
+
+    def test_the_user_changing_a_value_is_what_saves(self, qtbot) -> None:
+        store = CountingStore()
+        settings = SettingsService(store)
+        harness = make_pane(qtbot, settings=settings)
+        harness.pane.window_spin.setValue(50)
+        assert store.saves == 1 and store.data[SETTING_WINDOW_POINTS] == 50
+
+    def test_a_store_that_cannot_be_written_is_reported_and_the_setting_holds_for_this_run(
+        self, qtbot
+    ) -> None:
+        settings = SettingsService(CountingStore(refuse=True))
+        harness = make_pane(qtbot, settings=settings)  # builds: no write, no raise
+        pane = harness.pane
+        pane.window_spin.setValue(50)  # a Qt slot: nothing may escape it
+        assert pane.error_text.startswith("设置保存失败")
+        assert "本次运行仍然有效" in pane.error_text
+        assert settings.get(SETTING_WINDOW_POINTS) == 50  # holds for this run
+        assert pane.chart.window_points == 50
+        harness.api.seed(sources=[serial_info("s1", "sensor")])
+        choose_session(harness, "s1")  # the next thing the user asked for works
+        assert pane.error_text == "" and pane.source_label.text() == "sensor"
+
+    def test_every_remembered_value_goes_through_the_report(self, qtbot) -> None:
+        """Each control that remembers something reports a store that refuses."""
+        settings = SettingsService(CountingStore(refuse=True))
+        harness = make_pane(qtbot, settings=settings)
+        pane = harness.pane
+        harness.api.feed_text(sensor_lines(2))
+        harness.colours.append(QColor("#123456"))
+        shown = pane.series_table.item(0, 0)
+        assert shown is not None
+
+        def hide() -> None:
+            shown.setCheckState(Qt.CheckState.Unchecked)
+
+        def load() -> None:
+            harness.files.append("/tmp/a.csv")
+            click(qtbot, pane.open_file_button)
+
+        for what, act in (
+            ("window points", lambda: pane.window_spin.setValue(50)),
+            ("window mode", lambda: pane.window_combo.setCurrentIndex(1)),
+            ("colours", lambda: pane._swatches["T"].click()),
+            ("hidden series", hide),
+            ("last encoding", load),
+            ("parser", lambda: click(qtbot, pane.apply_parser_button)),
+        ):
+            pane._hide_error()
+            act()  # inside a Qt slot in the application
+            assert pane.error_text.startswith("设置保存失败"), what
+
+    @pytest.mark.parametrize(
+        "points", ["abc", 1, -5, 2, 3, True, None, [], 3.5], ids=repr
+    )
+    def test_a_window_size_that_is_not_a_count_falls_back_to_the_default(
+        self, qtbot, points
+    ) -> None:
+        # The settings file is the user's to edit: a wrong shape is taken as absent.
+        settings = SettingsService(CountingStore({SETTING_WINDOW_POINTS: points}))
+        harness = make_pane(qtbot, settings=settings)
+        assert harness.pane.window_spin.value() == DEFAULT_WINDOW_POINTS
+        assert harness.pane.chart.window_points == DEFAULT_WINDOW_POINTS
+
+    def test_a_window_size_past_the_controls_maximum_is_clamped(self, qtbot) -> None:
+        settings = SettingsService(CountingStore({SETTING_WINDOW_POINTS: 10**12}))
+        harness = make_pane(qtbot, settings=settings)
+        pane = harness.pane
+        assert pane.window_spin.value() == pane.window_spin.maximum()
+        assert pane.chart.window_points == pane.window_spin.maximum()
+
+    def test_values_of_the_wrong_shape_are_taken_as_absent(self, qtbot) -> None:
+        settings = SettingsService(
+            CountingStore(
+                {
+                    SETTING_SERIES_COLORS: ["not", "a", "dict"],
+                    SETTING_SERIES_HIDDEN: 42,
+                    SETTING_WINDOW_MODE: None,
+                }
+            )
+        )
+        harness = make_pane(qtbot, settings=settings)
+        harness.api.feed_text(sensor_lines(2))
+        assert not harness.pane.chart.follow_all  # not "all": the default window
+        assert all(harness.pane.trace(name).visible for name in harness.pane.series_names)
+
+    def test_the_refusal_reaches_the_log_as_a_chinese_sentence(self, qtbot, caplog) -> None:
+        # The workbench log panel shows what the user reads: the sentence is Chinese.
+        settings = SettingsService(CountingStore(refuse=True))
+        harness = make_pane(qtbot, settings=settings)
+        with caplog.at_level(logging.ERROR):
+            harness.pane.window_spin.setValue(50)
+        assert "保存失败" in caplog.text and "本次运行仍然有效" in caplog.text

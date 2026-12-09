@@ -13,11 +13,14 @@ Failures raised by ``api.*`` are shown verbatim in an inline red label.
 
 Settings keys (prefix ``plot.``): ``plot.window_mode`` ``plot.window_points``
 ``plot.series_colors`` ``plot.series_hidden`` ``plot.parser``
-``plot.last.encoding``.
+``plot.last.encoding``. They are written by the user's own actions only, never
+when the pane is built, and a store that cannot be written is reported in the
+error label and the log - the setting holds for this run and is lost with it.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -48,14 +51,20 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from egt.platform.application.settings import SettingsService
+from egt.platform.application.settings import SettingsError, SettingsService
 from egt.tools.plot.application.dtos import PlotSnapshot, RowBatch, SourceInfo
 from egt.tools.plot.application.facade import PlotApi
 from egt.tools.plot.application.ports import SourceError
 from egt.tools.plot.domain.errors import ParserSpecError, SourceNotFoundError
 from egt.tools.plot.domain.spec import BYTE_ORDERS, ParseKind, ParserSpec, split_field_names
 from egt.tools.plot.domain.store import SeriesStore
-from egt.tools.plot.presentation.chart import LineChart, Trace, format_value, palette_color
+from egt.tools.plot.presentation.chart import (
+    MIN_SPAN,
+    LineChart,
+    Trace,
+    format_value,
+    palette_color,
+)
 from egt.tools.plot.presentation.open_dialog import OpenSerialDialog
 
 SETTINGS_PREFIX = "plot."
@@ -73,6 +82,8 @@ MAX_REMEMBERED_SERIES = 200
 FILE_ENCODINGS = ("utf-8", "gbk", "gb18030", "latin-1", "ascii")
 #: How long an overflow notice stays up.
 NOTICE_MS = 5000
+
+_LOG = logging.getLogger(__name__)
 
 _ERROR_COLOR = "#cf222e"
 _NOTICE_COLOR = "#9a6700"
@@ -230,7 +241,9 @@ class PlotPane(QWidget):
         self.window_combo.currentIndexChanged.connect(self._on_window_mode_changed)
 
         self.window_spin = QSpinBox()
-        self.window_spin.setRange(2, 1_000_000)
+        # The smallest window is the smallest span the chart can hold: a
+        # narrower one would be widened by the first drag or zoom.
+        self.window_spin.setRange(int(MIN_SPAN), 1_000_000)
         self.window_spin.setSuffix(" 点")
         self.window_spin.valueChanged.connect(self._on_window_points_changed)
 
@@ -407,24 +420,53 @@ class PlotPane(QWidget):
     # ---- settings ----------------------------------------------------------------
 
     def _load_settings(self) -> None:
-        stored = self._settings.get(SETTING_SERIES_COLORS, {}) or {}
-        self._series_colors = {
-            name: text
-            for name, text in stored.items()
-            if isinstance(name, str) and isinstance(text, str) and QColor(text).isValid()
-        }
-        hidden = self._settings.get(SETTING_SERIES_HIDDEN, [])
-        self._hidden = {name for name in hidden if isinstance(name, str)}
-        points = self._settings.get(SETTING_WINDOW_POINTS, DEFAULT_WINDOW_POINTS)
-        self.window_spin.setValue(
-            points if isinstance(points, int) and points >= 2 else DEFAULT_WINDOW_POINTS
+        """Show what was remembered - and write nothing back for it.
+
+        The controls are filled with their signals blocked: setting a value
+        from the settings is not the user changing it, and a slot that saves
+        would write defaults over a missing key (or raise, from a constructor,
+        on a store that cannot be written).
+        """
+        # A settings file is the user's to edit: a value of the wrong shape is
+        # taken as absent - it must never keep the pane from being built.
+        stored = self._settings.get(SETTING_SERIES_COLORS)
+        self._series_colors = (
+            {
+                name: text
+                for name, text in stored.items()
+                if isinstance(name, str) and isinstance(text, str) and QColor(text).isValid()
+            }
+            if isinstance(stored, dict)
+            else {}
         )
+        hidden = self._settings.get(SETTING_SERIES_HIDDEN)
+        self._hidden = (
+            {name for name in hidden if isinstance(name, str)}
+            if isinstance(hidden, (list, tuple))
+            else set()
+        )
+        points = self._settings.get(SETTING_WINDOW_POINTS, DEFAULT_WINDOW_POINTS)
+        if not isinstance(points, int) or isinstance(points, bool) or points < MIN_SPAN:
+            points = DEFAULT_WINDOW_POINTS
         mode = self._settings.get(SETTING_WINDOW_MODE, "window")
-        self.window_combo.setCurrentIndex(1 if mode == "all" else 0)
         index = self.encoding_combo.findText(
             str(self._settings.get(SETTING_LAST_ENCODING, "utf-8"))
         )
-        self.encoding_combo.setCurrentIndex(index if index >= 0 else 0)
+        for control in (self.window_spin, self.window_combo, self.encoding_combo):
+            control.blockSignals(True)
+        try:
+            # Clamped here: PyQt raises OverflowError for a value past the C++ int.
+            self.window_spin.setValue(min(max(int(MIN_SPAN), points), self.window_spin.maximum()))
+            self.window_combo.setCurrentIndex(1 if mode == "all" else 0)
+            self.encoding_combo.setCurrentIndex(index if index >= 0 else 0)
+        finally:
+            for control in (self.window_spin, self.window_combo, self.encoding_combo):
+                control.blockSignals(False)
+        # The window size is the chart's even while every row is shown, so
+        # leaving "all" shows that many rows again.
+        self.chart.show_window(self.window_spin.value())
+        if mode == "all":
+            self.chart.show_all()
         self.fill_parser_bar(self.stored_parser() or ParserSpec())
 
     def _save_series_settings(self) -> None:
@@ -432,8 +474,26 @@ class PlotPane(QWidget):
         for name in list(colors)[: max(0, len(colors) - MAX_REMEMBERED_SERIES)]:
             del colors[name]
         self._series_colors = colors
-        self._settings.set(SETTING_SERIES_COLORS, colors)
-        self._settings.set(SETTING_SERIES_HIDDEN, sorted(self._hidden))
+        self._persist(SETTING_SERIES_COLORS, colors)
+        self._persist(SETTING_SERIES_HIDDEN, self._remembered_hidden())
+
+    def _remembered_hidden(self) -> list[str]:
+        """The hidden names to remember: at most ``MAX_REMEMBERED_SERIES``, those on show first."""
+        shown = [name for name in self._traces if name in self._hidden]
+        others = sorted(self._hidden.difference(shown))
+        return sorted(shown) + others[: max(0, MAX_REMEMBERED_SERIES - len(shown))]
+
+    def _persist(self, key: str, value: Any) -> None:
+        """Remember ``value`` for the next run; a store that cannot be written is reported.
+
+        The service keeps the value for this run even when saving it failed, so
+        the setting holds until the window closes: the label says that too.
+        """
+        try:
+            self._settings.set(key, value)
+        except SettingsError as exc:
+            _LOG.error("设置 %s 保存失败（本次运行仍然有效，重启后丢失）：%s", key, exc)
+            self._show_error(f"设置保存失败：{exc}（本次运行仍然有效，重启后丢失）")
 
     # ---- data in (called by the module's bridge dispatch, GUI thread) --------------------
 
@@ -471,12 +531,22 @@ class PlotPane(QWidget):
 
     def show_overflow(self, dropped: int) -> None:
         """The bridge dropped display events: say so and rebuild the copy."""
+        try:
+            self.rebuild()
+        except Exception as exc:  # noqa: BLE001 - the copy is stale: the user must know
+            _LOG.error(
+                "显示跟不上数据，且按处理侧的数据重建失败：%s", exc, exc_info=True
+            )
+            self._show_error(
+                f"显示跟不上数据：丢弃了 {dropped} 个显示事件，按处理侧的数据重建失败："
+                f"{exc}（画面可能不完整，重新打开数据源可恢复）"
+            )
+            return
         self.notice_label.setText(
             f"显示跟不上数据：丢弃了 {dropped} 个显示事件，曲线已按处理侧的数据重建"
         )
         self.notice_label.show()
         self._notice_timer.start()
-        self.rebuild()
 
     def rebuild(self) -> None:
         """Re-read the state and every row from the facade (first sync, after overflow)."""
@@ -702,6 +772,7 @@ class PlotPane(QWidget):
             f" · 文本行 {parse.lines:,} · 表头 {parse.header_lines:,}"
             f" · 帧 {parse.frames:,} · 未识别 {parse.unparsed:,}"
             f" · 跳过 {parse.skipped_bytes:,} 字节 · 丢弃块 {parse.dropped_chunks:,}"
+            + (f" · 未绘制 {snapshot.undrawn_values:,} 个数值" if snapshot.undrawn_values else "")
         )
         self.clear_button.setEnabled(snapshot.rows > 0)
 
@@ -835,26 +906,31 @@ class PlotPane(QWidget):
         self._update_parser_fields()
 
     def parser_spec(self) -> ParserSpec:
-        """The spec the parser controls describe right now (not validated)."""
+        """The spec the parser controls describe right now (not validated).
+
+        Built on the spec the bar was filled from: the fields of the chosen
+        kind come from its controls, the other kinds' fields stay as they were
+        (``ParserSpec`` carries them along, so switching kinds loses nothing).
+        """
         kind = self.kind_combo.currentData()
         if kind is ParseKind.BINARY:
-            return ParserSpec.binary(
+            return self._bar_base.replacing(
+                kind=kind,
                 frame_header_hex=self.frame_header_edit.text(),
                 frame_length=self.frame_length_spin.value(),
                 byte_order=self.byte_order_combo.currentData(),
                 field_format=self.field_format_edit.text(),
                 field_names=split_field_names(self.field_names_edit.text()),
             )
-        delimiter = self.delimiter_combo.currentData()
-        if delimiter == _CUSTOM:
-            delimiter = self.delimiter_combo.currentText().replace("\\t", "\t") or None
-        delimited = kind is ParseKind.DELIMITED
-        return ParserSpec(
-            kind=kind,
-            delimiter=delimiter if delimited else None,
-            header=self.header_combo.currentData() if delimited else None,
-            pattern=self.pattern_edit.text() if kind is ParseKind.REGEX else "",
-        )
+        fields: dict[str, object] = {"kind": kind}
+        if kind is ParseKind.DELIMITED:
+            delimiter = self.delimiter_combo.currentData()
+            if delimiter == _CUSTOM:
+                delimiter = self.delimiter_combo.currentText().replace("\\t", "\t") or None
+            fields.update(delimiter=delimiter, header=self.header_combo.currentData())
+        if kind is ParseKind.REGEX:
+            fields["pattern"] = self.pattern_edit.text()
+        return self._bar_base.replacing(**fields)
 
     def _update_parser_fields(self) -> None:
         """Only the fields of the chosen kind are shown."""
@@ -919,12 +995,12 @@ class PlotPane(QWidget):
         else:
             self.chart.show_window(self.window_spin.value())
         self.window_spin.setEnabled(self.window_combo.currentData() != "all")
-        self._settings.set(SETTING_WINDOW_MODE, self.window_combo.currentData())
+        self._persist(SETTING_WINDOW_MODE, self.window_combo.currentData())
 
     def _on_window_points_changed(self, points: int) -> None:
         if self.window_combo.currentData() != "all":
             self.chart.show_window(points)
-        self._settings.set(SETTING_WINDOW_POINTS, points)
+        self._persist(SETTING_WINDOW_POINTS, points)
 
     # ---- user actions ----
 
@@ -940,8 +1016,7 @@ class PlotPane(QWidget):
         except Exception as exc:  # noqa: BLE001 - a request the user made must report back
             self._request_failed(f"{what}失败：{exc}")
             return False
-        if self._error_from_snapshot:
-            self._hide_error()
+        self._hide_error()  # the next thing the user asked for worked
         return True
 
     def _request_failed(self, text: str) -> None:
@@ -975,7 +1050,7 @@ class PlotPane(QWidget):
             lambda: self._api.load_file(path, encoding=encoding), "打开文件", renumbers=True
         )
         if loaded:
-            self._settings.set(SETTING_LAST_ENCODING, encoding)
+            self._persist(SETTING_LAST_ENCODING, encoding)
 
     def _on_detach_clicked(self) -> None:
         self._request(self._api.detach, "断开")
@@ -991,4 +1066,4 @@ class PlotPane(QWidget):
             return
         if self._request(lambda: self._api.set_parser(spec), "应用解析配置", renumbers=True):
             self._bar_base = spec
-            self._settings.set(SETTING_PARSER, spec.to_dict())
+            self._persist(SETTING_PARSER, spec.to_dict())

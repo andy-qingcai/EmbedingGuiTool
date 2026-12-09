@@ -10,12 +10,18 @@ label; the pane then asks the facade, which asks the serial service - the one
 owner of every port. That request leaves from the user's click on 「打开」 and
 from nowhere else.
 
+Remembering the request for the next time is the one thing that may fail
+here: a store that cannot be written is logged (this code runs inside a Qt
+slot, where an exception would take the whole application down) and the
+dialog is accepted all the same - the user asked for a port, not for a setting.
+
 Settings keys (prefix ``plot.last.``): ``plot.last.endpoint`` ``plot.last.baudrate``
 ``plot.last.label``.
 """
 
 from __future__ import annotations
 
+import logging
 import threading
 
 from PyQt6.QtCore import pyqtSignal
@@ -32,12 +38,14 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from egt.platform.application.settings import SettingsService
+from egt.platform.application.settings import SettingsError, SettingsService
 from egt.tools.plot.application.dtos import SourcePort
 from egt.tools.plot.application.facade import PlotApi
 
 SETTINGS_PREFIX = "plot.last."
 DEFAULT_BAUDRATE = 115200
+
+_LOG = logging.getLogger(__name__)
 
 #: Offered baudrates; the field stays editable for anything else.
 BAUDRATES = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1_000_000, 2_000_000)
@@ -169,9 +177,16 @@ class OpenSerialDialog(QDialog):
         self.baud_combo.setCurrentText(str(baudrate if baudrate else DEFAULT_BAUDRATE))
 
     def _save(self) -> None:
-        self._settings.set(SETTINGS_PREFIX + "endpoint", self.endpoint)
-        self._settings.set(SETTINGS_PREFIX + "baudrate", self.baudrate or DEFAULT_BAUDRATE)
-        self._settings.set(SETTINGS_PREFIX + "label", self.label or "")
+        """Remember the request; it holds for this run even where it cannot be saved."""
+        for key, value in (
+            ("endpoint", self.endpoint),
+            ("baudrate", self.baudrate or DEFAULT_BAUDRATE),
+            ("label", self.label or ""),
+        ):
+            try:
+                self._settings.set(SETTINGS_PREFIX + key, value)
+            except SettingsError as exc:
+                _LOG.error("没有记住上次的串口设置（%s），本次打开不受影响：%s", key, exc)
 
     # ---- validation ----------------------------------------------------------------
 

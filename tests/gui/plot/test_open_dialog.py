@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 
 import pytest
@@ -12,6 +13,7 @@ from egt.tools.plot.application.dtos import SourcePort
 from egt.tools.plot.application.ports import SourceError
 from egt.tools.plot.presentation.open_dialog import SETTINGS_PREFIX, OpenSerialDialog
 from tests.gui.plot.fake_api import FakePlotApi
+from tests.support.settings_store import CountingStore
 
 pytestmark = pytest.mark.gui
 
@@ -93,6 +95,21 @@ class TestAccept:
         assert settings.get(SETTINGS_PREFIX + "endpoint") == "sim://sensor"
         assert settings.get(SETTINGS_PREFIX + "baudrate") == 115200
         assert settings.get(SETTINGS_PREFIX + "label") == "bench"
+
+    def test_a_settings_store_that_cannot_be_written_does_not_stop_the_open(
+        self, qtbot, caplog
+    ) -> None:
+        # ``accept()`` runs inside a Qt slot in the application, where an
+        # exception ends the process: the user's "open" must not depend on a
+        # setting being remembered.
+        settings = SettingsService(CountingStore(refuse=True))
+        dialog = make_dialog(qtbot, settings=settings)
+        dialog.endpoint_edit.setText("sim://sensor")
+        with caplog.at_level(logging.ERROR):
+            dialog.accept()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert "没有记住上次的串口设置" in caplog.text
+        assert settings.get(SETTINGS_PREFIX + "endpoint") == "sim://sensor"  # for this run
 
     def test_the_dialog_opens_nothing_itself(self, qtbot) -> None:
         api = FakePlotApi()

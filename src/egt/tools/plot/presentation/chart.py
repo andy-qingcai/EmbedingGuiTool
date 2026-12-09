@@ -183,7 +183,7 @@ class LineChart(QWidget):
             self._set_following(True)
         else:
             self._manual = self.range_x()
-            self._set_following(False)
+            self._stop_following()
         self._view_changed()
 
     def set_follow_listener(self, listener: Callable[[bool], None] | None) -> None:
@@ -211,7 +211,11 @@ class LineChart(QWidget):
         self._view_changed()
 
     def unfreeze(self) -> None:
-        """End a :meth:`freeze`: following resumes if it was on when the view froze."""
+        """End a :meth:`freeze`: following resumes if it was on when the view froze.
+
+        Not when the user chose a view meanwhile (a zoom, a drag, a scroll):
+        that view is what they want to look at, so it stays.
+        """
         was_following, self._frozen_following = self._frozen_following, None
         if was_following:
             self._set_following(True)
@@ -232,7 +236,7 @@ class LineChart(QWidget):
         span = max(span, MIN_SPAN)
         new_x0 = row - (row - x0) * (span / old_span)
         self._manual = self._clamp_range(new_x0, new_x0 + span)
-        self._set_following(False)
+        self._stop_following()
         self._view_changed()
 
     def zoom_y(self, factor: float, anchor: float | None = None) -> None:
@@ -256,7 +260,7 @@ class LineChart(QWidget):
             return
         x0_now, x1_now = self.range_x()
         self._manual = self._clamp_range(x0, x0 + (x1_now - x0_now))
-        self._set_following(False)
+        self._stop_following()
         self._view_changed()
 
     def refresh(self) -> None:
@@ -336,6 +340,12 @@ class LineChart(QWidget):
         self._following = following
         for listener in tuple(self._follow_listeners):
             listener(following)
+
+    def _stop_following(self) -> None:
+        """The user chose a view; following ends, and ending a pause does not bring it back."""
+        if self._frozen_following:
+            self._frozen_following = False  # chosen while paused: not resumed by unfreeze()
+        self._set_following(False)
 
     def _visible_range(self, store: SeriesStore) -> tuple[float, float]:
         if self._following:
@@ -668,7 +678,7 @@ class LineChart(QWidget):
         self._hover_pos = position.toPoint()
         drag, frame = self._drag, self._frame
         if drag is not None and frame is not None and self._store is not None:
-            self._set_following(False)
+            self._stop_following()
             span = drag.x1 - drag.x0
             dx_rows = (position.x() - drag.origin.x()) / max(1, frame.width) * span
             dy_frac = (position.y() - drag.origin.y()) / max(1, frame.height)

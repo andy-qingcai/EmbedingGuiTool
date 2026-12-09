@@ -22,6 +22,7 @@ from egt.tools.plot.presentation.chart import (
     _MARGIN_LEFT,
     _MARGIN_RIGHT,
     _MARGIN_TOP,
+    _MAX_DRAWN_COLUMNS,
     MIN_SPAN,
     PALETTE,
     LineChart,
@@ -270,14 +271,37 @@ class TestRendering:
         broken.show_all()
         assert count_color(grab_pixels(broken), _RED) < count_color(grab_pixels(solid), _RED)
 
-    def test_narrow_rows_are_aggregated_and_spikes_survive(self, qtbot) -> None:
-        values = [100.0 if index % 2 else 0.0 for index in range(50_000)]
-        chart = make_chart(qtbot, make_store({"a": values}), [Trace("a", _RED)])
+    def test_narrow_rows_are_aggregated_and_lone_spikes_survive(self, qtbot) -> None:
+        # 50 000 rows over about 330 pixel columns: some 150 rows fall into each
+        # column, so a spike shares its column with 149 baseline values. Only
+        # that column's min-max shows it: a vertical line of its own.
+        spikes = (5_000, 20_000, 35_000)
+        values = [0.0] * 50_000
+        for index in spikes:
+            values[index] = 100.0
+        store = make_store({"a": values})
+        chart = make_chart(qtbot, store, [Trace("a", _RED)])
         chart.show_all()
         ys, xs = positions(grab_pixels(chart), _RED)
         height = plot_height(chart)
-        assert float(ys.min()) < _MARGIN_TOP + height * 0.25
-        assert float(ys.max()) > _MARGIN_TOP + height * 0.75
+        high = ys < _MARGIN_TOP + height * 0.25
+        assert float(ys.min()) < _MARGIN_TOP + height * 0.25  # the spikes reach up here
+        assert float(ys.max()) > _MARGIN_TOP + height * 0.75  # the baseline lies down here
+        high_columns = sorted(set(xs[high].tolist()))
+        # The columns the spikes are drawn in, computed the way the chart maps
+        # a slot to its pixel column: high pixels belong there and nowhere else.
+        frame = chart._frame
+        assert frame is not None
+        start, end = chart.range_x()
+        count = end - start
+        slots = min(_MAX_DRAWN_COLUMNS, frame.width, count)
+        spike_columns = {
+            chart._row_pixel(start + (slot + 0.5) * count / slots - 0.5, frame)
+            for slot, column in enumerate(store.aggregate("a", int(start), int(end), slots))
+            if column is not None and column[3] == 100.0
+        }
+        assert len(spike_columns) == 3 and high_columns  # a 1.4 px pen touches its neighbours
+        assert all(any(abs(x - spike) <= 1 for spike in spike_columns) for x in high_columns)
         # every pixel column of the plot carries the series: no column is skipped
         columns_drawn = len(set(xs.tolist()))
         assert columns_drawn >= plot_width(chart) - 3
@@ -422,6 +446,18 @@ class TestZoomAndPan:
         assert chart.y_auto and chart.following
         assert chart.range_x() == (0.0, 100.0)
 
+    @pytest.mark.parametrize("factor", [0, -1, float("nan"), float("inf")], ids=repr)
+    def test_zoom_y_ignores_a_factor_that_is_not_a_positive_finite_number(
+        self, qtbot, factor
+    ) -> None:
+        chart = make_chart(qtbot, make_store({"a": list(range(100))}), [Trace("a", _RED)])
+        chart.show_all()
+        chart.grab()
+        before = chart.range_y()
+        assert before is not None
+        chart.zoom_y(factor)
+        assert chart.range_y() == before and chart.y_auto
+
     def test_follow_off_freezes_the_range_as_new_rows_arrive(self, qtbot) -> None:
         store = make_store({"a": [1.0] * 100})
         chart = make_chart(qtbot, store, [Trace("a", _RED)])
@@ -457,6 +493,45 @@ class TestZoomAndPan:
         chart.unfreeze()
         assert not chart.following
         assert chart.range_x() == (0.0, 500.0)
+
+    @pytest.mark.parametrize(
+        "choose",
+        [
+            pytest.param(lambda chart: chart.zoom_x(0.5), id="zoom"),
+            pytest.param(lambda chart: chart.scroll_to(100), id="scroll"),
+            pytest.param(lambda chart: chart.set_follow(False), id="follow-off"),
+            pytest.param(
+                lambda chart: drag(chart, centre(chart), centre(chart) + QPoint(-40, 0)),
+                id="drag",
+            ),
+        ],
+    )
+    def test_a_view_chosen_while_frozen_is_kept_when_the_view_thaws(
+        self, qtbot, choose
+    ) -> None:
+        # Pausing holds the picture; looking at something in it (a zoom, a
+        # drag, a scroll) is a choice of view, and ending the pause keeps it.
+        store = make_store({"a": [1.0] * 1000})
+        chart = make_chart(qtbot, store, [Trace("a", _RED)])
+        chart.show_all()
+        chart.grab()  # a frame, for the drag
+        chart.freeze()
+        choose(chart)
+        chosen = chart.range_x()
+        store.extend(1000, [_T0 + index * 1_000_000 for index in range(100)], {"a": [1.0] * 100})
+        chart.refresh()
+        chart.unfreeze()
+        assert not chart.following
+        assert chart.range_x() == chosen  # not jumped to the newest rows
+
+    def test_resetting_the_view_while_frozen_follows_after_the_thaw(self, qtbot) -> None:
+        chart = make_chart(qtbot, make_store({"a": [1.0] * 1000}), [Trace("a", _RED)])
+        chart.show_all()
+        chart.set_follow(False)  # following was off when the view froze
+        chart.freeze()
+        chart.reset_zoom()  # ...and the user asks for the automatic view meanwhile
+        chart.unfreeze()
+        assert chart.following
 
     def test_follow_listener_hears_each_change_once(self, qtbot) -> None:
         chart = make_chart(qtbot, make_store({"a": [1.0] * 100}), [Trace("a", _RED)])
