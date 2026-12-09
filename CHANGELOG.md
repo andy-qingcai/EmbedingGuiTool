@@ -39,7 +39,7 @@
 
 ### 验证
 
-- 全量 3932 条测试通过（pytest 退出码 0），ruff 0；导出目录全量 pytest 通过。
+- 全量 3934 条测试通过（pytest 退出码 0），ruff 0；导出目录全量 pytest 通过。
 - 四个新工具全部离线测试：socket 用 loopback TCP/UDP 与假 transport；firmware/HCI 用
   `struct` 构造 ELF/btsnoop；RTT 用合成 RTT 内存与 loopback fake GDB Server；无真实端口。
 - PyInstaller 0.4.0 重建并跑三条冻结冒烟（版本 / crc 插件 / demo）。
