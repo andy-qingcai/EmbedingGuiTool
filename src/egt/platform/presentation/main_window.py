@@ -14,8 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QByteArray, QSize, Qt
-from PyQt6.QtGui import QAction, QFont, QIcon, QKeySequence
+from PyQt6.QtGui import QAction, QActionGroup, QFont, QGuiApplication, QIcon, QKeySequence
 from PyQt6.QtWidgets import (
+    QApplication,
     QDockWidget,
     QLabel,
     QListWidget,
@@ -34,6 +35,13 @@ from egt.platform.application.settings import SettingsError, SettingsService
 from egt.platform.presentation.api import PaneArea, PaneHandle, PanePlacement, PaneSpec
 from egt.platform.presentation.host_adapter import ToolHostAdapter
 from egt.platform.presentation.log_panel import LogPanel
+from egt.platform.presentation.theme import (
+    SETTING_THEME,
+    Theme,
+    apply_theme,
+    theme_from_setting,
+    theme_setting_value,
+)
 from egt.shared.events import EventBus
 
 WINDOW_TITLE = "EGT 嵌入式工具箱"
@@ -142,6 +150,8 @@ class MainWindow(QMainWindow):
         self._event_bus = event_bus
         self._workspace_dir = Path(workspace_dir)
         self._services: dict[str, object] = dict(services or {})
+        # Reading the setting is safe; only a user switch ever writes it.
+        self._theme = theme_from_setting(self._settings.get(SETTING_THEME))
 
         self._panes: dict[str, _PaneRecord] = {}
         self._hosts: dict[str, ToolHostAdapter] = {}
@@ -160,6 +170,8 @@ class MainWindow(QMainWindow):
         self._build_log_panel()
         self._build_menus()
         self._build_status_bar()
+        self._watch_system_theme()
+        self._apply_theme(self._theme)
 
     # ------------------------------------------------------------------ UI
 
@@ -250,6 +262,29 @@ class MainWindow(QMainWindow):
         reset_action = QAction("重置布局", self)
         reset_action.triggered.connect(lambda _checked: self.reset_layout())
         view_menu.addAction(reset_action)
+
+        self._theme_menu = view_menu.addMenu("主题")
+        self._theme_menu.setObjectName("shell.theme_menu")
+        self._theme_group = QActionGroup(self)
+        self._theme_group.setExclusive(True)
+        self._theme_actions: dict[Theme, QAction] = {}
+        for theme, label in (
+            (Theme.LIGHT, "浅色"),
+            (Theme.DARK, "深色"),
+            (Theme.SYSTEM, "跟随系统"),
+        ):
+            action = QAction(label, self)
+            action.setObjectName(f"shell.theme.{theme.value}")
+            action.setCheckable(True)
+            action.setChecked(theme is self._theme)
+            action.setStatusTip(f"将界面主题切换为{label}")
+            # Default argument, like the tool actions: late binding would make
+            # every entry switch to the last theme.
+            action.triggered.connect(lambda _checked, chosen=theme: self.set_theme(chosen))
+            self._theme_group.addAction(action)
+            self._theme_menu.addAction(action)
+            self._theme_actions[theme] = action
+
         self._log_action = QAction("显示日志面板", self)
         self._log_action.setCheckable(True)
         self._log_action.setChecked(True)
@@ -463,6 +498,55 @@ class MainWindow(QMainWindow):
             first.show()
             self.tabifyDockWidget(first, dock)
         dock.show()
+
+    # ---------------------------------------------------------------- theme
+
+    def theme(self) -> Theme:
+        """The selected theme; ``SYSTEM`` stays ``SYSTEM`` after resolution."""
+        return self._theme
+
+    def set_theme(self, theme: Theme) -> None:
+        """Apply ``theme`` now and persist it. Never raises (it is a slot target).
+
+        The visual change happens even when the settings store refuses the
+        write: the user asked for it, and the failure only concerns restoring
+        it on the next start.
+        """
+        self._apply_theme(theme_from_setting(theme))
+        try:
+            self._settings.set(SETTING_THEME, theme_setting_value(self._theme))
+        except SettingsError as exc:
+            self.report_error("无法保存主题设置", str(exc))
+
+    def _apply_theme(self, theme: Theme) -> None:
+        """Re-palette the application; panes are re-polished, never rebuilt."""
+        self._theme = theme
+        self._sync_theme_actions()
+        app = QApplication.instance()
+        if not isinstance(app, QApplication):
+            return
+        try:
+            apply_theme(app, theme)
+        except Exception as exc:  # noqa: BLE001 - a theme must never break the shell
+            self.report_error("无法应用主题", repr(exc))
+
+    def _sync_theme_actions(self) -> None:
+        for candidate, action in self._theme_actions.items():
+            action.blockSignals(True)
+            try:
+                action.setChecked(candidate is self._theme)
+            finally:
+                action.blockSignals(False)
+
+    def _watch_system_theme(self) -> None:
+        """Follow the desktop when it flips while 「跟随系统」 is selected."""
+        QGuiApplication.styleHints().colorSchemeChanged.connect(
+            self._on_system_color_scheme_changed
+        )
+
+    def _on_system_color_scheme_changed(self, *_scheme: object) -> None:
+        if self._theme is Theme.SYSTEM:
+            self._apply_theme(Theme.SYSTEM)
 
     # ----------------------------------------------------------- log/errors
 
