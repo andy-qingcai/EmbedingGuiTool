@@ -258,7 +258,10 @@ def build_services(
     registry = ToolRegistry()
     # These tools need a service injected, so the composition root registers
     # them itself instead of leaving them to entry-point discovery.
-    registry.register(SerialToolModule(serial_api))
+    auto_capture = settings.get("serial.auto_capture", True)
+    if not isinstance(auto_capture, bool):
+        auto_capture = True  # a hand-edited wrong shape is taken as absent
+    registry.register(SerialToolModule(serial_api, auto_capture=auto_capture))
     registry.register(Ppk2ToolModule(ppk2_api))
     registry.register(PlotToolModule(plot_api))
     registry.register(HeatmapToolModule(heatmap_api))

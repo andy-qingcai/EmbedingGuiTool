@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QColor, QFontDatabase, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import QPlainTextEdit, QWidget
 
@@ -39,6 +40,9 @@ _DIRECTION_COLORS: dict[Direction, QColor] = {
 class ReceiveView(QPlainTextEdit):
     """Read-only monospace log of one session's records."""
 
+    #: The user scrolled away from (or back to) the bottom.
+    auto_scroll_changed = pyqtSignal(bool)
+
     def __init__(self, options: FormatOptions | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._options = options or FormatOptions()
@@ -46,6 +50,7 @@ class ReceiveView(QPlainTextEdit):
         self._buffer = ReceiveBuffer()
         self._formatter: RecordFormatter = create_formatter(self._mode, self._options)
         self._paused = False
+        self._pause_marker = 0
         self._auto_scroll = True
         self._formats: dict[Direction, QTextCharFormat] = {}
 
@@ -96,7 +101,9 @@ class ReceiveView(QPlainTextEdit):
         if self._paused == paused:
             return
         self._paused = paused
-        if not paused:
+        if paused:
+            self._pause_marker = self._buffer.total_appended
+        else:
             self._rerender_all()
 
     def set_auto_scroll(self, follow: bool) -> None:
@@ -117,8 +124,23 @@ class ReceiveView(QPlainTextEdit):
         super().clear()
 
     def to_text(self) -> str:
-        """The visible log as plain text (for export)."""
-        return self.toPlainText()
+        """The log as plain text for export.
+
+        While paused the widget alone is stale: the records that arrived during
+        the pause are still in the buffer and must be in the export too. The
+        marker is a monotonic counter, so trimming the oldest records cannot
+        make the paused slice point at the wrong ones.
+        """
+        if not self._paused:
+            return self.toPlainText()
+        pending_count = self._buffer.total_appended - self._pause_marker
+        if pending_count <= 0:
+            return self.toPlainText()
+        records = self._buffer.records
+        pending = records[max(0, len(records) - pending_count) :]
+        return self.toPlainText() + "".join(
+            line + "\n" for line, _direction in self._format_records(pending)
+        )
 
     @property
     def buffer(self) -> ReceiveBuffer:
@@ -170,4 +192,7 @@ class ReceiveView(QPlainTextEdit):
 
     def _on_scroll_changed(self, value: int) -> None:
         scrollbar = self.verticalScrollBar()
-        self._auto_scroll = value >= scrollbar.maximum() - 2
+        following = value >= scrollbar.maximum() - 2
+        if following != self._auto_scroll:
+            self._auto_scroll = following
+            self.auto_scroll_changed.emit(following)

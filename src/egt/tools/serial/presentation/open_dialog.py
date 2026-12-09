@@ -79,9 +79,12 @@ class OpenSessionDialog(QDialog):
         api: SerialToolApi,
         settings: SettingsService,
         parent: QWidget | None = None,
+        *,
+        force_capture: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("打开串口")
+        self._force_capture = force_capture
         self._api = api
         self._settings = settings
         self._scanning = False
@@ -139,6 +142,12 @@ class OpenSessionDialog(QDialog):
         self.name_edit.textChanged.connect(self._validate)
 
         self.capture_checkbox = QCheckBox("打开后开始记录")
+        if force_capture:
+            self.capture_checkbox.setChecked(True)
+            self.capture_checkbox.setEnabled(False)
+            self.capture_checkbox.setToolTip(
+                "设置 serial.auto_capture 为真：串口工具的会话一律落盘"
+            )
 
         form = QFormLayout()
         form.addRow("端口", port_row)
@@ -153,6 +162,9 @@ class OpenSessionDialog(QDialog):
         form.addRow("会话名", self.name_edit)
         form.addRow("", self.capture_checkbox)
 
+        self.note_label = QLabel("打开串口会翻转 DTR / RTS，可能复位接在这个口上的板子。")
+        self.note_label.setWordWrap(True)
+
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -163,6 +175,7 @@ class OpenSessionDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)
+        layout.addWidget(self.note_label)
         layout.addWidget(self.button_box)
 
         self.ports_loaded.connect(self._on_ports_loaded)
@@ -189,7 +202,7 @@ class OpenSessionDialog(QDialog):
 
     def wants_capture(self) -> bool:
         """Whether the user asked to start recording right after opening."""
-        return self.capture_checkbox.isChecked()
+        return True if self._force_capture else self.capture_checkbox.isChecked()
 
     # ---- port enumeration -----------------------------------------------------------
 
@@ -273,9 +286,10 @@ class OpenSessionDialog(QDialog):
             self.encoding_combo, self._settings.get(f"{SETTINGS_PREFIX}encoding", DEFAULT_ENCODING)
         )
         self.name_edit.setText(str(self._settings.get(f"{SETTINGS_PREFIX}label", "")))
-        self.capture_checkbox.setChecked(
-            bool(self._settings.get(f"{SETTINGS_PREFIX}capture", False))
-        )
+        if not self._force_capture:
+            self.capture_checkbox.setChecked(
+                bool(self._settings.get(f"{SETTINGS_PREFIX}capture", False))
+            )
 
     def _save_settings(self) -> None:
         """Remember the request; it holds for this run even where it cannot be saved.

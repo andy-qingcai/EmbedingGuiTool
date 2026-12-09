@@ -126,6 +126,18 @@ def test_capture_is_on_by_default_and_settings_stay_in_the_config_dir(
     assert stored["serial.last_baudrate"] == 9600
 
 
+def test_auto_capture_setting_reaches_the_serial_tool(tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "settings.json").write_text('{"serial.auto_capture": false}', encoding="utf-8")
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=config)
+    try:
+        module = services.registry.get("serial")
+        assert module is not None and module._auto_capture is False  # noqa: SLF001
+    finally:
+        services.shutdown()
+
+
 def test_corrupt_settings_fail_startup_visibly(tmp_path: Path) -> None:
     config = tmp_path / "config"
     config.mkdir()

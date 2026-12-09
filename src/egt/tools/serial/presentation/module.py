@@ -85,7 +85,9 @@ class SerialToolModule(ToolModule):
         self._unsubscribe_api = self._api.subscribe(bridge)
         self._unsubscribe_pane_closed = host.on_pane_closed(self._on_pane_closed)
 
-        workbench = SerialWorkbenchPane(self._api, host.settings)
+        workbench = SerialWorkbenchPane(
+            self._api, host.settings, force_capture=self._auto_capture
+        )
         workbench.open_requested.connect(self._on_open_requested)
         workbench.focus_requested.connect(self._on_focus_requested)
         workbench.close_requested.connect(self._on_close_requested)

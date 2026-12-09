@@ -85,6 +85,25 @@ class TestResultConfig:
         assert dialog.wants_capture() is True
 
 
+class TestForcedCapture:
+    def test_the_policy_shows_as_checked_disabled_and_reported(
+        self, qtbot, api: FakeSerialApi, settings: SettingsService
+    ) -> None:
+        widget = OpenSessionDialog(api, settings, force_capture=True)
+        qtbot.addWidget(widget)
+        assert widget.capture_checkbox.isChecked()
+        assert not widget.capture_checkbox.isEnabled()
+        assert "auto_capture" in widget.capture_checkbox.toolTip()
+        assert widget.wants_capture() is True
+
+
+class TestHardwareWarning:
+    def test_the_dialog_says_opening_flips_dtr_and_rts(self, dialog: OpenSessionDialog) -> None:
+        assert "DTR" in dialog.note_label.text() and "RTS" in dialog.note_label.text()
+        assert "复位" in dialog.note_label.text()
+        assert dialog.note_label.wordWrap()
+
+
 class TestValidation:
     def test_valid_input_enables_open(self, dialog: OpenSessionDialog) -> None:
         dialog.endpoint_edit.setText("sim://sensor")

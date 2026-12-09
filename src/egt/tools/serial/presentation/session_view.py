@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -69,11 +70,18 @@ class SessionView(QWidget):
         self.receive_view = ReceiveView()
         self.send_panel = SendPanel()
         self.send_panel.send_requested.connect(self._on_send_requested)
+        self.receive_view.auto_scroll_changed.connect(self._on_auto_scroll_changed)
 
         # ---- control strip -----------------------------------------------------
         self.status_badge = QLabel()
         self.endpoint_label = QLabel()
         self.endpoint_label.setToolTip(snapshot.config.endpoint)
+        # The full endpoint/baud/encoding line is long; it may shrink and is
+        # elided in apply_snapshot. The tooltip keeps every character reachable.
+        self.endpoint_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.endpoint_label.setMinimumWidth(0)
 
         self.framing_combo = QComboBox()
         self.framing_combo.addItem("分帧：按块", FramingMode.CHUNK)
@@ -111,19 +119,27 @@ class SessionView(QWidget):
         self.close_button = QPushButton("关闭串口")
         self.close_button.clicked.connect(self._on_close_clicked)
 
-        top = QHBoxLayout()
-        top.addWidget(self.status_badge)
-        top.addWidget(self.endpoint_label)
-        top.addStretch(1)
-        top.addWidget(self.framing_combo)
-        top.addWidget(self.display_combo)
-        top.addWidget(self.timestamp_checkbox)
-        top.addWidget(self.autoscroll_checkbox)
-        top.addWidget(self.pause_checkbox)
-        top.addWidget(self.clear_button)
-        top.addWidget(self.export_button)
-        top.addWidget(self.capture_checkbox)
-        top.addWidget(self.close_button)
+        # Two short rows instead of one long one: several sessions sit side by
+        # side (PanePlacement.SPLIT), and the single row asked for ~1000 px.
+        top_info = QHBoxLayout()
+        top_info.addWidget(self.status_badge)
+        top_info.addWidget(self.endpoint_label)
+        top_info.addStretch(1)
+        top_info.addWidget(self.pause_checkbox)
+        top_info.addWidget(self.clear_button)
+        top_info.addWidget(self.close_button)
+        top_controls = QHBoxLayout()
+        top_controls.addWidget(self.framing_combo)
+        top_controls.addWidget(self.display_combo)
+        top_controls.addWidget(self.timestamp_checkbox)
+        top_controls.addWidget(self.autoscroll_checkbox)
+        top_controls.addWidget(self.export_button)
+        top_controls.addWidget(self.capture_checkbox)
+        top_controls.addStretch(1)
+        top = QVBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addLayout(top_info)
+        top.addLayout(top_controls)
 
         # ---- status bar -----------------------------------------------------------
         self.state_label = QLabel()
@@ -179,7 +195,13 @@ class SessionView(QWidget):
         config = snapshot.config
         self._set_badge(snapshot)
 
-        self.endpoint_label.setText(f"{config.endpoint} · {config.describe()} · {config.encoding}")
+        full = f"{config.endpoint} · {config.describe()} · {config.encoding}"
+        self.endpoint_label.setToolTip(full)
+        self.endpoint_label.setText(
+            self.endpoint_label.fontMetrics().elidedText(
+                full, Qt.TextElideMode.ElideRight, 240
+            )
+        )
 
         index = self.framing_combo.findData(snapshot.framing)
         if index >= 0:
@@ -271,6 +293,14 @@ class SessionView(QWidget):
     def _on_autoscroll_toggled(self, follow: bool) -> None:
         self.receive_view.set_auto_scroll(follow)
 
+    def _on_auto_scroll_changed(self, following: bool) -> None:
+        """The log scrolled away from the bottom: reflect it in the checkbox."""
+        if self.autoscroll_checkbox.isChecked() == following:
+            return
+        self.autoscroll_checkbox.blockSignals(True)
+        self.autoscroll_checkbox.setChecked(following)
+        self.autoscroll_checkbox.blockSignals(False)
+
     def _on_pause_toggled(self, paused: bool) -> None:
         self.receive_view.set_paused(paused)
 
@@ -281,14 +311,15 @@ class SessionView(QWidget):
         if not path:
             return
         try:
+            text = self.receive_view.to_text()
             with open(path, "w", encoding="utf-8") as stream:
-                stream.write(self.receive_view.to_text())
+                stream.write(text)
         except OSError as exc:
             self._show_error(f"导出失败：{exc}")
         else:
             # Inline, deliberately not a modal QMessageBox: exports must never
             # block the GUI thread (and modal dialogs hang offscreen test runs).
-            self._show_info(f"✓ 已导出到 {path}")
+            self._show_info(f"✓ 已导出 {text.count(chr(10))} 行到 {path}")
 
     # ---- helpers ---------------------------------------------------------------------------
 

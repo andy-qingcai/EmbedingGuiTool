@@ -40,6 +40,14 @@ def error_info(message: str = "打不开端口") -> SessionErrorInfo:
 
 
 class TestRendering:
+    def test_the_control_strip_stays_narrow_for_two_sessions(
+        self, view: SessionView
+    ) -> None:
+        # Three SPLIT panes used to push the demo window's minimum width past
+        # 3900 px. One session must stay well under half a 1280-px window.
+        assert view.minimumSizeHint().width() <= 520
+
+
     def test_text_mode_renders_prefix_and_content(self, view: SessionView) -> None:
         view.apply_records([make_record("s1", data=b"hello", timestamp_ns=FIXED_TS_NS)])
         text = view.receive_view.to_text()
@@ -189,11 +197,12 @@ class TestPauseAndClear:
     def test_pause_freezes_rendering_but_keeps_data(self, view: SessionView) -> None:
         view.pause_checkbox.setChecked(True)
         view.apply_records([make_record("s1", data=b"while-paused")])
-        assert "while-paused" not in view.receive_view.to_text()
+        assert "while-paused" not in view.receive_view.toPlainText()  # not on screen
+        assert "while-paused" in view.receive_view.to_text()  # but export includes it
 
         view.apply_records([make_record("s1", data=b"more")])  # buffer keeps growing
         view.pause_checkbox.setChecked(False)  # resume -> full re-render
-        text = view.receive_view.to_text()
+        text = view.receive_view.toPlainText()
         assert "while-paused" in text
         assert "more" in text
 
@@ -227,6 +236,23 @@ class TestExport:
         assert "exported" in target.read_text(encoding="utf-8")
         assert "已导出" in view.error_text()
 
+    def test_export_while_paused_includes_records_buffered_during_the_pause(
+        self, monkeypatch, view: SessionView, tmp_path: Path
+    ) -> None:
+        view.apply_records([make_record("s1", data=b"before")])
+        view.pause_checkbox.setChecked(True)
+        view.apply_records([make_record("s1", data=b"during-the-pause")])
+        target = tmp_path / "paused.txt"
+        monkeypatch.setattr(
+            QFileDialog,
+            "getSaveFileName",
+            staticmethod(lambda *args, **kwargs: (str(target), "")),
+        )
+        view.export_button.click()
+        text = target.read_text(encoding="utf-8")
+        assert "before" in text and "during-the-pause" in text
+        assert "2 行" in view.error_text()
+
     def test_export_failure_is_reported(
         self, monkeypatch, view: SessionView, tmp_path: Path
     ) -> None:
@@ -239,6 +265,24 @@ class TestExport:
         )
         view.export_button.click()
         assert "导出失败" in view.error_text()
+
+
+class TestAutoScroll:
+    def test_scrolling_away_unchecks_the_box_and_rechecking_returns_to_the_bottom(
+        self, qtbot, view: SessionView
+    ) -> None:
+        view.resize(600, 400)
+        view.show()
+        view.apply_records(
+            [make_record("s1", data=f"line-{index}".encode()) for index in range(200)]
+        )
+        bar = view.receive_view.verticalScrollBar()
+        qtbot.waitUntil(lambda: bar.maximum() > 0, timeout=3000)
+        bar.setValue(0)
+        assert not view.autoscroll_checkbox.isChecked()
+        view.autoscroll_checkbox.setChecked(True)
+        assert view.autoscroll_checkbox.isChecked()
+        assert bar.value() == bar.maximum()
 
 
 class TestPerformance:

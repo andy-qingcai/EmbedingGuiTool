@@ -63,10 +63,13 @@ class SerialWorkbenchPane(QWidget):
         api: SerialToolApi,
         settings: SettingsService,
         parent: QWidget | None = None,
+        *,
+        force_capture: bool = False,
     ) -> None:
         super().__init__(parent)
         self._api = api
         self._settings = settings
+        self._force_capture = force_capture
         self._pair_counter = 0
 
         # ---- toolbar -----------------------------------------------------------
@@ -139,7 +142,9 @@ class SerialWorkbenchPane(QWidget):
     # ---- actions -------------------------------------------------------------------
 
     def _on_open_dialog(self) -> None:
-        dialog = OpenSessionDialog(self._api, self._settings, self)
+        dialog = OpenSessionDialog(
+            self._api, self._settings, self, force_capture=self._force_capture
+        )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         config = dialog.result_config()
