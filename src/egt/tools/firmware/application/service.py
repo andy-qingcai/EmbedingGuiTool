@@ -1,0 +1,187 @@
+"""The firmware service: one worker thread for reads and parses, snapshots out.
+
+Implements :class:`~egt.tools.firmware.application.facade.FirmwareApi`.
+Requests are checked on the caller's thread, posted to the worker, and the
+outcome is published as an immutable :class:`FirmwareSnapshot`. Nothing in
+here knows Qt.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+from dataclasses import replace
+from typing import Any
+
+from egt.tools.firmware.application import messages
+from egt.tools.firmware.application.dtos import FirmwareSnapshot
+from egt.tools.firmware.application.facade import FirmwareListener, Unsubscribe
+from egt.tools.firmware.application.ports import (
+    FileReaderPort,
+    FileReadError,
+    FirmwareRequestError,
+)
+from egt.tools.firmware.domain.elf import parse_elf
+from egt.tools.firmware.domain.map import parse_map
+
+_LOG = logging.getLogger(__name__)
+
+_KIND_ELF = "elf"
+_KIND_MAP = "map"
+
+
+class FirmwareService:
+    """Owns the worker thread, the published snapshot and the listener list."""
+
+    def __init__(self, reader: FileReaderPort) -> None:
+        if reader is None:
+            raise ValueError("FirmwareService needs a file reader")
+        self._reader = reader
+        self._lock = threading.Lock()
+        self._listeners: list[FirmwareListener] = []
+        self._snapshot = FirmwareSnapshot()
+        self._queue: queue.Queue[tuple[str, str] | None] = queue.Queue()
+        self._closed = False
+        self._thread = threading.Thread(
+            target=self._run, name="firmware-worker", daemon=True
+        )
+        self._thread.start()
+
+    # ---- requests ---------------------------------------------------------------------
+
+    def load_elf(self, path: str) -> None:
+        self._post(path, _KIND_ELF)
+
+    def load_map(self, path: str) -> None:
+        self._post(path, _KIND_MAP)
+
+    def _post(self, path: str, kind: str) -> None:
+        self._require_running()
+        if not isinstance(path, str):
+            raise FirmwareRequestError(messages.path_not_text(path))
+        if not path.strip():
+            raise FirmwareRequestError(messages.path_required())
+        self._publish(
+            loading=True,
+            pending_path=path,
+            pending_kind=kind,
+            error=None,
+        )
+        self._queue.put((kind, path))
+
+    # ---- observation ------------------------------------------------------------------
+
+    def snapshot(self) -> FirmwareSnapshot:
+        with self._lock:
+            return self._snapshot
+
+    def subscribe(self, listener: FirmwareListener) -> Unsubscribe:
+        if not callable(getattr(listener, "on_snapshot", None)):
+            raise TypeError("listener must provide on_snapshot(snapshot)")
+        with self._lock:
+            if self._closed:
+                return lambda: None
+            self._listeners.append(listener)
+
+        def unsubscribe() -> None:
+            with self._lock:
+                if listener in self._listeners:
+                    self._listeners.remove(listener)
+
+        return unsubscribe
+
+    def shutdown(self, timeout_s: float = 3.0) -> None:
+        """Stop the worker and drop every listener. Idempotent."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._listeners.clear()
+        self._queue.put(None)
+        if self._thread is threading.current_thread():
+            return  # a listener shut the service down from the worker itself
+        self._thread.join(timeout_s)
+        if self._thread.is_alive():
+            _LOG.warning(
+                "firmware service: worker still alive %.1f s after shutdown", timeout_s
+            )
+
+    # ---- worker -----------------------------------------------------------------------
+
+    def _run(self) -> None:
+        while True:
+            job = self._queue.get()
+            if job is None:
+                return
+            with self._lock:
+                if self._closed:
+                    return
+            kind, path = job
+            self._process(kind, path)
+
+    def _process(self, kind: str, path: str) -> None:
+        try:
+            data = self._reader.read(path)
+            if kind == _KIND_ELF:
+                report = parse_elf(data, path=path)
+                self._publish(
+                    loading=False,
+                    pending_path=None,
+                    pending_kind=None,
+                    error=None,
+                    source_path=path,
+                    source_kind=_KIND_ELF,
+                    elf=report,
+                    map=None,
+                )
+            else:
+                report = parse_map(data, path=path)
+                self._publish(
+                    loading=False,
+                    pending_path=None,
+                    pending_kind=None,
+                    error=None,
+                    source_path=path,
+                    source_kind=_KIND_MAP,
+                    elf=None,
+                    map=report,
+                )
+        except FileReadError as exc:
+            # The adapter's message already names the path and the reason.
+            self._publish(
+                loading=False,
+                pending_path=None,
+                pending_kind=None,
+                error=str(exc),
+            )
+        except Exception as exc:  # noqa: BLE001 - the worker must survive a bad file
+            _LOG.exception("firmware service: reading %s failed", path)
+            self._publish(
+                loading=False,
+                pending_path=None,
+                pending_kind=None,
+                error=messages.load_failed(path, str(exc)),
+            )
+
+    # ---- publication ------------------------------------------------------------------
+
+    def _publish(self, **changes: Any) -> None:
+        with self._lock:
+            snapshot = replace(
+                self._snapshot,
+                revision=self._snapshot.revision + 1,
+                **changes,
+            )
+            self._snapshot = snapshot
+            listeners = tuple(self._listeners)
+        for listener in listeners:
+            try:
+                listener.on_snapshot(snapshot)
+            except Exception:  # noqa: BLE001 - one bad listener must not stop the rest
+                _LOG.exception("firmware service: a listener failed on a snapshot")
+
+    def _require_running(self) -> None:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError(messages.service_closed())

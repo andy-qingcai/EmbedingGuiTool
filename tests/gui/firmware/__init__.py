@@ -1,0 +1,1 @@
+"""Firmware analysis GUI tests."""
