@@ -1,15 +1,14 @@
-"""``SerialFacadeSource`` against a duck-typed fake of the serial tool's api.
+"""``SerialFacadeSource`` against a fake of the serial tool's api.
 
-No real port is ever opened or enumerated: the fake records what the adapter
-asked the serial service to do, and the real serial value objects
-(``SessionSnapshot``, ``StreamRecord``) drive the listener callbacks, which in
-production arrive on the session worker threads.
+No real port is ever opened or enumerated: the fake (``tests/support``) records
+what the adapter asked the serial service to do, and the real serial value
+objects (``SessionSnapshot``, ``StreamRecord``) drive the listener callbacks,
+which in production arrive on the session worker threads.
 """
 
 from __future__ import annotations
 
 import threading
-from dataclasses import replace
 
 import pytest
 
@@ -17,80 +16,17 @@ from egt.tools.plot.application import messages
 from egt.tools.plot.application.dtos import RawChunk, SourceInfo, SourceKind, SourcePort
 from egt.tools.plot.application.ports import SourceError
 from egt.tools.plot.infrastructure.serial_source import SerialFacadeSource
-from egt.tools.serial.application.dtos import (
-    PortInfo,
-    SessionErrorInfo,
-    SessionErrorKind,
-    SessionSnapshot,
-)
-from egt.tools.serial.application.facade import SessionListener
+from egt.tools.serial.application.dtos import PortInfo, SessionErrorInfo, SessionErrorKind
 from egt.tools.serial.application.ports import PortScanError
 from egt.tools.serial.domain.config import SerialConfig
 from egt.tools.serial.domain.errors import ConfigError, PortInUseError, SessionNotFoundError
 from egt.tools.serial.domain.session import SessionState, SessionStatsSnapshot
-from egt.tools.serial.domain.stream import Direction, FramingMode, RecordKind, StreamRecord
-
-ENDPOINT = "/dev/cu.usbserial-1420"
-SESSION_ID = "sess-1"
-
-
-class FakeSerialApi:
-    """The slice of ``SerialToolApi`` the adapter uses, plus emit helpers."""
-
-    def __init__(self) -> None:
-        self._sessions: list[SessionSnapshot] = []
-        self._ports: list[PortInfo] = []
-        self._listeners: list[SessionListener] = []
-        self.open_calls: list[SerialConfig] = []
-        self.close_calls: list[str] = []
-        self.busy: set[str] = set()
-        self.open_error: Exception | None = None
-        self.scan_error: Exception | None = None
-
-    # -- the SerialToolApi surface the adapter may use ----------------------
-
-    def sessions(self) -> list[SessionSnapshot]:
-        return list(self._sessions)
-
-    def list_ports(self) -> list[PortInfo]:
-        if self.scan_error is not None:
-            raise self.scan_error
-        return list(self._ports)
-
-    def open_session(self, config: SerialConfig, *, capture: bool = False) -> str:
-        self.open_calls.append(config)
-        if self.open_error is not None:
-            raise self.open_error
-        return SESSION_ID
-
-    def close_session(self, session_id: str) -> None:
-        self.close_calls.append(session_id)
-
-    def is_endpoint_busy(self, endpoint: str) -> bool:
-        return endpoint in self.busy
-
-    def subscribe(self, listener: SessionListener):
-        self._listeners.append(listener)
-
-        def unsubscribe() -> None:
-            if listener in self._listeners:
-                self._listeners.remove(listener)
-
-        return unsubscribe
-
-    # -- test-side triggers: the real service calls in from worker threads ---
-
-    def emit_records(self, session_id: str, records: list[StreamRecord]) -> None:
-        for listener in list(self._listeners):
-            listener.on_records(session_id, records)
-
-    def emit_session_changed(self, snapshot: SessionSnapshot) -> None:
-        for listener in list(self._listeners):
-            listener.on_session_changed(snapshot)
-
-    def emit_stats(self, snapshot: SessionSnapshot) -> None:
-        for listener in list(self._listeners):
-            listener.on_stats(snapshot)
+from egt.tools.serial.domain.stream import Direction, RecordKind
+from tests.support.fake_serial_api import DEFAULT_ENDPOINT as ENDPOINT
+from tests.support.fake_serial_api import DEFAULT_SESSION_ID as SESSION_ID
+from tests.support.fake_serial_api import FakeSerialApi
+from tests.support.fake_serial_api import make_record as record
+from tests.support.fake_serial_api import make_snapshot as snapshot
 
 
 class RecordingListener:
@@ -107,39 +43,6 @@ class RecordingListener:
         self.changed.append(info)
 
 
-def snapshot(**overrides: object) -> SessionSnapshot:
-    base = SessionSnapshot(
-        session_id=SESSION_ID,
-        revision=1,
-        config=SerialConfig(endpoint=ENDPOINT),
-        state=SessionState.OPEN,
-        framing=FramingMode.CHUNK,
-        encoding="utf-8",
-        stats=SessionStatsSnapshot(),
-    )
-    return replace(base, **overrides)  # type: ignore[arg-type]
-
-
-def record(
-    *,
-    seq: int = 1,
-    session_id: str = SESSION_ID,
-    direction: Direction = Direction.RX,
-    kind: RecordKind = RecordKind.DATA,
-    data: bytes = b"12.5 3\n",
-    timestamp_ns: int = 1_000,
-) -> StreamRecord:
-    return StreamRecord(
-        seq=seq,
-        session_id=session_id,
-        direction=direction,
-        timestamp_ns=timestamp_ns,
-        kind=kind,
-        data=data,
-        text="",
-    )
-
-
 @pytest.fixture()
 def api() -> FakeSerialApi:
     return FakeSerialApi()
@@ -152,7 +55,7 @@ def source(api: FakeSerialApi) -> SerialFacadeSource:
 
 class TestSessions:
     def test_opening_and_open_are_offered_in_creation_order(self, api, source) -> None:
-        api._sessions = [
+        api.snapshots = [
             snapshot(session_id="s-open", state=SessionState.OPEN),
             snapshot(session_id="s-opening", state=SessionState.OPENING),
             snapshot(session_id="s-error", state=SessionState.ERROR),
@@ -164,7 +67,7 @@ class TestSessions:
         assert all(info.is_open for info in infos)
 
     def test_display_name_and_encoding_come_from_the_snapshot(self, api, source) -> None:
-        api._sessions = [
+        api.snapshots = [
             snapshot(config=SerialConfig(endpoint=ENDPOINT, label="板子"), encoding="gbk")
         ]
         (info,) = source.sessions()
@@ -177,7 +80,7 @@ class TestSessions:
 
 class TestListPorts:
     def test_ports_are_mapped_to_device_and_description(self, api, source) -> None:
-        api._ports = [
+        api.ports = [
             PortInfo(ENDPOINT, "USB Serial"),
             PortInfo("/dev/cu.usbmodem1", "n/a"),
         ]
