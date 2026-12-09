@@ -39,6 +39,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -100,12 +101,26 @@ FilePicker = Callable[[QWidget], str | None]
 #: ``(endpoint, baudrate, label)`` the serial picker returns, or ``None`` when cancelled.
 SerialRequest = tuple[str, int, str | None]
 SerialPicker = Callable[[QWidget, HeatmapApi, SettingsService], SerialRequest | None]
+#: ``(title, message)`` -> whether the user confirmed a destructive display action.
+Confirmer = Callable[[str, str], bool]
 
 
 def default_file_picker(parent: QWidget) -> str | None:
     """The production file chooser (never used in tests)."""
     path, _chosen_filter = QFileDialog.getOpenFileName(parent, "打开数据文件", "", FILE_FILTER)
     return path or None
+
+
+def default_confirmer(title: str, message: str) -> bool:
+    """The production confirmation for clearing the history (never used in tests)."""
+    answer = QMessageBox.question(
+        None,
+        title,
+        message,
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    return answer == QMessageBox.StandardButton.Yes
 
 
 def default_serial_picker(
@@ -183,6 +198,7 @@ class HeatmapPane(QWidget):
         settings: SettingsService | None = None,
         file_picker: FilePicker | None = None,
         serial_picker: SerialPicker | None = None,
+        confirmer: Confirmer | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -190,6 +206,7 @@ class HeatmapPane(QWidget):
         self._settings = settings if settings is not None else SettingsService()
         self._file_picker: FilePicker = file_picker or default_file_picker
         self._serial_picker: SerialPicker = serial_picker or default_serial_picker
+        self._confirmer: Confirmer = confirmer or default_confirmer
         self._snapshot: HeatmapSnapshot | None = None
         self._shown_frame: FrameData | None = None
         self._bar_base = FrameSpec()
@@ -220,7 +237,7 @@ class HeatmapPane(QWidget):
 
         self.detach_button = QPushButton("断开")
         self.detach_button.clicked.connect(self._on_detach_clicked)
-        self.clear_button = QPushButton("清空")
+        self.clear_button = QPushButton("清空数据…")
         self.clear_button.clicked.connect(self._on_clear_clicked)
 
         source_row = QHBoxLayout()
@@ -927,6 +944,11 @@ class HeatmapPane(QWidget):
         self._request(self._api.detach, "断开")
 
     def _on_clear_clicked(self) -> None:
+        if not self._confirmer(
+            "清空帧历史",
+            "清空后已经记录的帧无法恢复。数据源仍在读取时，之后的新帧会继续显示。确定清空？",
+        ):
+            return
         self._request(self._api.clear, "清空")
 
     # ---- user actions: display -------------------------------------------------------------------

@@ -106,6 +106,8 @@ class Harness:
     pane: HeatmapPane = field(init=False)
     files: list[str | None] = field(default_factory=list)
     serials: list[tuple[str, int, str | None] | None] = field(default_factory=list)
+    confirmations: list[tuple[str, str]] = field(default_factory=list)
+    confirm_answers: list[bool] = field(default_factory=list)
 
 
 def make_pane(
@@ -127,11 +129,16 @@ def make_pane(
     # the pane, so a picker that held the harness would make pane <-> harness a
     # cycle - garbage after the test, collected whenever, possibly mid-paint.
     files, serials = harness.files, harness.serials
+    confirmations, answers = harness.confirmations, harness.confirm_answers
     pane = HeatmapPane(
         harness.api,
         settings=harness.settings,
         file_picker=lambda _parent: files.pop(0) if files else None,
         serial_picker=lambda *_args: serials.pop(0) if serials else None,
+        confirmer=lambda title, message: (
+            confirmations.append((title, message)),
+            answers.pop(0) if answers else True,
+        )[1],
     )
     harness.pane = pane
     qtbot.addWidget(pane)
@@ -255,6 +262,21 @@ class TestFramesOnShow:
         harness.api.detach()
         assert harness.pane.shown_index == 2 and harness.pane.grid.frame is not None
         assert harness.pane.source_label.text() == "未选择数据源"
+
+    def test_clear_asks_first_and_a_refusal_keeps_the_frames(self, qtbot) -> None:
+        harness = quads_pane(qtbot, 3)
+        harness.confirm_answers.append(False)
+        click(qtbot, harness.pane.clear_button)
+        assert harness.pane.shown_index == 2 and harness.pane.grid.frame is not None
+        assert "clear" not in harness.api.requests
+        assert harness.confirmations and "无法恢复" in harness.confirmations[0][1]
+
+    def test_clear_consent_empties_the_picture(self, qtbot) -> None:
+        harness = quads_pane(qtbot, 3)
+        harness.confirm_answers.append(True)
+        click(qtbot, harness.pane.clear_button)
+        assert harness.pane.shown_index is None and harness.pane.grid.frame is None
+        assert "clear" in harness.api.requests
 
     def test_clear_empties_the_picture_and_the_controls(self, qtbot) -> None:
         harness = quads_pane(qtbot, 3)
