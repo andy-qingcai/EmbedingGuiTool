@@ -338,6 +338,16 @@ class StreamPipeline:
             self.finish()
         return self._store.row_count
 
+    def start_over(self) -> None:
+        """Forget everything, for a new source: what :meth:`clear` forgets, and the parser.
+
+        A line parser remembers the header it took and the column names it
+        handed out. Kept across sources, the next source's header would be
+        read as a data line and its columns would carry the previous names.
+        """
+        self.clear()
+        self._install(self._spec)
+
     def clear(self) -> None:
         """Forget rows, counters, partial state AND the retained bytes.
 

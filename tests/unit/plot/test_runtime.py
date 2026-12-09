@@ -477,6 +477,38 @@ class TestFileLoad:
 # ---- sessions the tool opened ----------------------------------------------------------
 
 
+class TestParserMemoryAcrossSources:
+    """A line parser remembers a header; the next source must not inherit it."""
+
+    def test_a_switch_to_a_csv_session_with_another_header_takes_that_header(self) -> None:
+        env = make_env()
+        env.runtime.post_set_parser(ParserSpec(kind=ParseKind.DELIMITED))
+        snapshot_where(env, lambda s: s.parser.kind is ParseKind.DELIMITED)
+        env.claim("a")
+        env.deliver("a", b"a1,a2\n1,2\n")
+        snapshot_where(env, lambda s: s.rows == 1)
+        env.claim("b")
+        env.deliver("b", b"b1,b2\n3,4\n")
+        snapshot_where(
+            env, lambda s: s.source is not None and s.source.source_id == "b" and s.rows == 1
+        )
+        assert tuple(stats.name for stats in env.current_snapshot().series) == ("b1", "b2")
+        assert env.current_snapshot().parse.unparsed == 0
+
+    def test_a_second_file_is_loaded_with_its_own_header(self) -> None:
+        env = make_env(files={"/data/a.csv": b"a1,a2\n1,2\n", "/data/b.csv": b"b1,b2\n3,4\n"})
+        env.runtime.post_set_parser(ParserSpec(kind=ParseKind.DELIMITED))
+        snapshot_where(env, lambda s: s.parser.kind is ParseKind.DELIMITED)
+        env.runtime.post_load("/data/a.csv", "utf-8")
+        snapshot_where(env, lambda s: not s.loading and s.rows == 1)
+        first = env.current_snapshot().revision
+        env.runtime.post_load("/data/b.csv", "utf-8")
+        snapshot_where(env, lambda s: s.revision > first and not s.loading and s.rows == 1)
+        snapshot = env.current_snapshot()
+        assert tuple(stats.name for stats in snapshot.series) == ("b1", "b2")
+        assert snapshot.parse.unparsed == 0
+
+
 class TestOwnedSessions:
     """A session the tool asked for is closed as soon as the tool stops reading it."""
 

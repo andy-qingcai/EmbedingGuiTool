@@ -288,6 +288,23 @@ class TestRetentionAndRebuild:
         assert count == 1
         assert pipeline.store.value_at("T", 0) == 1.0
 
+    def test_a_new_source_is_read_with_a_parser_that_has_seen_nothing(self) -> None:
+        pipeline = make(ParserSpec(kind=ParseKind.DELIMITED))
+        feed(pipeline, b"a,b\n1,2\n")
+        pipeline.start_over()
+        feed(pipeline, b"x,y\n3,4\n")  # its header is not the previous source's
+        assert pipeline.store.series == ("x", "y")
+        assert pipeline.store.value_at("x", 0) == 3.0 and pipeline.store.value_at("y", 0) == 4.0
+        assert pipeline.stats.header_lines == 1 and pipeline.stats.unparsed == 0
+
+    def test_clear_keeps_the_header_names_of_the_stream_that_goes_on(self) -> None:
+        pipeline = make(ParserSpec(kind=ParseKind.DELIMITED))
+        feed(pipeline, b"a,b\n1,2\n")
+        pipeline.clear()
+        feed(pipeline, b"3,4\n")  # the same stream: no second header is coming
+        assert pipeline.store.series == ("a", "b")
+        assert pipeline.store.value_at("b", 0) == 4.0
+
     def test_clear_forgets_the_retention(self) -> None:
         pipeline = make()
         feed(pipeline, b"T=1\nT=2\n")

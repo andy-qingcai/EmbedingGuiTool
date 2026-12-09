@@ -499,7 +499,7 @@ class PlotRuntime:
             self._owned_id = info.source_id if item.owned and info is not None else None
             self._error = None
             self._loading = False
-            self._pipeline.clear()
+            self._pipeline.start_over()
             if self._starts_mid_line(info, item.stream_complete):
                 self._pipeline.mark_stream_incomplete()
             self._reset_parse_bookkeeping_locked()
@@ -548,7 +548,7 @@ class PlotRuntime:
             self._owned = False
             self._error = None
             self._loading = True
-            self._pipeline.clear()
+            self._pipeline.start_over()
             self._apply_encoding_locked(item.encoding)
             self._reset_parse_bookkeeping_locked()
             self._structural_dirty = True
