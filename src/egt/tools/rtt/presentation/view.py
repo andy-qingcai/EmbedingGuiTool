@@ -169,9 +169,9 @@ class RttPane(QWidget):
     def __init__(
         self,
         api: RttApi,
+        parent: QWidget | None = None,
         *,
         settings: SettingsService | None = None,
-        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._api = api
@@ -392,6 +392,8 @@ class RttPane(QWidget):
         host = self._settings.get(SETTING_HOST, DEFAULT_HOST)
         if not isinstance(host, str) or not host.strip():
             host = DEFAULT_HOST
+        else:
+            host = host.strip()
         port = self._settings.get(SETTING_PORT, DEFAULT_PORT)
         if not _is_int(port) or not 1 <= port <= 65535:
             port = DEFAULT_PORT

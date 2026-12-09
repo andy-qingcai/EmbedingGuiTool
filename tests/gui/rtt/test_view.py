@@ -573,6 +573,15 @@ class TestDisplayChannelFilter:
         assert len(dropped) == 1
         assert "只影响显示" in dropped[0]
 
+    def test_the_history_is_bounded_by_bytes_too(self, qtbot, monkeypatch) -> None:
+        pane, _api = make_pane(qtbot)
+        monkeypatch.setattr(view_module, "MAX_HISTORY_BYTES", 10)
+        monkeypatch.setattr(view_module, "MAX_HISTORY_EVENTS", 5000)
+        for _ in range(3):
+            pane.apply_data(RttDataEvent(0, TS, b"abcd"))
+        assert pane._history_bytes <= 10  # noqa: SLF001 - the bound is the point
+        assert len(pane._history) == 2  # noqa: SLF001
+
 
 class TestSettings:
     def test_the_controls_show_what_was_remembered(self, qtbot) -> None:
