@@ -5,7 +5,7 @@
 ## 这是什么
 
 EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）。
-一个工具无关的工作台外壳 + N 个工具。当前工具：**串口调试**（多串口同时收发）、**功耗分析 PPK2**（Nordic PPK2 电流采集、落盘 npz）、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线：缩放、滚动窗口、改颜色；读串口会话要经过串口工具的门面，自己不占有端口）、**热图**（串口会话 / 文件 → 二进制定长帧的方格热图，逐帧回放；同样经串口门面取数、帧数据不过桥、按序号取帧）。
+一个工具无关的工作台外壳 + N 个工具。当前工具：**串口调试**（多串口同时收发）、**功耗分析 PPK2**（Nordic PPK2 电流采集、落盘 npz）、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线：缩放、滚动窗口、改颜色；读串口会话要经过串口工具发布的门面/适配器，自己不占有端口）、**热图**（串口会话 / 文件 → 二进制定长帧的方格热图，逐帧回放；同样经串口门面取数、帧数据不过桥、按序号取帧）。
 **PPK2、真实串口、绘图与热图的真实数据源都还没有上过真机**——涉及它们的"应该能工作"都只是 mock 上成立。
 
 ## 铁律（高于一切）
@@ -18,8 +18,11 @@ EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具�
   `test_heatmap_needs_no_third_party_library_but_qt`）。
 - 显示层对应用层只准 import `facade` / `dtos` / `ports`（四个工具都是，各有具名守卫测试）。
 - 平台永不 import 工具；工具之间只准到达对方的 `domain` / `application`。绘图与热图的 `domain` / `application`
-  连这个也不准：串口门面只在各自的 `infrastructure/serial_source.py` 一个地方被认识
-  （`test_plot_processing_knows_no_other_tool`、`test_heatmap_processing_knows_no_other_tool`）。
+  连这个也不准：串口门面只在串口工具发布的适配器（`serial/application/serial_source.py`）里被认识，
+  绘图/热图的 `infrastructure/serial_source.py` 只是给它加工具名的薄包装（`test_plot_processing_knows_no_other_tool`、
+  `test_heatmap_processing_knows_no_other_tool`）。
+- 字节源的共享词汇在 `egt.shared.sources`（只依赖标准库）：两个消费者指向同一 DTO / 端口 / 文件适配器，
+  由 `tests/unit/shared/test_sources.py` 的身份断言钉住；共享的是类型与实现位置，不共享线程或队列。
 - **这些不是口头约定**：`tests/architecture/test_layering.py` 检查每一条 import。改完代码先跑它。
 
 ## 硬件安全（硬性）
@@ -62,6 +65,7 @@ EGT_MOCK=1 .venv/bin/python -m egt                     # 无硬件，只使用�
 | 绘图的用例门面（显示层唯一允许对话的接口） | `src/egt/tools/plot/application/facade.py`（docstring 即规格）→ [docs/plot-core.md](docs/plot-core.md) |
 | 绘图的出站端口与适配器 | `src/egt/tools/plot/application/ports.py` → [docs/plot-infrastructure.md](docs/plot-infrastructure.md) |
 | 绘图的解析规格、行解析器、帧解码器、行存储 | `src/egt/tools/plot/domain/{spec,parsing,frame_decoder,store}.py` → [docs/plot-core.md](docs/plot-core.md) |
+| 字节来源的共享词汇 / 文件适配器 | `src/egt/shared/sources/` → [docs/sources.md](docs/sources.md) |
 | 热图的用例门面（显示层唯一允许对话的接口） | `src/egt/tools/heatmap/application/facade.py`（docstring 即规格）→ [docs/heatmap-core.md](docs/heatmap-core.md) |
 | 热图的出站端口与适配器 | `src/egt/tools/heatmap/application/ports.py` → [docs/heatmap-infrastructure.md](docs/heatmap-infrastructure.md) |
 | 热图的帧规格、切帧器、数值解码、帧历史 | `src/egt/tools/heatmap/domain/{spec,frame_decoder,cells,frame_store}.py` → [docs/heatmap-core.md](docs/heatmap-core.md) |
@@ -88,7 +92,7 @@ EGT_MOCK=1 .venv/bin/python -m egt                     # 无硬件，只使用�
 | 新的行 / 帧格式（绘图） | `plot/domain/` 加解析器或解码器 + `ParserSpec` 的字段；`plot/presentation/view.py` 的解析栏跟上 | 载入层（它只搬字节） |
 | 改绘图的显示（颜色、缩放、窗口、表格） | `plot/presentation/{view,chart}.py` | domain / application（它们不认识控件） |
 | 新的帧格式 / 改热图的显示（配色、方格、回放） | `heatmap/domain/{spec,frame_decoder}.py` + `heatmap/presentation/{view,grid,colormap,playback,player}.py` | 载入层（它只搬字节）；跨层共享处理（帧数据不过桥） |
-| 读另一个工具的数据 | 己方 `infrastructure/` 写适配器包住对方发布的门面（范本：`plot/infrastructure/serial_source.py`） | 对方的 `infrastructure` / `presentation`；己方的 domain / application 直接 import 对方 |
+| 读另一个工具的数据 | 优先用对方发布的现成适配器（范本：串口的 `serial/application/serial_source.py`，两个工具各包一层工具名）；没有时己方 `infrastructure/` 写适配器包住对方发布的门面 | 对方的 `infrastructure` / `presentation`；己方的 domain / application 直接 import 对方 |
 
 ## 线程模型（改工作线程代码前必须理解）
 
@@ -138,12 +142,13 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 | [README.md](README.md) | 项目入口：工具表（含破坏性标记）、经冒烟验证的启动命令、硬件安全、已验证 / 未验证 |
 | [docs/architecture.md](docs/architecture.md) | 架构总览（权威入口） |
 | [docs/ddd/](docs/ddd/) | 上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 12 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 13 篇架构决策记录 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：用户指南 / 领域与应用层 / 适配器、binlog 格式、虚拟端点 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：用户指南 / 应用层 / 网关、候选口规则、npz |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/crc-tool.md](docs/crc-tool.md) | CRC 插件（最小可用插件参考实现） |
 | [docs/plot-tool.md](docs/plot-tool.md) · [plot-core](docs/plot-core.md) · [plot-infrastructure](docs/plot-infrastructure.md) | 绘图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器 |
 | [docs/heatmap-tool.md](docs/heatmap-tool.md) · [heatmap-core](docs/heatmap-core.md) · [heatmap-infrastructure](docs/heatmap-infrastructure.md) | 热图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器与 `sim://matrix` |
+| [docs/sources.md](docs/sources.md) | 共享字节源内核：DTO / 端口 / 文件适配器 / 串口消费套件 / 端点对话框 |
 | [docs/NOTES.md](docs/NOTES.md) · [docs/LEARNINGS.md](docs/LEARNINGS.md) | 怪癖与坑 · 反思日志 |
 | [CHANGELOG.md](CHANGELOG.md) | 变更日志（含已知边界） |

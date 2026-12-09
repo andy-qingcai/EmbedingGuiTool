@@ -1,6 +1,7 @@
 # 绘图基础设施层（infrastructure）技术说明
 
-绘图工具的"搬字节"层：把串口工具发布的门面适配成绘图自己的出站端口，以及把文件按块读出来。
+绘图工具的"搬字节"层：取用串口工具发布的现成适配器，以及共享的文件块读取器。两者都在共享源内核
+（[sources.md](sources.md)）里实现一次，本层只保留绘图侧的名字与测试。
 本层**不解释字节**——切行、解析、解帧都是处理阶段（domain + application）的事；
 这里没有 pyserial、没有 numpy、没有 Qt（`tests/architecture/test_layering.py`：
 `test_plot_needs_no_third_party_library_but_qt`、`test_pyserial_lives_only_in_tool_infrastructure_layers`）。
@@ -9,9 +10,9 @@
 
 | 模块 | 公开名 | 实现的端口 | 职责 |
 |---|---|---|---|
-| `serial_source.py` | `SerialFacadeSource(serial_api)` | `SerialSourcePort` | 包住串口工具发布的 `SerialToolApi`：列会话、列端口、开关会话、订阅记录 |
+| `serial_source.py` | `SerialFacadeSource(serial_api)` | `SerialSourcePort` | 薄包装：实现是串口工具发布的 `egt.tools.serial.application.serial_source.SerialFacadeSource`，这里只补上"绘图"这个工具名 |
 | `serial_source.py` | `SerialFacadeSource.subscribe(listener)` 返回的退订函数 | —— | 同时向串口门面退订并关掉适配器的投递开关 |
-| `file_source.py` | `FileSource()` | `FileSourcePort` | 文件大小；按 64 KiB 的块产出字节 |
+| `file_source.py` | `FileSource()` | `FileSourcePort` | 薄包装：实现是共享的 `egt.shared.sources.file.FileSource`（文件大小；按 64 KiB 的块产出字节） |
 
 组合根的接线（`src/egt/app/bootstrap.py`）：
 
@@ -68,6 +69,7 @@ plot_api = PlotService(
 **调用监听器时不持有任何锁**（监听器从任何线程回头调适配器都不会死锁，`test_a_listener_may_call_back_into_the_adapter_from_another_thread`）。
 
 绘图的监听器是 `PlotRuntime` 自己，它的 `on_chunks` 只把块放进有界队列（见 [plot-core.md](plot-core.md) §7）。
+适配器本身由串口上下文发布（[sources.md](sources.md)），绘图只提供一个带自己工具名的子类。
 所以一条会话发给绘图的时间只多了一次筛选加一次入队，会话自己的接收与落盘不被拖慢。
 
 退订关掉"回调已经过了活性检查"的竞争：那一次投递可能照样完成，之后不再有任何投递

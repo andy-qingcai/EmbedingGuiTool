@@ -125,9 +125,11 @@ bytes（载入） → FrameNotice / FrameData（处理） → 方格热图 / 播
 ## 7. 数据源与自开的会话（`application/ports.py` + `infrastructure/`）
 
 * `SerialSourcePort`：列出生效的串口会话、枚举端口、订阅一个会话的接收字节、经串口服务开 /
-  关会话。适配器（`infrastructure/serial_source.py`）是热图上下文**唯一**认识串口工具的地方；
-* `FileSourcePort`：`size(path)` 与 `read_chunks(path)`。适配器（`infrastructure/file_source.py`）
-  把「不存在 / 不是文件 / 读不了」翻成自己的 `SourceError`；
+  关会话。适配器由串口工具发布（`egt.tools.serial.application.serial_source`），热图的
+  `infrastructure/serial_source.py` 只是加上工具名的薄包装（[sources.md](sources.md)）；
+* `FileSourcePort`：`size(path)` 与 `read_chunks(path)`。实现是共享的
+  `egt.shared.sources.file.FileSource`（把「不存在 / 不是文件 / 读不了」翻成 `SourceError`），
+  热图的 `infrastructure/file_source.py` 只是重新导出；
 * **「打开串口…」** 经串口服务打开，会话归热图工具所有（`owned=True`）：它出现在串口工具的会话表里、
   默认落盘，`detach` / 换源 / `shutdown` 时关闭；**只读**（订阅）别人的会话则从不关闭它。
   这条由 `tests/unit/heatmap/test_serial_source.py`、`tests/unit/heatmap/test_service.py` 与

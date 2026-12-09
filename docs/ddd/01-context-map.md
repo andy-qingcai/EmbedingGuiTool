@@ -56,7 +56,7 @@ flowchart TB
 | **Shared Kernel** | 共享内核 | 所有上下文 | `Clock`、`EventBus`、`codecs`、`paths`、`errors` | 只增不改；保持极小；绝不放业务概念 |
 | **Customer–Supplier** | 平台 | 所有工具 | `egt.platform.presentation.api`（`ToolModule` / `ToolHost` / `PaneSpec`）与 `SettingsService` | 平台单方面定义，向后兼容；**平台永不依赖工具** |
 | **Open Host Service + Published Language** | 串口工具（application 层） | 任何想消费串口数据的工具：CRC 插件、绘图工具、热图工具 | `SerialToolApi`、`SessionListener`、`dtos` | 以门面和 DTO 为界；不暴露 runtime / pipeline |
-| **Conformist → 串口工具的发布语言** | 串口工具 | 绘图工具、热图工具 | 各自的 `infrastructure/serial_source.py` 是适配器：把 `SerialToolApi` 翻译成各自的 `SerialSourcePort`，应用层与领域层不知道串口工具的存在 | 串口门面变了，只改这两个适配器与它们的测试 |
+| **Conformist → 串口工具的发布语言** | 串口工具 | 绘图工具、热图工具 | 串口工具发布一个现成的适配器（`serial/application/serial_source.py`）把 `SerialToolApi` 翻译成共享的 `SerialSourcePort`；两个工具的应用层与领域层都不知道串口工具的存在 | 串口门面变了，只改这一个适配器与它的测试 |
 | **组合根** | —— | —— | —— | 只有它能 import `egt.app`，也只有它把具体类装配在一起 |
 
 ## 3. 依赖方向的硬约束
@@ -89,7 +89,7 @@ flowchart TB
 
 取用方式：`host.get_service("egt.serial.api")`（常量 `SERVICE_KEY`）。返回对象满足 `SerialToolApi`，
 类型标注可从 `egt.tools.serial.application.facade` 导入——这是跨上下文 import 被允许的少数位置之一。
-绘图工具与热图工具读串口会话用的也是这个门面：由组合根直接注入各自的适配器（见 [ADR-0011](../adr/0011-plot-reads-the-serial-facade-qpainter-chart-top-strip.md)、[ADR-0012](../adr/0012-heatmap-fixed-frames-worker-thread-tabbed-strip.md)）。
+绘图工具与热图工具读串口会话用的也是这个门面：串口工具发布一个现成的适配器（`serial/application/serial_source.py`），组合根注入它，两个工具各包一层工具名（见 [ADR-0011](../adr/0011-plot-reads-the-serial-facade-qpainter-chart-top-strip.md)、[ADR-0012](../adr/0012-heatmap-fixed-frames-worker-thread-tabbed-strip.md)、[ADR-0013](../adr/0013-shared-source-kernel.md)）。
 
 ### 绘图工具对外发布（`egt.tools.plot.application`）
 
@@ -99,7 +99,7 @@ flowchart TB
 | `PlotListener`（协议） | 观察者：行批、快照、统计（都在绘图工作线程上调用） |
 | `SourceInfo` / `SourcePort` / `SourceKind` | 一个数据源（串口会话或文件）与一个可打开的串口 |
 | `RawChunk` / `RowBatch` / `PlotSnapshot` | 载入产物、处理产物与不可变快照 |
-| `SerialSourcePort` / `FileSourcePort` / `RawSourceListener` / `SourceError` | 绘图的出站端口：字节从哪来 |
+| `SerialSourcePort` / `FileSourcePort` / `RawSourceListener` / `SourceError` | 共享字节源端口（`egt.shared.sources`）；绘图只是重新导出 |
 
 取用方式：组合根把 `PlotService` 注入 `PlotToolModule`，并以 `"egt.plot.api"`（常量 `SERVICE_KEY`）发布到
 `ToolHost.get_service`。目前没有别的内置工具消费它；将来要读"已经解析好的行"的工具应以此为界，
@@ -113,7 +113,7 @@ flowchart TB
 | `HeatmapListener`（协议） | 观察者：帧通知（只带序号）、快照、统计（都在热图工作线程上调用） |
 | `SourceInfo` / `SourcePort` / `SourceKind` | 一个数据源（串口会话或文件）与一个可打开的串口 |
 | `RawChunk` / `FrameNotice` / `FrameData` / `HeatmapSnapshot` | 载入产物、序号通知、按序号取到的一帧、不可变快照 |
-| `SerialSourcePort` / `FileSourcePort` / `RawSourceListener` / `SourceError` | 热图的出站端口：字节从哪来 |
+| `SerialSourcePort` / `FileSourcePort` / `RawSourceListener` / `SourceError` | 共享字节源端口（`egt.shared.sources`）；热图只是重新导出 |
 
 取用方式：组合根把 `HeatmapService` 注入 `HeatmapToolModule`，并以 `"egt.heatmap.api"`（常量 `SERVICE_KEY`）
 发布到 `ToolHost.get_service`。目前没有别的内置工具消费它。

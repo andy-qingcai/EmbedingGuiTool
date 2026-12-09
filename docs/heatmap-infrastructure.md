@@ -12,8 +12,9 @@
 
 ## 1. `SerialFacadeSource`（`serial_source.py`）
 
-热图工具**从不自己打开端口**。这个适配器包住串口工具发布的 `SerialToolApi`，把它的已发布语言翻译成热图
-自己的出站端口：
+热图工具**从不自己打开端口**。适配器由串口工具发布
+（`egt.tools.serial.application.serial_source.SerialFacadeSource`），把 `SerialToolApi` 的已发布语言
+翻译成共享的 `SerialSourcePort`；热图的 `infrastructure/serial_source.py` 只加上"热图"这个工具名：
 
 | 热图端口方法 | 串口门面 | 说明 |
 |---|---|---|
@@ -37,7 +38,7 @@
 别的硬件动作。自开的会话在 `detach`、换源与 `shutdown` 时关闭——由工作线程在锁外交回串口服务，
 一次只关一次。
 
-## 2. `FileSource`（`file_source.py`）
+## 2. `FileSource`（共享的 `egt.shared.sources.file`，`file_source.py` 重新导出）
 
 * `size(path)`：先 `stat`（不打开文件）。不存在 / 不是目录 / 是目录 / 读不了分别翻成
   `file_not_found` / `not_a_file` / `file_unreadable`；

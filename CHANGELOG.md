@@ -3,6 +3,36 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。每一条都写清"做了什么"与"为什么"。
 
+## [0.3.1] - 2026-12-10
+
+输入层归一化（[ADR-0013](docs/adr/0013-shared-source-kernel.md)）：绘图与热图原本各带一份
+几乎相同的"字节从哪来"实现，现在只有一份。
+
+### 变更
+
+- **共享字节源内核 `egt.shared.sources`**（只依赖标准库）：`SourceKind` / `SourceInfo` /
+  `SourcePort` / `RawChunk`、`SourceError`、`RawSourceListener`、`SerialSourcePort` /
+  `FileSourcePort`、文件适配器 `FileSource`（64 KiB 块、上限、错误分类）与适配器中文消息。
+  两个工具的 `application/{ports,dtos}.py` 重新导出，公开契约不变。
+- **串口工具发布现成的适配器**：`SerialFacadeSource` 移到
+  `egt.tools.serial.application.serial_source`（含 `capture=True`、所有权与 `encoding` /
+  `line_framed` 映射）。绘图/热图的 `infrastructure/serial_source.py` 与 `file_source.py`
+  变成 10–40 行的薄包装；串口门面从"两处认识"变成"一处"。
+- **共享端点对话框**：`egt.platform.presentation.serial_endpoint_dialog.SerialEndpointDialog`
+  承载两个工具原本各写一份的"打开串口"UI（后台枚举、DTR/RTS 提示、设置前缀参数化），并加入
+  `PLATFORM_API_MODULES`。绘图对话框因此继承了热图评审里的修复（超长波特率、错形状设置、
+  对话框用后删除、扫描线程销毁检查）。
+- **去重守卫**：`tests/unit/shared/test_sources.py` 用身份断言钉住两个工具指向同一实现；
+  架构规则新增共享内核 / 平台对话框的正反例。
+- 无用户可见行为变化（除绘图对话框继承了上述修复）。两份约 1 400 行的重复输入实现收敛为约
+  1 000 行的单份实现（净减约 480 行），此后只需维护一份。
+
+### 验证
+
+- 全量 2887 条测试通过（pytest 退出码 0），ruff 0 error；`tests/{gui,unit}/shared|platform`
+  新增 14 条守卫 / 对话框测试。
+- 每个提交在干净导出目录全量验证（`PYTHONPATH` 指向导出目录，会话内打印 `egt.__file__`）。
+
 ## [0.3.0] - 2026-12-09
 
 在 0.2.0 的工作台上加第五个内置工具：**热图**。**只在 macOS arm64 上验证过**；PPK2、真实串口、
@@ -77,7 +107,7 @@
 
 ### 测试与验证
 
-- 全量 2873 条测试通过（pytest 退出码 0），ruff 0 error，两个自检脚本不变。
+- 全量 2873 条测试通过（0.3.0）（pytest 退出码 0），ruff 0 error，两个自检脚本不变。
 - 每个提交都在独立导出的目录里全量验证（`PYTHONPATH` 指向导出目录，会话内打印 `egt.__file__`）。
 - 界面测试目录重复运行 50 次以上（布局调整前后各 20–30 次；0 崩溃、0 失败）；显示层 69 个
   变异、装配与模拟设备 18 个变异全部被测试杀死（回放规则、锁规则、关会话、有界缓冲、停靠、布局都在内）。

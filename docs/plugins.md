@@ -218,8 +218,9 @@ class HelloToolModule(ToolModule):
 热图工具（[`src/egt/tools/heatmap/`](../src/egt/tools/heatmap/)）是同一模式的第二个实例（细节见
 [plot-infrastructure.md](plot-infrastructure.md) 与 [heatmap-infrastructure.md](heatmap-infrastructure.md)）：
 
-* **只认发布语言**。它要读串口会话，于是 `plot/infrastructure/serial_source.py` 包住串口工具发布的
-  `SerialToolApi`，把它适配成绘图自己的出站端口 `SerialSourcePort`。适配器只 import 对方的 `application`
+* **只认发布语言**。它要读串口会话，于是使用串口工具**发布**的适配器
+  （`egt.tools.serial.application.serial_source.SerialFacadeSource`）：把 `SerialToolApi` 适配成共享的
+  `SerialSourcePort`，绘图只给它加上自己的名字。适配器只 import 串口工具的 `application`
   与 `domain`，从不进对方的 `infrastructure` / `presentation`——`tests/architecture/test_layering.py::test_context_boundaries`
   在真实代码上强制这条边界，`::test_rule_examples` 里有它的正反例。
 * **不占有对方的硬件**。绘图工具"自己开串口"也只是调用 `SerialToolApi.open_session`，端口自始至终归串口服务；

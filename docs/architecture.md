@@ -1,7 +1,7 @@
 # EGT 架构总览
 
 > 本文是架构的**唯一权威入口**。细节文档都从这里链出去；本文与代码不一致时以代码为准，并应立即修正本文。
-> 相关：[限界上下文地图](ddd/01-context-map.md) · [串口工具领域模型](ddd/02-serial-tool-model.md) · [架构决策记录](adr/) · [串口工具核心](serial-core.md) · [串口基础设施](serial-infrastructure.md) · [串口工具使用说明](serial-tool.md) · [PPK2 核心](ppk2-core.md) · [PPK2 基础设施](ppk2-infrastructure.md) · [PPK2 使用说明](ppk2-tool.md) · [绘图核心](plot-core.md) · [绘图基础设施](plot-infrastructure.md) · [绘图使用说明](plot-tool.md) · [热图核心](heatmap-core.md) · [热图基础设施](heatmap-infrastructure.md) · [热图使用说明](heatmap-tool.md) · [平台](platform.md) · [插件开发指南](plugins.md)
+> 相关：[限界上下文地图](ddd/01-context-map.md) · [串口工具领域模型](ddd/02-serial-tool-model.md) · [架构决策记录](adr/) · [串口工具核心](serial-core.md) · [串口基础设施](serial-infrastructure.md) · [串口工具使用说明](serial-tool.md) · [PPK2 核心](ppk2-core.md) · [PPK2 基础设施](ppk2-infrastructure.md) · [PPK2 使用说明](ppk2-tool.md) · [绘图核心](plot-core.md) · [绘图基础设施](plot-infrastructure.md) · [绘图使用说明](plot-tool.md) · [热图核心](heatmap-core.md) · [热图基础设施](heatmap-infrastructure.md) · [热图使用说明](heatmap-tool.md) · [共享字节源内核](sources.md) · [平台](platform.md) · [插件开发指南](plugins.md)
 
 ## 1. 目标与铁律
 
@@ -105,7 +105,7 @@ flowchart LR
 
 - **显示层只能 import 本上下文应用层的 `facade` / `dtos` / `ports` 三个模块**——它认识门面接口，不认识其背后的运行时。串口（`SerialToolApi`）、PPK2（`Ppk2Api`，[ADR-0010](adr/0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md)）、绘图（`PlotApi`）与热图（`HeatmapApi`）是同一条规则，各有一个具名守卫测试（`test_*_display_depends_only_on_the_facade`）。
 - 表示层通过**注入**拿到门面的实现（生产是 `SerialSessionService` 等，GUI 测试是 Fake），自己从不构造它。
-- **绘图与热图的处理阶段（domain / application）只 import 自身与共享内核**：它们收字节、产行 / 帧，不认识任何别的工具；串口门面只在各自的 `infrastructure/serial_source.py` 一个地方被认识（`test_plot_processing_knows_no_other_tool`、`test_heatmap_processing_knows_no_other_tool`）。
+- **绘图与热图的处理阶段（domain / application）只 import 自身与共享内核**：它们收字节、产行 / 帧，不认识任何别的工具；串口门面只在串口工具发布的适配器（`serial/application/serial_source.py`，[ADR-0013](adr/0013-shared-source-kernel.md)）里被认识；绘图 / 热图的 `infrastructure/serial_source.py` 只是给它加上工具名的薄包装（`test_plot_processing_knows_no_other_tool`、`test_heatmap_processing_knows_no_other_tool`）。
 
 ## 4. 载入 → 处理 → 显示：三段契约
 
@@ -168,7 +168,7 @@ PPK2 工具服从同一条铁律，只是三个类型不同（详见 [PPK2 核�
 
 | 阶段 | 产物类型 | 归属模块 | 运行线程 | 它**绝不**做 |
 |---|---|---|---|---|
-| **载入** | `RawChunk`（来源 id、到达时间、原始字节） | `infrastructure/serial_source.py`（包住串口工具的门面）、`infrastructure/file_source.py` | 串口工具的会话工作线程 / `plot-worker` | 解释字节、挑选格式 |
+| **载入** | `RawChunk`（来源 id、到达时间、原始字节；[共享字节源内核](sources.md)） | `serial/application/serial_source.py`（包住串口工具的门面，经绘图的薄包装取用）、`shared/sources/file.py`（文件块读取） | 串口工具的会话工作线程 / `plot-worker` | 解释字节、挑选格式 |
 | **处理** | `RowBatch`（按行号索引的列）与 `PlotSnapshot` | `domain/`（解析规格、行解析器、帧解码器、行存储）+ `application/pipeline.py` | `plot-worker` | 认识控件 |
 | **显示** | 曲线 / 文本 | `presentation/bridge.py` → `view.py` → `chart.py`（QPainter 自绘） | GUI 线程 | 碰串口、读文件、解析 |
 
@@ -224,6 +224,7 @@ PPK2 是同一个模型少一个"每会话"：一台电脑通常只接一个探�
 | 读取另一个工具的数据 | 对方发布的 application 门面 + 己方的出站端口 + 一只 infrastructure 适配器 | 己方的 `infrastructure/` | 绘图读串口会话（[plugins.md](plugins.md) §10） |
 | 新的行 / 帧格式（绘图） | `ParserSpec` + `build_line_parser` / `build_frame_decoder` | `plot/domain/` | 自动、分隔数值、`key=value`、正则、二进制定长帧 |
 | 新的矩阵帧格式（热图） | `FrameSpec` + `frame_layout` / `MatrixFrameDecoder` | `heatmap/domain/` | 帧头同步、跳过帧内字节、可变整帧长度 |
+| 一种新的字节来源 | `egt.shared.sources` 的 DTO / 端口 + 一个适配器；在组合根注入 | 各消费者（它们只认共享端口） | 串口会话、文件；回放 / TCP 等按同一形状扩展 |
 | 新的注册方式 | entry point 组 `egt.tools`（类或无参工厂） | 第三方包的 `pyproject.toml` | `crc` |
 | 新的字节来源 | `Transport` / `TransportFactory` | `serial/infrastructure` | pyserial 设备与 URL、`pair://`、`sim://` |
 | 新的切包规则 | `Framer`（`create_framer` 工厂） | `serial/domain/framing.py` | `ChunkFramer`、`LineFramer` |
@@ -234,12 +235,12 @@ PPK2 是同一个模型少一个"每会话"：一台电脑通常只接一个探�
 
 ```
 src/egt/
-├── shared/            共享内核（clock · events · codecs · paths · errors · logging_setup）
+├── shared/            共享内核（clock · events · codecs · paths · errors · logging_setup · sources/）
 ├── platform/          平台上下文
 │   ├── domain/          ToolDescriptor
 │   ├── application/     ToolRegistry · 发现 · ToolActivator · SettingsService · ports
 │   ├── infrastructure/  JsonFileStore · entry point / 目录发现
-│   └── presentation/    api.py（插件契约）· 主窗口 · ToolHost 适配器 · 日志面板
+│   └── presentation/    api.py（插件契约）· 主窗口 · ToolHost 适配器 · 日志面板 · serial_endpoint_dialog（共享端点 UI）
 ├── tools/serial/      串口工具上下文
 │   ├── domain/          config · stream · session · framing · codecs · rates · errors
 │   ├── application/     ports · dtos · facade · pipeline · runtime · session_service · messages

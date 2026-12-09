@@ -1,7 +1,7 @@
 # EGT — Embedded GUI Toolbench
 
 > 跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）：一个**工具无关**的工作台外壳 + N 个工具。
-> 当前版本 **0.3.0**（0.1.0 的三个工具 + **绘图** + **热图**）。
+> 当前版本 **0.3.1**（0.1.0 的三个工具 + **绘图** + **热图**；0.3.1 把输入层归一化成一份共享内核）。
 >
 > **先读这一行**：原型只在 macOS arm64 上验证过；**PPK2、真实串口、绘图与热图的真实数据源都没有上过真机**
 > （详见 [已验证 / 未验证](#已验证--未验证)）。
@@ -147,8 +147,8 @@ python3 -m venv .venv
 
 ```
 src/egt/
-├── shared/        共享内核（时钟 · 事件总线 · 编解码 · 路径）
-├── platform/      工作台外壳：注册 / 发现 / 激活 / 停靠面板 / 设置 / 日志面板
+├── shared/        共享内核（时钟 · 事件总线 · 编解码 · 路径 · **sources/** 字节源词汇与文件适配器）
+├── platform/      工作台外壳：注册 / 发现 / 激活 / 停靠面板 / 设置 / 日志面板 / 共享端点对话框
 ├── tools/serial/  串口调试（四层）
 ├── tools/ppk2/    功耗分析 PPK2（四层；numpy 只出现在 infrastructure/npz_capture.py）
 ├── tools/plot/    绘图（四层；除 PyQt6 外不 import 任何第三方库，读串口会话要经过串口工具的门面）
@@ -158,7 +158,7 @@ src/egt/
 ```
 
 * 平台**永不** import 工具；工具之间只能到达对方的 `domain` / `application`。显示层只认识本工具的门面
-  （`facade` / `dtos` / `ports`）；绘图与热图的 `domain` / `application` 连别的工具也不认识，串口门面只在各自的适配器里出现。
+  （`facade` / `dtos` / `ports`）；绘图与热图的 `domain` / `application` 连别的工具也不认识，串口门面只在串口工具发布的适配器（`serial/application/serial_source.py`）里被认识，两个工具各包一层工具名。
 * 每个会话 / 探针 / 绘图服务 / 热图服务一条**独占**的工作线程（唯一属主，领域对象无锁）；GUI 线程只经门面发请求；
   回调在工作线程上，经**有界**桥接回到 GUI 线程（显示可有损但一定说出来，载入与落盘无损）。
 * 一切随数据增长的缓冲都有上限，超限时显式标记。
@@ -174,11 +174,12 @@ src/egt/
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | 架构总览（**先读这篇**） |
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 12 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 13 篇架构决策记录 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：使用说明 / 应用层 / 网关与 npz |
 | [docs/crc-tool.md](docs/crc-tool.md) | CRC 插件（最小可用插件参考实现） |
+| [docs/sources.md](docs/sources.md) | 共享字节源内核：DTO / 端口 / 文件适配器 / 串口消费套件 / 端点对话框 |
 | [docs/plot-tool.md](docs/plot-tool.md) · [plot-core](docs/plot-core.md) · [plot-infrastructure](docs/plot-infrastructure.md) | 绘图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器 |
 | [docs/heatmap-tool.md](docs/heatmap-tool.md) · [heatmap-core](docs/heatmap-core.md) · [heatmap-infrastructure](docs/heatmap-infrastructure.md) | 热图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器与 `sim://matrix` |
 | [docs/NOTES.md](docs/NOTES.md) · [docs/LEARNINGS.md](docs/LEARNINGS.md) | 怪癖与坑 · 反思日志 |
@@ -189,15 +190,15 @@ src/egt/
 
 ```bash
 cd /Users/andylos/project/embeding_gui_tool
-.venv/bin/python -m pytest -q                     # 全量：2873 条，全部离线
-.venv/bin/python -m pytest tests/architecture -q  # 可执行的分层规则、Python 3.10 语法、文档里的测试引用（143 条）
+.venv/bin/python -m pytest -q                     # 全量：2887 条，全部离线
+.venv/bin/python -m pytest tests/architecture -q  # 可执行的分层规则、Python 3.10 语法、文档里的测试引用（148 条）
 .venv/bin/ruff check src tests scripts            # 必须 0 error
 .venv/bin/python scripts/probe_device.py          # 串口自检：本机 5 PASS / 1 SKIP，退出码 0
 .venv/bin/python scripts/probe_ppk2.py            # PPK2 自检：本机 2 PASS / 1 SKIP，退出码 0
 ```
 
-测试全部离线可跑，Qt 走 `offscreen`，**绝不打开真实串口**。按层级：架构 143 / 单元 1781 /
-集成 103 / 界面 846。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
+测试全部离线可跑，Qt 走 `offscreen`，**绝不打开真实串口**。按层级：架构 148 / 单元 1785 /
+集成 103 / 界面 851。两个自检脚本输出四态报告（PASS / SKIP / FAIL / WARN），没有硬件时 SKIP 且
 退出码为 0；它们**默认不打开任何真实端口**（`tests/integration/test_probe_scripts.py`）——真机检查要你自己点名：
 `--port 端口`，或（仅 PPK2 脚本）`--discover` 探测全部候选口。
 
@@ -205,7 +206,7 @@ cd /Users/andylos/project/embeding_gui_tool
 
 **已验证（2026-12-09，macOS arm64，Python 3.14.7）**
 
-* 全量 2873 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
+* 全量 2887 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
 * `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在顶部横带的「绘图」页签，24 × 32 的矩阵在「热图」页签里按 10 Hz 刷新并可逐帧回放；npz 用 `np.load` 回读正常。
 * 绘图工具经三个只读的独立评审，评审清单逐条复核并修复；每个修复都有让撤回它就变红的测试，
 并用变异验证（见 [CHANGELOG](CHANGELOG.md) 0.2.0）。
