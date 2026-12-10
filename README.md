@@ -251,6 +251,9 @@ cd /Users/andylos/project/embeding_gui_tool
   `--version`、`--open crc`（入口点插件）、`--demo`（四个工具 + 落盘 + 日志文件）三条冒烟全部通过；
   Nuitka 4.4.2 真编译（`egt_entry.app`，约 97.4 MB）同样三条通过，`--version` 冷启动约 0.21–0.23 s，
   但构建慢、最低 macOS 26.0、bundle 名与图标未打磨，仍保留 A/B、未切换。
+* **Windows x64**（PyInstaller 6.22.3 / Python 3.12.10，Wine 11.23 下构建）：`dist/EGT/EGT.exe`
+  （PE32+ x86-64）三条冒烟全部 PASS；分发 zip 约 46 MB。**32 位 Windows 不支持**（PyQt6
+  无 win32 轮子）；尚未在真实 Windows 机器上验证。
   未签名/未公证、仅 arm64（见 [docs/packaging.md](docs/packaging.md)）。
 * **文件日志**：真实入口子进程与冻结 `--demo` 都写出非空 `egt.log`；轮转 5 MB × 3，不可写目录
   不阻止启动（`tests/unit/shared/test_logging_setup.py`、`tests/gui/test_app_smoke.py`）。

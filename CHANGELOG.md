@@ -31,6 +31,10 @@
 - **PyInstaller 与 Nuitka 两条冻结链都重建并跑通**：PyInstaller 6.22.3 `EGT.app` 83.3 MB；
   Nuitka 4.4.2 真编译 `egt_entry.app` 97.4 MB（390 个 C 文件），两者的 `--version` /
   `--open crc` / `--demo` 三条冒烟均 PASS。
+- **Windows x64 冻结包**：用 Wine 11.23 + Windows Python 3.12.10 运行同一套
+  `build_binary.py` / `smoke_binary.py`，产出 `EGT.exe`（PE32+ x86-64，onedir 123.0 MB）
+  与 46 MB 分发 zip，三条冒烟 PASS（Wine 报告 Windows 10 19045）。32 位 Windows 不支持，
+  真实 Windows 机器尚未验证。
 - 未上真实板卡/产线；变量是运行期全局作用域，没有静态数据流分析。
 
 ## [0.6.0] - 2026-12-10

@@ -54,6 +54,39 @@ Python 3.14.7 上，Nuitka `--version` 冷启动略快（0.21–0.23 s vs 0.27�
 | `pyproject.toml` 的 `packaging` / `packaging-nuitka` extra | 构建工具，只用于构建，不是运行时依赖 |
 | `.github/workflows/ci.yml` | 三平台测试 + 三平台冻结构建与冒烟（已准备，未在 GitHub 上执行） |
 
+## 2.1 Windows x64 构建（0.7.0 已实际产出）
+
+PyQt6 只发布 `win_amd64` 轮子，**没有 32 位 Windows 版本**；这里的 “Windows x86” 指
+x86-64（Intel/AMD 64 位）。Windows 构建必须在 Windows 上（或 Wine）执行，PyInstaller /
+Nuitka 都不支持从 macOS 直接交叉编译。
+
+0.7.0 在 macOS 上用 **Wine 11.23（x86_64）+ Windows Python 3.12.10 embeddable**
+实际构建并冒烟：
+
+```bash
+# 一次性准备（Wine、Windows Python、pip 见 WineHQ/ Python embeddable 文档）
+wine python.exe -m pip install hatchling editables
+wine python.exe -m pip install --no-build-isolation -e ".[packaging]"
+
+# 构建 + 冒烟（在仓库根目录）
+wine python.exe scripts/build_binary.py
+wine python.exe scripts/smoke_binary.py --binary "dist\EGT\EGT.exe"
+```
+
+结果：
+
+| 项 | 值 |
+|---|---|
+| 产物 | `dist/EGT/EGT.exe`（PE32+ GUI x86-64）+ `_internal/`，onedir 约 **123.0 MB** |
+| 分发 zip | `EGT-0.7.0-windows-x64.zip`，约 **46 MB** |
+| `--version` / `--open crc` / `--demo` | 三条冒烟全部 PASS（Wine 报告 Windows 10 19045） |
+| 运行库 | 随包携带 Qt/Python；Windows 10/11 x64 直接解压运行 |
+
+Windows 原生构建与 CI：在 Windows 上执行同样的 `scripts/build_binary.py` +
+`scripts/smoke_binary.py`；`.github/workflows/ci.yml` 的 `package` 任务覆盖
+`windows-latest`（当前仓库无 remote，尚未在 Actions 上执行）。产物尚未在真实 Windows
+机器上验证；Wine 通过不等于真实 Windows 通过。
+
 ## 3. 已验证（macOS arm64）
 
 环境：macOS arm64、Python 3.14.7、PyQt6 6.12.1；PyInstaller 6.22.3、Nuitka 4.4.2。
@@ -116,17 +149,20 @@ PyInstaller。0.7.0 的 PyInstaller 与 Nuitka 产物都重建并跑完了三条
 1. **未签名/未公证**：换一台 Mac 首次打开可能被 Gatekeeper 拦。临时绕过是右键“打开”，
    或 `xattr -dr com.apple.quarantine /path/EGT.app`；正式分发需要 Apple Developer ID 签名 +
    notarytool 公证 + 装订（staple），本仓库没有这些凭据。
-2. **只构建当前解释器的架构**：本机是 arm64 Python，所以只有 arm64；没有 universal2，也没有
-   Intel 版本。Windows/Linux 需要在对应系统上各跑一次构建（CI 矩阵已准备，本机未跑）。
-3. **真实硬件未在冻结包里验证**：串口/PPK2 的实机路径与源码运行一样尚未验证；冒烟只覆盖
+2. **macOS 只构建当前解释器的架构**：本机是 arm64 Python，所以只有 arm64；没有 universal2，
+   也没有 Intel 版 macOS 产物。Windows x64 已用 Wine 构建（§2.1）；Windows 原生与 Linux
+   构建仍未在本机跑过（CI 矩阵已准备）。
+3. **Windows 构建只在 Wine 上验证**：0.7.0 的 `EGT.exe` 三条冒烟在 Wine 11.23 下通过，
+   尚未在真实 Windows 10/11 上运行；32 位 Windows 不受支持（PyQt6 无 win32 轮子）。
+4. **真实硬件未在冻结包里验证**：串口/PPK2 的实机路径与源码运行一样尚未验证；冒烟只覆盖
    `sim://` 与 mock PPK2。macOS 上 pyserial 的 IOKit/CoreFoundation 通过 ctypes 加载，
    PyInstaller 构建时有“只支持 basename”的警告，但没有影响模拟端点；真机枚举/打开需要在
    有设备的机器上补验。
-4. **Finder 启动的工作目录不可用**：源码路径逻辑已回退到 `~/egt_workspace`；配置在
+5. **Finder 启动的工作目录不可用**：源码路径逻辑已回退到 `~/egt_workspace`；配置在
    `~/Library/Application Support/EGT`。从终端启动时仍是当前目录（或用 `--workspace`）。
-5. **没有安装器/自动更新**：产物是目录/`.app`，可自行压缩成 zip 或做 dmg；没有签名安装包。
-6. **没有在 Python 3.10 上构建**：CI 的测试矩阵有 3.10，但打包矩阵用 3.12；3.10 构建未实测。
-7. **Nuitka 的 bundle**：产物是 `egt_entry.app`（内部可执行文件叫 `EGT`），不是 `EGT.app`；
+6. **没有安装器/自动更新**：产物是目录/`.app`，可自行压缩成 zip 或做 dmg；没有签名安装包。
+7. **没有在 Python 3.10 上构建**：CI 的测试矩阵有 3.10，但打包矩阵用 3.12；3.10 构建未实测。
+8. **Nuitka 的 bundle**：产物是 `egt_entry.app`（内部可执行文件叫 `EGT`），不是 `EGT.app`；
    没有设置图标；构建日志显示最低 macOS 被钉在构建机 SDK（本机为 26.0）。仅作 A/B 用，
    未打磨发布命名/图标/部署目标。
 
