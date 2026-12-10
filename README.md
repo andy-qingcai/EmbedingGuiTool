@@ -53,9 +53,10 @@ Python 版继续作为功能参照与快速迭代；性能敏感路径另建了 
 ./cpp/build/egt_cpp --demo      # 打开工作台
 ```
 
-目前 C++ 版**不是功能对等版**，其余工具和插件契约仍在 Python 版；详见
-[cpp/README.md](cpp/README.md)。Windows/Linux 的 C++ 构建由
-`.github/workflows/cpp.yml` 准备（仓库无 remote，尚未在 Actions 执行）。
+C++ 版已完成十一个内置工具的首轮移植，但真实硬件（串口/PPK2/J-Link）尚未验证；
+详见 [cpp/README.md](cpp/README.md) 与 [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md)。
+Windows/Linux 的 C++ 构建由 `.github/workflows/cpp.yml` 准备（仓库无 remote，尚未在
+Actions 执行）。
 
 ## 快速开始
 
