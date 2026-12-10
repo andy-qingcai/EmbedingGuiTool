@@ -76,3 +76,6 @@ source worker (串口/FILE/socket)
 P0 平台契约（本文件）→ P1 串口（含 `IRawSource` 实现，最重，主线独占）→
 P1' 绘图/热图接真实源（可先用 FakeRawSource 并行）→ P2 网络/固件/HCI（独立并行）→
 P3 RTT/PPK2 → P4 产测（依赖串口与运行时）→ P5 主题/设置/布局/打包。
+
+当前状态（2026-12-10）：P0/P1/P1'/P2/P3 已完成并合入；P4 产测在独立 worktree 开发；
+P5 已有主题、设置持久化与 macOS `.app` 打包，Windows 部署与签名未做。
