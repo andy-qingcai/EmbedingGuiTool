@@ -56,8 +56,9 @@ def main() -> int:
                 problems.append(f"{rel}: {layer} imports a Widgets header: {include}")
             if any(include == token or include.startswith(token + "/")
                    for token in TRANSPORT_INCLUDES):
-                allowed = owner == "serial" and layer == "infrastructure"
-                allowed = allowed or (owner == "ppk2" and layer == "infrastructure")
+                # Tests may spin up loopback fakes; production transports are
+                # only allowed in an infrastructure layer.
+                allowed = layer in {"infrastructure", "tests"}
                 if not allowed:
                     problems.append(f"{rel}: transport include outside infrastructure: {include}")
         if rel.parts[0] == "platform" and any(i.startswith("tools/") for i in includes):

@@ -63,7 +63,7 @@ target_link_libraries(egt_ui PUBLIC egt_core egt_tool_serial Qt6::Widgets)
 add_subdirectory(tools)
 
 add_executable(egt_cpp app/main.cpp)
-target_link_libraries(egt_cpp PRIVATE egt_ui egt_tool_hci)
+target_link_libraries(egt_cpp PRIVATE egt_ui egt_tool_hci egt_tool_rtt)
 
 add_executable(egt_bench app/benchmark.cpp)
 target_link_libraries(egt_bench PRIVATE egt_ui Qt6::Widgets)
