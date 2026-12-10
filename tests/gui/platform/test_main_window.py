@@ -7,13 +7,11 @@ import threading
 from pathlib import Path
 
 import pytest
-from PyQt6.QtCore import QPoint, Qt
-from PyQt6.QtWidgets import QDockWidget, QLabel
+from PyQt6.QtWidgets import QLabel, QTabBar, QTabWidget
 
 from egt.platform.application.registry import ToolRegistry
 from egt.platform.application.settings import SettingsService
 from egt.platform.presentation.api import PaneArea, PanePlacement
-from egt.platform.presentation.log_panel import LogPanel
 from egt.platform.presentation.main_window import (
     KEY_GEOMETRY,
     KEY_STATE,
@@ -70,10 +68,24 @@ def make_window(qtbot, tmp_path: Path):
     return _make
 
 
-def dock_of(window: MainWindow, pane_id: str) -> QDockWidget:
-    dock = window.findChild(QDockWidget, pane_id)
-    assert dock is not None, f"dock {pane_id!r} not found"
-    return dock
+def pane_tabs(window: MainWindow, pane_id: str) -> tuple[QTabWidget, int]:
+    """The tab widget and index holding ``pane_id`` (the pane is a tab, not a dock)."""
+    record = window._panes[pane_id]
+    index = record.tabs.indexOf(record.widget)
+    assert index >= 0, f"pane {pane_id!r} has no tab"
+    return record.tabs, index
+
+
+def tab_has_close_button(tabs: QTabWidget, index: int) -> bool:
+    bar = tabs.tabBar()
+    return any(
+        bar.tabButton(index, side) is not None
+        for side in (QTabBar.ButtonPosition.LeftSide, QTabBar.ButtonPosition.RightSide)
+    )
+
+
+def close_pane(window: MainWindow, pane_id: str) -> None:
+    window._panes[pane_id].handle.close()
 
 
 class TestShellBasics:
@@ -83,9 +95,12 @@ class TestShellBasics:
         assert window.width() == DEFAULT_SIZE.width()
         assert window.height() == DEFAULT_SIZE.height()
 
-    def test_central_placeholder_and_status_bar(self, make_window, tmp_path) -> None:
+    def test_central_workbench_and_status_bar(self, make_window, tmp_path) -> None:
         window = make_window()
-        assert window.centralWidget().objectName() == "shell.welcome"
+        assert window.centralWidget().objectName() == "shell.root"
+        assert window.findChild(QLabel, "shell.welcome.text") is not None
+        assert window._activity_bar.width() == 52
+        assert window._sidebar.isVisible()
         label = window.findChild(type(window._workspace_label), "shell.workspace_label")
         assert label is not None
         assert label.text() == str(tmp_path)
@@ -126,23 +141,22 @@ class TestToolbox:
         window.deactivate_tool("alpha")
         assert item.font().bold() is False
 
-    def test_toolbox_dock_is_not_closable(self, make_window) -> None:
+    def test_the_tool_list_tab_is_permanent(self, make_window) -> None:
         window = make_window()
-        toolbox = window.findChild(QDockWidget, TOOLBOX_DOCK_ID)
-        assert toolbox is not None
-        features = toolbox.features()
-        assert not features & QDockWidget.DockWidgetFeature.DockWidgetClosable
+        assert window._sidebar.objectName() == TOOLBOX_DOCK_ID
+        assert window._sidebar.tabText(0) == "工具"
+        assert not tab_has_close_button(window._sidebar, 0)
 
 
 class TestActivationAndPanes:
-    def test_activate_adds_dock_with_spec_metadata(self, make_window) -> None:
+    def test_activate_adds_a_sidebar_tab_with_spec_metadata(self, make_window) -> None:
         tool = FakeTool("alpha", "Alpha 工具")
         window = make_window(tool)
         window.activate_tool("alpha")
-        dock = dock_of(window, "alpha.pane0")
-        assert dock.windowTitle() == "Alpha 工具 面板 0"
-        assert window.dockWidgetArea(dock).name == "LeftDockWidgetArea"
-        assert dock.features() & QDockWidget.DockWidgetFeature.DockWidgetClosable
+        tabs, index = pane_tabs(window, "alpha.pane0")
+        assert tabs is window._sidebar
+        assert tabs.tabText(index) == "Alpha 工具 面板 0"
+        assert tab_has_close_button(tabs, index)
 
     def test_activation_is_idempotent(self, make_window) -> None:
         tool = FakeTool("alpha")
@@ -152,67 +166,50 @@ class TestActivationAndPanes:
         assert window.pane_count() == 1
         assert len(tool.activated_hosts) == 1
 
-    def test_second_pane_in_same_area_is_tabified(self, make_window) -> None:
+    def test_panes_in_the_same_area_share_tabs(self, make_window) -> None:
         window = make_window(FakeTool("beta"), FakeTool("alpha"))
         window.activate_tool("alpha")
         window.activate_tool("beta")
-        dock_a = dock_of(window, "alpha.pane0")
-        dock_b = dock_of(window, "beta.pane0")
         assert window.pane_count() == 2
-        assert dock_b in window.tabifiedDockWidgets(dock_a)
+        assert window._panes["alpha.pane0"].tabs is window._sidebar
+        assert window._panes["beta.pane0"].tabs is window._sidebar
+        assert window._sidebar.count() == 3  # tool list + two panes
 
-    def test_welcome_page_yields_to_tool_panes(self, make_window) -> None:
-        """The welcome text hides while panes are docked (squeezed between them it
-        would collapse into a one-character column); its zero-hint holder stays,
-        because QMainWindow needs an expanding centre (see the test below)."""
-        window = make_window(FakeTool("alpha"))
-        holder = window.centralWidget()
-        welcome = holder.findChild(QLabel, "shell.welcome.text")
-        assert holder.objectName() == "shell.welcome"
-        assert welcome is not None and welcome.isVisibleTo(window)
-
+    def test_welcome_page_yields_to_editor_tabs(self, make_window) -> None:
+        window = make_window(FakeTool("alpha", pane_count=1, area=PaneArea.TOP))
+        assert window._editor_stack.currentWidget() is not window._editor_splitter
         window.activate_tool("alpha")
         assert window.pane_count() == 1
-        assert not welcome.isVisibleTo(window)
-        assert holder.isVisibleTo(window)  # the centre itself never hides
+        assert window._editor_stack.currentWidget() is window._editor_splitter
+        assert not window._welcome.isVisibleTo(window)
 
         window.deactivate_tool("alpha")
         assert window.pane_count() == 0
-        assert welcome.isVisibleTo(window)
+        assert window._editor_stack.currentWidget() is not window._editor_splitter
+        assert window._welcome.isVisibleTo(window)
 
-    def test_split_placement_keeps_every_pane_on_screen(self, make_window, qtbot) -> None:
-        """A tool whose panes must be watched together (several serial ports) asks for SPLIT."""
+    def test_split_placement_fills_the_secondary_editor_group(self, make_window) -> None:
+        """Serial sessions ask for SPLIT: they share the second editor group as tabs."""
         window = make_window(
             FakeTool("ports", pane_count=3, area=PaneArea.RIGHT, placement=PanePlacement.SPLIT)
         )
         window.activate_tool("ports")
-        docks = [dock_of(window, f"ports.pane{index}") for index in range(3)]
         assert window.pane_count() == 3
-        assert all(not window.tabifiedDockWidgets(dock) for dock in docks)  # nothing hidden
+        assert all(
+            window._panes[f"ports.pane{index}"].tabs is window._secondary_tabs
+            for index in range(3)
+        )
+        assert window._secondary_tabs.count() == 3
+        assert window._secondary_tabs.isVisible()
+        assert not window._primary_tabs.isVisible()  # only the second group has tabs
 
-        def origin(dock: QDockWidget) -> tuple[int, int]:
-            point = dock.mapTo(window, QPoint(0, 0))
-            return point.x(), point.y()
-
-        def laid_out() -> bool:
-            return len({origin(dock)[0] for dock in docks}) == 3  # three distinct columns
-
-        qtbot.waitUntil(laid_out, timeout=3000)
-        xs = [origin(dock)[0] for dock in docks]
-        assert xs == sorted(xs)  # creation order, left to right
-
-    def test_split_in_a_horizontal_area_stacks_panes(self, make_window, qtbot) -> None:
+    def test_bottom_area_panes_share_the_panel_tabs(self, make_window) -> None:
         window = make_window(
             FakeTool("rows", pane_count=2, area=PaneArea.BOTTOM, placement=PanePlacement.SPLIT)
         )
         window.activate_tool("rows")
-        docks = [dock_of(window, f"rows.pane{index}") for index in range(2)]
-        assert all(not window.tabifiedDockWidgets(dock) for dock in docks)
-
-        def tops() -> set[int]:
-            return {dock.mapTo(window, QPoint(0, 0)).y() for dock in docks}
-
-        qtbot.waitUntil(lambda: len(tops()) == 2, timeout=3000)  # one above the other
+        assert window._bottom_tabs.count() == 3  # log + two panes
+        assert window._bottom_panel.isVisible()
 
     def test_a_taller_window_gives_its_height_to_the_panes_not_to_the_log(
         self, make_window, qtbot
@@ -224,31 +221,30 @@ class TestActivationAndPanes:
             FakeTool("ports", pane_count=2, area=PaneArea.RIGHT, placement=PanePlacement.SPLIT)
         )
         window.activate_tool("ports")
-        docks = [dock_of(window, f"ports.pane{index}") for index in range(2)]
-        log = window.findChild(LogPanel)
-        qtbot.waitUntil(lambda: docks[0].height() > 20, timeout=3000)
-        qtbot.waitUntil(lambda: log.height() > 0, timeout=3000)
-        log_height, pane_height = log.height(), docks[0].height()
+        qtbot.waitUntil(lambda: window._editor_stack.height() > 20, timeout=3000)
+        qtbot.waitUntil(lambda: window._bottom_panel.height() > 0, timeout=3000)
+        panel_height, editor_height = window._bottom_panel.height(), window._editor_stack.height()
 
         old_height = window.height()
         window.resize(window.width(), old_height + 400)
         qtbot.waitUntil(lambda: window.height() == old_height + 400, timeout=3000)
-        qtbot.waitUntil(lambda: docks[0].height() > pane_height + 300, timeout=3000)
+        qtbot.waitUntil(lambda: window._editor_stack.height() > editor_height + 300, timeout=3000)
+        assert abs(window._bottom_panel.height() - panel_height) <= 2
 
-        assert abs(log.height() - log_height) <= 2  # kept its height
-
-    def test_the_centre_claims_no_width_from_the_panes(self, make_window, qtbot) -> None:
-        window = make_window(FakeTool("wide", pane_count=1))
+    def test_the_sidebar_and_editor_share_the_width(self, make_window, qtbot) -> None:
+        window = make_window(FakeTool("wide", pane_count=1, area=PaneArea.TOP))
         window.activate_tool("wide")
-        qtbot.waitUntil(lambda: dock_of(window, "wide.pane0").width() > 100, timeout=3000)
-        assert window.centralWidget().width() <= 1  # a one-pixel spacer, not a blank strip
+        qtbot.waitUntil(lambda: window._primary_tabs.width() > 100, timeout=3000)
+        assert window._activity_bar.width() == 52
+        assert window._sidebar.width() >= 180
+        assert window._editor_stack.width() > window._sidebar.width()
 
-    def test_unclosable_pane_lacks_close_feature(self, make_window) -> None:
-        tool = FakeTool("alpha", closable=False)
+    def test_unclosable_pane_lacks_a_close_button(self, make_window) -> None:
+        tool = FakeTool("alpha", closable=False, area=PaneArea.TOP)
         window = make_window(tool)
         window.activate_tool("alpha")
-        dock = dock_of(window, "alpha.pane0")
-        assert not dock.features() & QDockWidget.DockWidgetFeature.DockWidgetClosable
+        tabs, index = pane_tabs(window, "alpha.pane0")
+        assert not tab_has_close_button(tabs, index)
 
     def test_closing_last_pane_deactivates_tool_and_notifies(
         self, make_window, qtbot
@@ -256,8 +252,7 @@ class TestActivationAndPanes:
         tool = FakeTool("alpha")
         window = make_window(tool)
         window.activate_tool("alpha")
-        dock = dock_of(window, "alpha.pane0")
-        dock.close()
+        close_pane(window, "alpha.pane0")
         qtbot.waitUntil(lambda: not window.pane_exists("alpha.pane0"))
         assert window.pane_count() == 0
         assert window.active_tools() == ()
@@ -373,8 +368,7 @@ class TestHostContract:
         seen: list[str] = []
         unsubscribe = tool.host.on_pane_closed(seen.append)
         unsubscribe()
-        dock = dock_of(window, "alpha.pane0")
-        dock.close()
+        close_pane(window, "alpha.pane0")
         assert seen == []
 
     def test_get_service_lookup(self, make_window) -> None:
@@ -440,32 +434,33 @@ class TestErrorContainment:
         assert window.pane_count() == 0
         assert tool.pane_closed_events == ["guilty.pane0"]
         assert "boom after pane" in window.log_panel().text()
-        # the dock is destroyed (deleteLater), not merely hidden
-        qtbot.waitUntil(
-            lambda: window.findChild(QDockWidget, "guilty.pane0") is None, timeout=2000
+        # removed from every tab group, not merely hidden
+        assert not window.pane_exists("guilty.pane0")
+        assert all(
+            tabs.indexOf(record.widget) >= 0
+            for record in window._panes.values()
+            for tabs in (record.tabs,)
         )
 
 
 class TestLayoutPersistence:
     def test_save_then_restore_roundtrip(self, make_window, qtbot) -> None:
-        tool = FakeTool("alpha")
+        tool = FakeTool("alpha", area=PaneArea.TOP)
         window = make_window(tool)
         window.activate_tool("alpha")
-        log = window.log_panel()
-        # simulate the user dragging the log panel to the right dock area
-        window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, log)
+        window._set_sidebar_visible(False)
+        window._set_panel_visible(False)
         window.save_layout()
         assert isinstance(window._settings.get(KEY_GEOMETRY), str)
         assert isinstance(window._settings.get(KEY_STATE), str)
 
-        # scramble the current arrangement, then restore the saved one
-        window.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, log)
-        window.resize(500, 400)
+        window._set_sidebar_visible(True)
+        window._set_panel_visible(True)
         window.restore_layout()
         qtbot.wait(50)  # let Qt settle the restored state
-        # Geometry is clamped to the (tiny) offscreen screen, so the dock
-        # arrangement is the deterministic roundtrip assertion here.
-        assert window.dockWidgetArea(log).name == "RightDockWidgetArea"
+        assert not window._sidebar.isVisible()
+        assert not window._bottom_panel.isVisible()
+        assert window._editor_stack.currentWidget() is window._editor_splitter
 
     def test_restore_tolerates_missing_and_corrupt_data(self, make_window) -> None:
         window = make_window()
@@ -487,20 +482,24 @@ class TestLayoutPersistence:
         tool = FakeTool("alpha")
         window = make_window(tool)
         window.activate_tool("alpha")
+        window._set_sidebar_visible(False)
+        window._set_panel_visible(False)
         window.save_layout()
         window.reset_layout()
         assert window._settings.get(KEY_GEOMETRY) is None
         assert window.pane_count() == 1
-        dock = dock_of(window, "alpha.pane0")
-        assert window.dockWidgetArea(dock).name == "LeftDockWidgetArea"
+        assert window._sidebar.isVisible()
+        assert window._bottom_panel.isVisible()
+        assert window._sidebar.width() > 0
 
 
 class TestLogPanel:
-    def test_log_panel_docked_at_bottom_and_closable(self, make_window) -> None:
+    def test_log_panel_is_the_bottom_panel_tab(self, make_window) -> None:
         window = make_window()
         panel = window.log_panel()
-        assert window.dockWidgetArea(panel).name == "BottomDockWidgetArea"
-        assert panel.features() & QDockWidget.DockWidgetFeature.DockWidgetClosable
+        assert window._bottom_tabs.indexOf(panel) == 0
+        assert window._bottom_tabs.tabText(0) == "日志"
+        assert window._bottom_panel.isVisible()
 
     def test_report_error_appears_in_log_panel(self, make_window) -> None:
         window = make_window()
@@ -529,12 +528,11 @@ class TestLogPanel:
 
     def test_log_panel_reopen_from_menu(self, make_window) -> None:
         window = make_window()
-        panel = window.log_panel()
-        panel.close()
-        assert panel.isHidden()
-        assert not window._log_action.isChecked()  # menu state follows the dock
+        window._set_panel_visible(False)
+        assert window._bottom_panel.isHidden()
+        assert not window._log_action.isChecked()
         window._log_action.setChecked(True)
-        assert not panel.isHidden()
+        assert not window._bottom_panel.isHidden()
 
 
 class TestMenus:

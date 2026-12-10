@@ -11,7 +11,7 @@ import logging
 from collections.abc import Callable
 
 from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtWidgets import QDockWidget, QPlainTextEdit
+from PyQt6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 
 #: Namespace logger whose level follows the shell's 调试日志 toggle.
 EGT_LOGGER_NAME = "egt"
@@ -48,22 +48,19 @@ class QtLogHandler(logging.Handler):
         self._bridge.line_appended.emit(message)
 
 
-class LogPanel(QDockWidget):
-    """Bottom dock panel titled 「日志」 showing the engine's log stream."""
+class LogPanel(QWidget):
+    """The log view of the bottom panel, showing the engine's log stream."""
 
-    def __init__(self, parent: QObject | None = None) -> None:
-        super().__init__("日志", parent)
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
         self.setObjectName("shell.log")
-        self.setFeatures(
-            QDockWidget.DockWidgetFeature.DockWidgetClosable
-            | QDockWidget.DockWidgetFeature.DockWidgetMovable
-            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
-        )
         self._view = QPlainTextEdit()
         self._view.setObjectName("shell.log_view")
         self._view.setReadOnly(True)
         self._view.setMaximumBlockCount(MAX_LOG_BLOCKS)
-        self.setWidget(self._view)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._view)
 
         self._bridge = _RecordBridge(self)
         self._bridge.line_appended.connect(self._append_line)

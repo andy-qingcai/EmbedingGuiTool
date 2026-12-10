@@ -19,7 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtWidgets import QApplication, QDockWidget
+from PyQt6.QtWidgets import QApplication
 from pytestqt.exceptions import TimeoutError as QtTimeoutError
 
 from egt.app import cli, demo
@@ -76,13 +76,17 @@ def workbench(qtbot, tmp_path: Path):
     services.shutdown()
 
 
-def test_demo_opens_three_sessions_as_dock_panes(workbench) -> None:
+def test_demo_opens_three_sessions_as_editor_tabs(workbench) -> None:
     _services, window, ids, _tmp = workbench
     assert len(ids) == 3
     assert window.active_tools() == ("serial",)
-    # workbench pane + one pane per session
+    # workbench sidebar tab + one editor tab per session
     assert window.pane_count() == 4
-    assert all(window.findChild(QDockWidget, f"serial.session.{sid}") is not None for sid in ids)
+    assert window._panes["serial.workbench"].tabs is window._sidebar
+    for sid in ids:
+        record = window._panes[f"serial.session.{sid}"]
+        assert record.tabs is window._secondary_tabs
+        assert record.tabs.indexOf(record.widget) >= 0
     assert len(window.findChildren(SessionView)) == 3
 
 
@@ -404,12 +408,13 @@ def test_the_whole_demo_fits_a_laptop_screen(qtbot, tmp_path: Path) -> None:
         # The docks settle their minimum sizes as the layout runs; the assertion
         # is the condition itself (a second strip would never come under 900).
         qtbot.waitUntil(lambda: window.minimumSizeHint().height() <= 900, timeout=3000)
-        plot_dock = window.findChild(QDockWidget, "plot.main")
-        heat_dock = window.findChild(QDockWidget, "heatmap.main")
-        assert plot_dock is not None and heat_dock is not None
-        # One strip with two tabs, not two strips: both tools stay one click apart.
-        assert heat_dock in window.tabifiedDockWidgets(plot_dock)
-        assert window.tabifiedDockWidgets(plot_dock) == [heat_dock]
+        plot = window._panes["plot.main"]
+        heat = window._panes["heatmap.main"]
+        # One editor group with two tabs: both tools stay one click apart.
+        assert plot.tabs is window._primary_tabs and heat.tabs is window._primary_tabs
+        assert plot.tabs.indexOf(plot.widget) >= 0
+        assert plot.tabs.indexOf(heat.widget) >= 0
+        assert plot.tabs.count() == 2
     finally:
         window.shutdown_tools()
         services.shutdown()

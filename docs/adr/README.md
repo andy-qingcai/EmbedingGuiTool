@@ -17,3 +17,4 @@
 | [0011](0011-plot-reads-the-serial-facade-qpainter-chart-top-strip.md) | 绘图：经串口门面取数（从不自己开端口），QPainter 自绘，X 轴按行序号，面板停靠为顶部横带 | 消费兄弟上下文的发布语言，不占有硬件 |
 | [0012](0012-heatmap-fixed-frames-worker-thread-tabbed-strip.md) | 热图：二进制定长帧、帧数据不过桥、一条工作线程、顶部横带里的标签 | 一次只显示一帧，序号比数据便宜 |
 | [0013](0013-shared-source-kernel.md) | 共享字节源内核：一份 DTO / 端口 / 适配器，两个消费者 | 共享词汇与实现位置，不共享运行时 |
+| [0014](0014-vscode-shell-activity-bar-editor-tabs.md) | VS Code 式工作台：活动栏、侧栏、编辑器页签、底部面板 | 固定层级替代可拖拽 dock |

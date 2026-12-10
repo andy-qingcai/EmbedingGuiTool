@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPalette
-from PyQt6.QtWidgets import QDockWidget
 
 from egt.platform.application.registry import ToolRegistry
 from egt.platform.application.settings import SettingsService
@@ -180,7 +179,7 @@ class TestWindowConstruction:
         assert window.theme() is Theme.DARK
         assert window._theme_actions[Theme.DARK].isChecked()
         assert app.palette().color(QPalette.ColorRole.Window).lightness() < 100
-        assert app.styleSheet().strip()
+        assert window.styleSheet().strip()
 
     def test_construction_never_writes_settings(self, app, make_window) -> None:
         store = CountingStore({SETTING_THEME: "dark"})
@@ -208,7 +207,7 @@ class TestThemeSwitching:
         assert store.data[SETTING_THEME] == "dark"
         after = _key_colors(app)
         assert all(before[role] != after[role] for role in _KEY_ROLES)
-        assert app.styleSheet().strip()
+        assert window.styleSheet().strip()
         assert window._theme_actions[Theme.DARK].isChecked()
         assert not window._theme_actions[Theme.LIGHT].isChecked()
 
@@ -245,16 +244,16 @@ class TestThemeSwitching:
         tool = FakeTool("alpha")
         window = make_window(tool)
         window.activate_tool("alpha")
-        dock = window.findChild(QDockWidget, "alpha.pane0")
-        assert dock is not None
+        pane = window._panes["alpha.pane0"].widget
+        assert window._sidebar.indexOf(pane) >= 0
 
         window.set_theme(Theme.DARK)
 
         assert window.pane_exists("alpha.pane0")
-        assert window.findChild(QDockWidget, "alpha.pane0") is dock
+        assert window._panes["alpha.pane0"].widget is pane  # not rebuilt
         assert window.active_tools() == ("alpha",)
         # The existing pane follows the new palette; it was not rebuilt.
-        assert dock.palette().color(QPalette.ColorRole.WindowText) == app.palette().color(
+        assert pane.palette().color(QPalette.ColorRole.WindowText) == app.palette().color(
             QPalette.ColorRole.WindowText
         )
 

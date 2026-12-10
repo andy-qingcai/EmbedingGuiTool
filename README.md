@@ -1,7 +1,7 @@
 # EGT — Embedded GUI Toolbench
 
 > 跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）：一个**工具无关**的工作台外壳 + N 个工具。
-> 当前版本 **0.4.0**（在 0.3.x 的串口/PPK2/绘图/热图基础上，新增**主题**、**网络调试**、**固件分析（ELF/map）**、**RTT 终端**、**HCI 日志**；绘图支持触控板手势与保存图片；工具快捷键 Ctrl+1…9）。
+> 当前版本 **0.4.1**（在 0.3.x 的串口/PPK2/绘图/热图基础上，新增**主题**、**网络调试**、**固件分析（ELF/map）**、**RTT 终端**、**HCI 日志**；绘图支持触控板手势与保存图片；工具快捷键 Ctrl+1…9；0.4.1 按 VS Code 重做工作台布局）。
 >
 > **先读这一行**：原型只在 macOS arm64 上验证过；**PPK2、真实串口、绘图与热图的真实数据源都没有上过真机**
 > （详见 [已验证 / 未验证](#已验证--未验证)）。
@@ -32,7 +32,7 @@
 | **HCI 日志** | `hci` | 解析 Android btsnoop：HCI 命令 / 事件 / ACL / SCO / ISO，常用 opcode/事件/LE Meta 名称、地址、过滤与详情 | 否，只读日志文件 |
 | **CRC 计算** | `crc` | CRC-8 / 16 / 32 等常用算法 | 否。同时是"最小可用插件"的参考实现 |
 
-工具箱里双击工具名即可打开；内置工具的固定快捷键是 **Ctrl+1 串口 / Ctrl+2 PPK2 / Ctrl+3 绘图 / Ctrl+4 热图 / Ctrl+5 CRC / Ctrl+6 网络调试 / Ctrl+7 固件分析 / Ctrl+8 RTT / Ctrl+9 HCI**（第三方工具不占固定键位）。「视图 → 主题」可选浅色 / 深色 / 跟随系统。
+工作台采用 VS Code 式布局：左侧活动栏选工具、旁边是可折叠工具/会话侧栏，中间是编辑器页签（串口会话可并排），底部是日志面板。点击活动栏或工具列表即可打开；内置工具的固定快捷键是 **Ctrl+1 串口 / Ctrl+2 PPK2 / Ctrl+3 绘图 / Ctrl+4 热图 / Ctrl+5 CRC / Ctrl+6 网络调试 / Ctrl+7 固件分析 / Ctrl+8 RTT / Ctrl+9 HCI**（第三方工具不占固定键位）。「视图 → 主题」可选浅色 / 深色 / 跟随系统。
 
 ## 快速开始
 
@@ -79,7 +79,7 @@ macOS arm64 实测：PyInstaller `EGT.app` 约 83 MB、`--version` 冷启动约 
 
 | 命令 | 用途 | 实测结果 |
 |---|---|---|
-| `/Users/andylos/project/embeding_gui_tool/.venv/bin/python -m egt --demo` | **无硬件演示**：真实窗口，自动打开 4 个模拟串口会话、开始一段模拟功耗测量、把传感器会话画成三条曲线，并在热图工具里回放模拟矩阵设备 | 窗口启动、自动退出钩子（4.5 秒）到点后关闭、**退出码 0**；落盘 1 个 `ppk2_*/…npz`（`np.load` 回读正常：约 36 万样本、0 个 NaN、0 丢样）与 1 个 `serial_*/`（4 组 `.bin` + `.log`，第 4 组是热图的 `sim://matrix`）。热图与绘图同处顶部横带的两页签（可拖开）；截图只留在本机的 `sessions/…`，不入库 |
+| `/Users/andylos/project/embeding_gui_tool/.venv/bin/python -m egt --demo` | **无硬件演示**：真实窗口，自动打开 4 个模拟串口会话、开始一段模拟功耗测量、把传感器会话画成三条曲线，并在热图工具里回放模拟矩阵设备 | 窗口启动、自动退出钩子（4.5 秒）到点后关闭、**退出码 0**；落盘 1 个 `ppk2_*/…npz`（`np.load` 回读正常：约 36 万样本、0 个 NaN、0 丢样）与 1 个 `serial_*/`（4 组 `.bin` + `.log`，第 4 组是热图的 `sim://matrix`）。热图与绘图同在主编辑器组的两页签；截图只留在本机的 `sessions/…`，不入库 |
 | `/Users/andylos/project/embeding_gui_tool/.venv/bin/python -m egt` | **日常使用**：真实串口 + 真实 PPK2 | 只在无窗口（`QT_QPA_PLATFORM=offscreen`）下验证过：带 `--open serial,crc,ppk2,plot` 启动 → 退出码 0，未打开任何会话、未落盘。本机没有 USB 串口设备，未做真机收发 |
 | `EGT_MOCK=1 /Users/andylos/project/embeding_gui_tool/.venv/bin/python -m egt` | 无硬件，只使用模拟后端（不自动打开会话） | 退出码 0 |
 | `/Users/andylos/project/embeding_gui_tool/.venv/bin/egt --demo` | 同第一条，走控制台脚本 | 退出码 0，落盘同上 |
@@ -175,7 +175,7 @@ macOS arm64 实测：PyInstaller `EGT.app` 约 83 MB、`--version` 冷启动约 
 ```
 src/egt/
 ├── shared/        共享内核（时钟 · 事件总线 · 编解码 · 路径 · **sources/** 字节源词汇与文件适配器）
-├── platform/      工作台外壳：注册 / 发现 / 激活 / 停靠面板 / 设置 / 日志面板 / 共享端点对话框
+├── platform/      工作台外壳：注册 / 发现 / 激活 / 活动栏 / 侧栏 / 编辑器页签 / 日志面板 / 设置
 ├── tools/serial/  串口调试（四层）
 ├── tools/ppk2/    功耗分析 PPK2（四层；numpy 只出现在 infrastructure/npz_capture.py）
 ├── tools/plot/    绘图（四层；除 PyQt6 外不 import 任何第三方库，读串口会话要经过串口工具的门面）
@@ -201,7 +201,7 @@ src/egt/
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | 架构总览（**先读这篇**） |
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 13 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 14 篇架构决策记录 |
 | [docs/packaging.md](docs/packaging.md) | 打包：PyInstaller / Nuitka 等方案对比、构建与冒烟、分发限制 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |
@@ -240,7 +240,7 @@ cd /Users/andylos/project/embeding_gui_tool
 **已验证（2026-12-10，macOS arm64，Python 3.14.7）**
 
 * 全量 3942 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
-* `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在顶部横带的「绘图」页签，24 × 32 的矩阵在「热图」页签里按 10 Hz 刷新并可逐帧回放；npz 用 `np.load` 回读正常。
+* `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在编辑器区的「绘图」页签，24 × 32 的矩阵在「热图」页签里按 10 Hz 刷新并可逐帧回放；npz 用 `np.load` 回读正常。
 * **冻结应用**（PyInstaller 6.22.3 / Python 3.14.7 / macOS arm64，0.4.0）：`--version`、`--open crc`（入口点插件）、
   `--demo`（四个工具 + 落盘 + 日志文件）三条冒烟全部通过，`EGT.app` 约 83 MB；Nuitka 4.4.2 A/B
   同样三条通过，产物约 92 MB、`--version` 冷启动约 0.16–0.18 s（但构建慢、最低 macOS 26.0），未切换。

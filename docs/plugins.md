@@ -63,10 +63,11 @@ sequenceDiagram
 | 服务 | `get_service(key) -> object \| None` | 查别的上下文发布的应用服务（串口工作室等按 well-known key 发布） |
 
 `PaneSpec(widget, title, pane_id, area=LEFT, closable=True, placement=TAB)`：
-`title` 是面板标题（可以中文）；`closable=False` 的面板没有 X 按钮；
-`placement` 决定面板如何加入同一停靠区里已有的面板——`TAB` 成为标签页，
-`SPLIT` 并排/堆叠切分出去、每个面板都在屏。**要同时盯着多个面板的工具
-（如多个串口会话）用 `SPLIT`**，否则你刚打开的面板会把前一个藏进标签页。
+`title` 是页签标题（可以中文）；`closable=False` 的页签不显示 ×；
+`area` 决定落点——`LEFT` 进活动栏旁的侧栏，`BOTTOM` 进底部面板，
+`TOP`/`RIGHT` 进中间编辑器；`placement` 决定编辑器里的位置——`TAB`（默认）
+进主编辑器组，`SPLIT` 进次编辑器组（串口会话用它，至少两个可并排）。
+工具不需要知道 QDockWidget / 具体布局控件。
 
 ## 4. 面板 id 约定
 
@@ -76,10 +77,10 @@ pane_id = "<tool_id>.<name>"
 
 * `<name>` 在你的工具内唯一即可，例如 `crc.main`、`serial.session1`、
   `serial.session2`。
-* `pane_id` 同时是 `QDockWidget` 的 `objectName`，直接决定布局持久化能否
-  恢复——**激活后不要改它**。
-* 需要多个同类面板（多个串口会话）就在 `<name>` 上编号；同一停靠区的新面板
-  按 `PaneSpec.placement` 并页（`TAB`）或切分（`SPLIT`），用户可拖拽改排。
+* `pane_id` 是页签的稳定身份（保存在 widget 属性里，用于关闭/聚焦/布局恢复）；
+  **激活后不要改它**。
+* 需要多个同类面板（多个串口会话）就在 `<name>` 上编号；`PaneSpec.placement`
+  决定进主编辑器组（`TAB`）还是次组（`SPLIT`），用户可以拖拽页签调整顺序。
 
 ## 5. 两种注册方式
 
@@ -137,7 +138,7 @@ out_dir.mkdir(parents=True, exist_ok=True)
 
 ## 8. 最小完整示例
 
-一个自足工具（入口点注册），单个停靠面板 + 关闭通知 + 设置：
+一个自足工具（入口点注册），单个编辑器页签 + 关闭通知 + 设置：
 
 ```python
 # src/egt/plugins/hello/module.py

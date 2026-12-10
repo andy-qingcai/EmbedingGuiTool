@@ -27,7 +27,7 @@ from string import Template
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QGuiApplication, QPalette
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QWidget
 
 #: Settings key holding the selected theme (values: see :class:`Theme`).
 SETTING_THEME = "shell.theme"
@@ -389,6 +389,112 @@ QCheckBox {
 QCheckBox:disabled {
     color: $muted_text;
 }
+
+/* Workbench chrome: activity bar, sidebar, editor tabs, bottom panel ------ */
+QSplitter::handle {
+    background-color: $border;
+}
+QSplitter::handle:hover {
+    background-color: $accent;
+}
+QFrame[objectName="shell.activity_bar"] {
+    background-color: $panel;
+    border-right: 1px solid $border;
+}
+QFrame[objectName="shell.activity_bar"] QToolButton {
+    background-color: transparent;
+    color: $muted_text;
+    border: 1px solid transparent;
+    border-left: 3px solid transparent;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 9px;
+    padding: 0;
+}
+QFrame[objectName="shell.activity_bar"] QToolButton:hover {
+    background-color: $button_hover;
+    color: $text;
+}
+QFrame[objectName="shell.activity_bar"] QToolButton:checked {
+    background-color: $button_pressed;
+    color: $accent;
+    border-left-color: $accent;
+}
+QTabWidget[objectName="shell.toolbox"]::pane {
+    background-color: $panel;
+    border: none;
+    border-right: 1px solid $border;
+    border-radius: 0;
+}
+QTabWidget[objectName="shell.toolbox"] QTabBar::tab {
+    background-color: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 6px 10px;
+}
+QTabWidget[objectName="shell.toolbox"] QTabBar::tab:selected {
+    background-color: $panel;
+    border-bottom-color: $accent;
+}
+QTabWidget[objectName="shell.editor_tabs"]::pane,
+QTabWidget[objectName="shell.editor_tabs_secondary"]::pane {
+    background-color: $base;
+    border: none;
+    border-radius: 0;
+}
+QTabWidget[objectName="shell.editor_tabs"] QTabBar::tab,
+QTabWidget[objectName="shell.editor_tabs_secondary"] QTabBar::tab {
+    background-color: $window;
+    color: $muted_text;
+    border: none;
+    border-right: 1px solid $border;
+    border-bottom: 1px solid $border;
+    border-radius: 0;
+    padding: 7px 14px;
+}
+QTabWidget[objectName="shell.editor_tabs"] QTabBar::tab:selected,
+QTabWidget[objectName="shell.editor_tabs_secondary"] QTabBar::tab:selected {
+    background-color: $base;
+    color: $text;
+    border-top: 2px solid $accent;
+    border-bottom-color: transparent;
+}
+QWidget[objectName="shell.bottom_panel"] {
+    background-color: $panel;
+    border-top: 1px solid $border;
+}
+QTabWidget[objectName="shell.panel_tabs"]::pane {
+    background-color: $base;
+    border: none;
+    border-radius: 0;
+}
+QTabWidget[objectName="shell.panel_tabs"] QTabBar::tab {
+    background-color: $panel;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 5px 12px;
+}
+QTabWidget[objectName="shell.panel_tabs"] QTabBar::tab:selected {
+    background-color: $base;
+    border-bottom-color: $accent;
+}
+QWidget[objectName="shell.welcome"] {
+    background-color: $base;
+}
+QToolButton#tabCloseButton {
+    background-color: transparent;
+    color: $muted_text;
+    border: none;
+    border-radius: 3px;
+    font-size: 12px;
+    padding: 0;
+}
+QToolButton#tabCloseButton:hover {
+    background-color: $button_hover;
+    color: $text;
+}
 """
 )
 
@@ -460,6 +566,25 @@ def apply_theme(app: QApplication, theme: Theme) -> Theme:
     return resolved
 
 
+def apply_theme_to_widget(widget: QWidget, theme: Theme) -> Theme:
+    """Apply the palette process-wide and the stylesheet to ``widget`` only.
+
+    The shell uses this instead of ``apply_theme(app, ...)``: a stylesheet on
+    the QApplication outlives a destroyed window and its style animations can
+    dangle (a Qt 6.12 crash seen when a themed window is followed by another
+    one in the same process). A widget-level sheet inherits to every child and
+    dies with the window.
+    """
+    resolved = resolve_theme(theme)
+    app = QApplication.instance()
+    if isinstance(app, QApplication):
+        if app.style().objectName().lower() != "fusion":
+            app.setStyle("Fusion")
+        app.setPalette(_palette_for(resolved))
+    widget.setStyleSheet(_stylesheet_for(resolved))
+    return resolved
+
+
 def _palette_for(theme: Theme) -> QPalette:
     colors = _COLORS[theme]
     role = QPalette.ColorRole
@@ -505,6 +630,7 @@ __all__ = [
     "SETTING_THEME",
     "Theme",
     "apply_theme",
+    "apply_theme_to_widget",
     "resolve_theme",
     "system_theme",
     "theme_from_setting",

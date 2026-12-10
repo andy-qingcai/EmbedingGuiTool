@@ -186,6 +186,12 @@
   不依赖 DEBUG 行：`--open` 成功激活会写一条 INFO `已激活工具 <id>`，窗口化构建也能在日志文件里
   验证入口点插件。
 
+* **应用级 stylesheet 会在窗口销毁后留下 style animation**：Qt 6.12 下，若主题把 QSS
+  设在 `QApplication` 上，主题测试创建/销毁多批窗口后，下一次 `setStyleSheet` 可能在
+  `QScrollbarStyleAnimation` 里段错误（本仓库实测：主题测试后跑真实入口冒烟必崩）。
+  现在 palette 设在 QApplication，QSS 只设在 `MainWindow` 自身（子控件继承、随窗口销毁）；
+  `apply_theme(app, …)` 仍保留给测试/独立窗口用，但壳层不再调用它。
+
 ## 6. 环境
 
 * 开发机：macOS arm64（darwin 27.2.0）、Homebrew Python 3.14.7、PyQt6 6.12.1 / Qt 6.12.0、

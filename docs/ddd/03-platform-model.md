@@ -16,9 +16,9 @@
 | 激活 | **Activation** | 用户打开工具：壳层调用 `module.activate(host)` |
 | 停用 | **Deactivation** | 工具的最后一个面板关闭，或应用退出：壳层调用 `module.deactivate()` |
 | 主机 | **ToolHost** | 每次激活注入给工具的服务句柄；停用后失效 |
-| 面板 | **Pane** / `PaneSpec` | 工具添加到工作台的一个可停靠视图；`pane_id` 全局唯一；`placement`（`TAB`/`SPLIT`）由工具按“是否需要同时看”来选 |
-| 工作台 | **Workbench** / `MainWindow` | 壳层主窗口：工具箱 + 停靠区 + 日志 + 状态栏 |
-| 工具箱 | **Tool palette** | 左侧列出全部已注册工具的停靠面板 |
+| 面板 | **Pane** / `PaneSpec` | 工具添加到工作台的一个页签/侧栏视图；`pane_id` 全局唯一；`area` 决定侧栏/编辑器/底部，`placement`（`TAB`/`SPLIT`）决定主/次编辑器组 |
+| 工作台 | **Workbench** / `MainWindow` | 壳层主窗口：活动栏 + 侧栏 + 编辑器页签 + 底部日志面板 + 状态栏 |
+| 工具箱 | **Tool palette** | 左侧活动栏图标 + 「工具」列表 |
 
 ## 2. 领域层
 
@@ -56,8 +56,8 @@ stateDiagram-v2
 | 发现工具 | application `EntryPointDiscovery` / `CompositeDiscovery` | 每个候选独立隔离；失败进入 `DiscoveryReport.issues` |
 | 激活 / 停用工具 | application `ToolActivator`（状态）+ presentation（调用与面板） | 见上图 |
 | 读写设置 | application `SettingsService` | 扁平点分键；默认值；变更通知；持久化失败抛出 |
-| 添加 / 移除 / 聚焦面板 | presentation `ToolHostAdapter` | 面板即 `QDockWidget`；`objectName = pane_id` |
-| 持久化布局 | presentation `MainWindow.save_layout/restore_layout` | 几何 + 停靠状态，base64 存入设置 |
+| 添加 / 移除 / 聚焦面板 | presentation `ToolHostAdapter` | 面板即侧栏/编辑器/底部页签；widget 属性保存 `pane_id` |
+| 持久化布局 | presentation `MainWindow.save_layout/restore_layout` | 窗口几何 + JSON 布局状态（侧栏/面板尺寸、当前页签） |
 
 ## 5. 设置键约定
 

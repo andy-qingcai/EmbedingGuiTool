@@ -3,6 +3,33 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。每一条都写清"做了什么"与"为什么"。
 
+## [0.4.1] - 2026-12-10
+
+工作台布局按 VS Code 重做（[ADR-0014](docs/adr/0014-vscode-shell-activity-bar-editor-tabs.md)）。
+
+### 变更
+
+- **活动栏 + 侧栏 + 编辑器页签 + 底部面板**：不再用可拖拽/浮动的 `QDockWidget` 布局工具。
+  左侧 52 px 活动栏是每个工具一个彩色圆角图标；旁边是可折叠/调宽的侧栏（固定「工具」列表 +
+  `PaneArea.LEFT` 面板，串口会话表在这里）；中间是两个编辑器页签组（`TAB` 进主组，
+  `SPLIT` 进次组，串口会话在次组）；底部是日志 + `PaneArea.BOTTOM` 面板；状态栏不变。
+- **关闭语义保持**：每个可关闭页签有一个主题化的小 ×；关闭 → 面板 `deleteLater` →
+  `on_pane_closed` → 激活器记账 → 最后一个面板触发 `module.deactivate()`。
+  `handle.close()` 同路；`closable=False` 不画 ×。
+- **布局持久化改为 JSON**：`shell.state` 存侧栏/日志可见性、splitter 尺寸、当前编辑器页签、
+  侧栏当前页签；损坏/缺字段容错。`shell.geometry` 仍是窗口几何。
+- **窄窗口可用**：编辑器组的最小尺寸封顶 180×120，窗口最小宽度从旧 dock 布局的
+  3900 px（3 串口）降到约 600 px；窄窗口里宽页面裁切，而不是把窗口撑出屏幕。
+- **主题样式表改设在窗口**：应用级 QSS 会在窗口销毁后留下 style animation，Qt 6.12
+  下下一次 `setStyleSheet` 会段错误（本仓库实测）；palette 仍在 QApplication，
+  QSS 随 MainWindow 生命周期。淘汰旧的 dock 拖拽/浮动能力。
+
+### 验证
+
+- 全量 3942 条测试通过（pytest 退出码 0），ruff 0；工作台测试按侧栏/编辑器/底部页签重写。
+- 真实 `--demo` 截图核对 1400×900：活动栏、工具/会话侧栏、主/次编辑器页签、日志面板与状态栏。
+- 未上真机（布局与硬件无关）。
+
 ## [0.4.0] - 2026-12-10
 
 主题与四个新工具：网络调试、固件分析（ELF/map）、RTT 终端、HCI 日志；并对照 DapStudio
