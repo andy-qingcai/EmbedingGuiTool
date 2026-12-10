@@ -131,6 +131,18 @@ PyInstaller。0.7.0 的 PyInstaller 与 Nuitka 产物都重建并跑完了三条
 
 这比“只支持内置工具”多走一步，但比运行期插件市场简单得多；真正的安装/卸载/版本协商仍是后续工作。
 
+## 5.1 C++/Qt6 工程（独立）
+
+`cpp/scripts/package_macos.sh` 先跑完整构建与测试，再把 `egt_cpp` 放进
+`cpp/dist/EGT-CPP.app`、用 `macdeployqt` 部署 Qt 框架/插件，最后压成
+`cpp/dist/EGT-CPP-macOS-arm64.zip`（本机实测约 28 MB）。
+
+- 这是 **ad-hoc** 产物：没有 Developer ID 签名/公证，换机首次打开可能被 Gatekeeper 拦。
+- 只部署了 macOS cocoa 平台插件；`QT_QPA_PLATFORM=offscreen` 的冻结冒烟需要额外拷贝
+  offscreen 插件，脚本没有做，因此冻结包只按“GUI 启动”验证。
+- Windows 需要 `windeployqt` 与原生 Qt 工具链，尚未构建；CI 目前只构建/测试 C++ 工程，
+  不上传安装包。
+
 ## 6. CI 构建矩阵
 
 `.github/workflows/ci.yml` 已准备（仓库暂无 remote，**尚未在 GitHub 上实际执行**）：
