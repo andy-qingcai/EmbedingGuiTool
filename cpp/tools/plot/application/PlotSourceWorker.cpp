@@ -100,7 +100,8 @@ void PlotSourceWorker::drain()
         dropped = m_droppedBytes;
     }
     if (chunks.isEmpty()) {
-        emit sourceStatus(m_chunks, m_points, dropped, queuedBytes);
+        // No new bytes: do not churn the GUI label at 60 Hz just to say
+        // nothing changed. The last status remains valid.
         return;
     }
 

@@ -62,6 +62,7 @@ private:
     PlotChart *m_chart = nullptr;
     QSpinBox *m_rateSpin = nullptr;
     QSpinBox *m_seriesSpin = nullptr;
+    QComboBox *m_refreshCombo = nullptr;
     QPushButton *m_startButton = nullptr;
     QPushButton *m_stopButton = nullptr;
     QComboBox *m_sourceCombo = nullptr;

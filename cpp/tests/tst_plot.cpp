@@ -27,6 +27,7 @@ private slots:
     void parserSpecParsesRows();
     void paneOpensAndPlotsASimulatedSession();
     void hoverDrawsAReadout();
+    void refreshTimerPaintsWhileIdle();
 };
 
 namespace {
@@ -193,6 +194,18 @@ void TestPlot::hoverDrawsAReadout()
     QCoreApplication::processEvents();
     const QImage after = chart.grab().toImage();
     QVERIFY(before != after);
+}
+
+void TestPlot::refreshTimerPaintsWhileIdle()
+{
+    PlotChart chart;
+    chart.resize(400, 240);
+    QCOMPARE(chart.refreshIntervalMs(), 16);
+    chart.setRefreshIntervalMs(33);
+    QCOMPARE(chart.refreshIntervalMs(), 33);
+    QSignalSpy spy(&chart, &PlotChart::painted);
+    chart.show();
+    QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 3, 1000);
 }
 
 QTEST_MAIN(TestPlot)

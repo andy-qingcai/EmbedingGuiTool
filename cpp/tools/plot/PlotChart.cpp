@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
+#include <QTimer>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -19,6 +20,14 @@ PlotChart::PlotChart(QWidget *parent) : QWidget(parent)
     setFocusPolicy(Qt::StrongFocus);
     m_colors = {QColor("#2f81f7"), QColor("#3fb950"), QColor("#d29922"), QColor("#f85149"),
                 QColor("#a371f7"), QColor("#39c5cf"), QColor("#db6d28"), QColor("#8b949e")};
+    m_refreshTimer = new QTimer(this);
+    m_refreshTimer->setTimerType(Qt::PreciseTimer);
+    m_refreshTimer->setInterval(16);
+    connect(m_refreshTimer, &QTimer::timeout, this, [this]() {
+        if (isVisible()) {
+            update();
+        }
+    });
     setSeriesCount(3);
 }
 
@@ -103,6 +112,16 @@ void PlotChart::setFollowLatest(bool follow)
 {
     m_follow = follow;
     update();
+}
+
+void PlotChart::setRefreshIntervalMs(int intervalMs)
+{
+    m_refreshTimer->setInterval(std::max(8, intervalMs));
+}
+
+int PlotChart::refreshIntervalMs() const
+{
+    return m_refreshTimer->interval();
 }
 
 void PlotChart::resetView()
@@ -231,6 +250,20 @@ void PlotChart::paintEvent(QPaintEvent *)
                      QString::number(m_yMin, 'f', 2));
     drawHover(painter, plot, dark);
     emit painted(timer.elapsed(), drawn);
+}
+
+void PlotChart::showEvent(QShowEvent *event)
+{
+    // Fixed-rate repaint: follow-mode scrolling and the hover crosshair stay
+    // smooth even when samples arrive slowly (or not at all).
+    m_refreshTimer->start();
+    QWidget::showEvent(event);
+}
+
+void PlotChart::hideEvent(QHideEvent *event)
+{
+    m_refreshTimer->stop();
+    QWidget::hideEvent(event);
 }
 
 void PlotChart::enterEvent(QEnterEvent *event)
@@ -381,8 +414,10 @@ void PlotChart::mouseMoveEvent(QMouseEvent *event)
         if (!m_dragging) {
             setCursor(inside ? Qt::CrossCursor : Qt::ArrowCursor);
         }
-        update();
     }
+    // Repaint on every move: the crosshair and tooltip must follow the mouse
+    // even when no new samples arrive.
+    update();
     if (!m_dragging) {
         return;
     }

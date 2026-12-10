@@ -36,6 +36,10 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     m_seriesSpin = new QSpinBox(this);
     m_seriesSpin->setRange(1, 8);
     m_seriesSpin->setValue(3);
+    m_refreshCombo = new QComboBox(this);
+    m_refreshCombo->addItem(QStringLiteral("60 Hz"), 60);
+    m_refreshCombo->addItem(QStringLiteral("30 Hz"), 30);
+    m_refreshCombo->setToolTip(QStringLiteral("绘图刷新率；与数据到达频率解耦，慢数据也能平滑跟手"));
     m_startButton = new QPushButton(QStringLiteral("合成数据"), this);
     m_startButton->setToolTip(QStringLiteral("生成用于性能测试的合成正弦曲线；真实数据请用上方数据源接入"));
     m_stopButton = new QPushButton(QStringLiteral("停止合成"), this);
@@ -50,6 +54,8 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     row->addWidget(new QLabel(QStringLiteral("曲线"), this));
     row->addWidget(m_seriesSpin);
     row->addWidget(m_rateSpin);
+    row->addWidget(new QLabel(QStringLiteral("刷新"), this));
+    row->addWidget(m_refreshCombo);
     row->addWidget(m_startButton);
     row->addWidget(m_stopButton);
     row->addWidget(clearButton);
@@ -135,6 +141,13 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     connect(m_seriesSpin, qOverload<int>(&QSpinBox::valueChanged), this, [this](int count) {
         m_chart->setSeriesCount(count);
     });
+    connect(m_refreshCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this]() {
+        const int hz = m_refreshCombo->currentData().toInt();
+        m_chart->setRefreshIntervalMs(1000 / std::max(1, hz));
+        if (m_settings != nullptr) {
+            m_settings->setValue(QStringLiteral("plot/refreshHz"), hz);
+        }
+    });
     connect(m_refreshButton, &QPushButton::clicked, this, &PlotPane::refreshSources);
     connect(m_fileButton, &QPushButton::clicked, this, &PlotPane::openFile);
     connect(m_openSerialButton, &QPushButton::clicked, this, &PlotPane::openSerialSource);
@@ -144,6 +157,11 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     if (m_settings != nullptr) {
         m_seriesSpin->setValue(m_settings->intValue(QStringLiteral("plot/series"), 3));
         m_rateSpin->setValue(m_settings->intValue(QStringLiteral("plot/rate"), 60000));
+        const int hz = m_settings->intValue(QStringLiteral("plot/refreshHz"), 60);
+        const int hzIndex = m_refreshCombo->findData(hz);
+        if (hzIndex >= 0) {
+            m_refreshCombo->setCurrentIndex(hzIndex);
+        }
         const int kind = m_settings->intValue(QStringLiteral("plot/parserKind"), 0);
         const int kindIndex = m_parseKindCombo->findData(kind);
         if (kindIndex >= 0) {

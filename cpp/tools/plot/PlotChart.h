@@ -7,6 +7,7 @@
 #include <vector>
 
 class SeriesBuffer;
+class QTimer;
 
 /// A QPainter chart built for large series: it never walks a million points at
 /// paint time; SeriesBuffer folds the visible window into one min/max bucket per
@@ -27,6 +28,8 @@ public:
     void resetView();
     void setXRange(double min, double max);
     void setFollowLatest(bool follow);
+    void setRefreshIntervalMs(int intervalMs);
+    int refreshIntervalMs() const;
 
 signals:
     void painted(qint64 elapsedMs, int bucketsDrawn);
@@ -41,6 +44,8 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 private:
     QRect plotRect() const;
@@ -51,6 +56,7 @@ private:
     QStringList m_names;
     QPointF m_mousePos;
     bool m_mouseInside = false;
+    QTimer *m_refreshTimer = nullptr;
     double m_xMin = 0;
     double m_xMax = 10;
     double m_yMin = -1.5;
