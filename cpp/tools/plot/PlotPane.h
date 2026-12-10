@@ -14,6 +14,7 @@ class PlotPane : public QWidget {
 public:
     explicit PlotPane(QWidget *parent = nullptr);
     void startDemo();
+    void shutdown();
 
 private slots:
     void start();

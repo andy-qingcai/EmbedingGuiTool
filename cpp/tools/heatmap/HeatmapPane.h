@@ -14,6 +14,7 @@ class HeatmapPane : public QWidget {
 public:
     explicit HeatmapPane(QWidget *parent = nullptr);
     void startDemo();
+    void shutdown();
 
 private slots:
     void start();

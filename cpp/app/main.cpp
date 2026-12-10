@@ -1,3 +1,4 @@
+#include "app/BuiltinTools.h"
 #include "core/LogBus.h"
 #include "shell/MainWindow.h"
 
@@ -48,8 +49,10 @@ int main(int argc, char *argv[])
     }
     QDir().mkpath(workspace);
 
-    MainWindow window(workspace);
+    egt::ToolRegistry tools = egt::makeBuiltinTools();
+    MainWindow window(workspace, tools);
     window.show();
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &window, &MainWindow::shutdown);
     if (parser.isSet(demoOption)) {
         window.startDemo();
     }

@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QString>
+#include <QMetaType>
 
 namespace egt {
 
@@ -71,7 +72,7 @@ class IRawSource {
 public:
     virtual ~IRawSource() = default;
 
-    virtual QList<SourceSessionInfo> sessions() const = 0;
+    virtual QList<SourceSessionInfo> sourceSessions() const = 0;
     virtual QString openSession(const SourceOpenRequest &request, QString *error) = 0;
     virtual void closeSession(const QString &sessionId) = 0;
     virtual qint64 send(const QString &sessionId, const QByteArray &bytes, QString *error) = 0;
@@ -87,3 +88,5 @@ public:
 };
 
 } // namespace egt
+
+Q_DECLARE_METATYPE(egt::RawChunk)

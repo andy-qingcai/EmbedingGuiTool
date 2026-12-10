@@ -13,8 +13,6 @@ add_library(egt_core STATIC
     core/RingBuffer.cpp
     core/SeriesBuffer.cpp
     core/LogBus.cpp
-    tools/serial/SerialWorker.cpp
-    tools/serial/SerialSession.cpp
 )
 target_include_directories(egt_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(egt_core PUBLIC Qt6::Core Qt6::SerialPort)
@@ -25,15 +23,31 @@ add_library(egt_platform INTERFACE)
 target_include_directories(egt_platform INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(egt_platform INTERFACE egt_core Qt6::Widgets Qt6::Network)
 
+# Serial tool: domain/application/infrastructure are QtCore+SerialPort;
+# the presentation layer is compiled into egt_ui until the shell is split.
+add_library(egt_tool_serial STATIC
+    tools/serial/domain/SerialConfig.cpp
+    tools/serial/domain/Framing.cpp
+    tools/serial/application/SerialApi.cpp
+    tools/serial/application/SerialService.cpp
+    tools/serial/infrastructure/SerialWorker.cpp
+)
+target_link_libraries(egt_tool_serial PUBLIC egt_platform Qt6::SerialPort)
+
 add_library(egt_ui STATIC
     shell/MainWindow.cpp
-    tools/serial/SerialPane.cpp
+    app/BuiltinTools.cpp
+    tools/serial/presentation/SerialPane.cpp
+    tools/serial/presentation/SerialSessionView.cpp
+    tools/serial/module.cpp
     tools/plot/PlotChart.cpp
     tools/plot/PlotPane.cpp
+    tools/plot/module.cpp
     tools/heatmap/HeatmapWidget.cpp
     tools/heatmap/HeatmapPane.cpp
+    tools/heatmap/module.cpp
 )
-target_link_libraries(egt_ui PUBLIC egt_core Qt6::Widgets)
+target_link_libraries(egt_ui PUBLIC egt_core egt_tool_serial Qt6::Widgets)
 
 add_subdirectory(tools)
 
@@ -52,5 +66,10 @@ add_executable(tst_plot tests/tst_plot.cpp)
 target_link_libraries(tst_plot PRIVATE egt_ui Qt6::Test)
 add_test(NAME tst_plot COMMAND tst_plot)
 set_tests_properties(tst_plot PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(tst_serial tests/tst_serial.cpp)
+target_link_libraries(tst_serial PRIVATE egt_tool_serial Qt6::Test)
+add_test(NAME tst_serial COMMAND tst_serial)
+set_tests_properties(tst_serial PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 install(TARGETS egt_cpp RUNTIME DESTINATION .)

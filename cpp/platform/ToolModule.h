@@ -52,6 +52,9 @@ public:
     /// Called during shutdown. Stop workers, close sessions the tool opened and
     /// unsubscribe listeners; must be safe to call twice.
     virtual void deactivate() = 0;
+
+    /// Start the tool's synthetic demo, if it has one. Must not open hardware.
+    virtual void startDemo() {}
 };
 
 using ToolModulePtr = std::unique_ptr<IToolModule>;

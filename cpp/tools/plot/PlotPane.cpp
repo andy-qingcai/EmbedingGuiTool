@@ -15,6 +15,11 @@
 #include <cmath>
 #include <vector>
 
+void PlotPane::shutdown()
+{
+    stop();
+}
+
 void PlotPane::startDemo()
 {
     start();

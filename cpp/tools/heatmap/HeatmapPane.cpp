@@ -13,6 +13,11 @@
 #include <algorithm>
 #include <cmath>
 
+void HeatmapPane::shutdown()
+{
+    stop();
+}
+
 void HeatmapPane::startDemo()
 {
     start();

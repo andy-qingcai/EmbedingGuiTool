@@ -1,0 +1,58 @@
+#pragma once
+
+#include "tools/serial/application/SerialApi.h"
+
+#include <QWidget>
+
+#include <functional>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
+
+namespace egt::serial {
+
+/// One visible session column: framing/hex controls, bounded RX/TX view,
+/// per-session send box and counters. It never talks to a port; every action
+/// is forwarded to the injected facade through callbacks.
+class SerialSessionView : public QWidget {
+public:
+    using FramingCallback = std::function<void(FramingMode)>;
+    using SendCallback = std::function<void(const QByteArray &)>;
+    using CloseCallback = std::function<void()>;
+
+    SerialSessionView(QString sessionId, SerialConfig config, FramingCallback onFraming,
+                      SendCallback onSend, CloseCallback onClose, QWidget *parent = nullptr);
+
+    QString sessionId() const { return m_sessionId; }
+    void appendRecords(const QList<StreamRecord> &records);
+    void appendNotice(const QString &text);
+    void applySnapshot(const SessionSnapshot &snapshot);
+
+private:
+    void appendPlainText(const QString &text);
+    void appendHexRecord(const StreamRecord &record);
+    void sendCurrent();
+
+    QString m_sessionId;
+    SerialConfig m_config;
+    FramingCallback m_onFraming;
+    SendCallback m_onSend;
+    CloseCallback m_onClose;
+
+    QComboBox *m_framingCombo = nullptr;
+    QComboBox *m_modeCombo = nullptr;
+    QCheckBox *m_enterCheck = nullptr;
+    QPushButton *m_sendButton = nullptr;
+    QPushButton *m_closeButton = nullptr;
+    QLineEdit *m_sendEdit = nullptr;
+    QPlainTextEdit *m_view = nullptr;
+    QLabel *m_header = nullptr;
+    QLabel *m_stats = nullptr;
+    bool m_hex = false;
+};
+
+} // namespace egt::serial
