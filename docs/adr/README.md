@@ -21,3 +21,4 @@
 | [0015](0015-editor-columns-and-multi-connection-socket.md) | 每个 `SPLIT` 面板一列；网络调试每个连接一个独立服务 | 串口/网络连接真正同时可见 |
 | [0016](0016-autotest-json-plans-worker-reports.md) | 产测自动化：JSON 计划、一条 worker、报告自动落盘 | 指令用数据扩展，结论自动留证据 |
 | [0017](0017-autotest-variables-control-flow-visual-editor.md) | 产测变量、条件/循环与可视化编辑器 | 读-判-写可表达，流程可点出来 |
+| [0018](0018-cpp-qt6-static-modules-and-plot-history.md) | C++/Qt6：静态模块、源 ADT、多分辨率绘图历史 | 旧数据降分辨率不丢区间，工具并行迁移 |
