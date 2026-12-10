@@ -483,7 +483,7 @@ QByteArray SerialWorker::makeSensorLine()
         ++m_simCounter;
         return {};
     }
-    const double t = static_cast<double>(m_simCounter) * 0.2;
+    const double t = static_cast<double>(m_simCounter) * (kSimTickMs / 1000.0);
     ++m_simCounter;
     return QStringLiteral("t=%1 temp=%2 hum=%3\n")
         .arg(t, 0, 'f', 1)
