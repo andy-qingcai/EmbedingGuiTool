@@ -35,6 +35,9 @@ void PlotFileWorker::load(const QString &path)
     }
     QByteArray buffer;
     QMap<int, QList<Sample>> series;
+    QMap<QString, int> seriesByName;
+    int nextSeries = 0;
+    double rowIndex = 0;
     quint64 lines = 0;
     quint64 points = 0;
     int lineBudget = kMaxLines;
@@ -52,6 +55,30 @@ void PlotFileWorker::load(const QString &path)
             --lineBudget;
             const CaptureLine capture = splitCapturePrefix(line);
             if (capture.isCapture && !capture.received) {
+                continue;
+            }
+            const QMap<QString, double> pairs = parseKeyValues(capture.text);
+            if (!pairs.isEmpty()) {
+                const double x = pairs.value(QStringLiteral("t"),
+                                             pairs.value(QStringLiteral("time"),
+                                                         pairs.value(QStringLiteral("x"),
+                                                                     rowIndex)));
+                for (auto pair = pairs.cbegin(); pair != pairs.cend(); ++pair) {
+                    if (pair.key() == QStringLiteral("t") || pair.key() == QStringLiteral("time")
+                        || pair.key() == QStringLiteral("x")) {
+                        continue;
+                    }
+                    int index = seriesByName.value(pair.key(), -1);
+                    if (index < 0 && nextSeries < 8) {
+                        index = nextSeries++;
+                        seriesByName.insert(pair.key(), index);
+                    }
+                    if (index >= 0) {
+                        series[index].append(Sample{x, pair.value()});
+                        ++points;
+                    }
+                }
+                ++rowIndex;
                 continue;
             }
             const QList<double> columns = parseNumberColumns(capture.text);

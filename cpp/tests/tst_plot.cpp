@@ -16,6 +16,7 @@ private slots:
     void resetViewShowsEveryRetainedRegion();
     void numberColumnsParseRows();
     void capturePrefixStripsDirections();
+    void keyValuePairsParse();
 };
 
 namespace {
@@ -100,6 +101,15 @@ void TestPlot::capturePrefixStripsDirections()
     line = egt::plot::splitCapturePrefix(QByteArrayLiteral("plain 1 2"));
     QVERIFY(!line.isCapture);
     QVERIFY(line.received);
+}
+
+void TestPlot::keyValuePairsParse()
+{
+    const auto pairs = egt::plot::parseKeyValues(QByteArrayLiteral("t=4.0 temp=21.9 hum=53.5"));
+    QCOMPARE(pairs.value(QStringLiteral("t")), 4.0);
+    QCOMPARE(pairs.value(QStringLiteral("temp")), 21.9);
+    QCOMPARE(pairs.size(), 3);
+    QVERIFY(egt::plot::parseKeyValues(QByteArrayLiteral("1,2,3")).isEmpty());
 }
 
 QTEST_MAIN(TestPlot)

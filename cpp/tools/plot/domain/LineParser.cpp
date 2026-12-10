@@ -25,6 +25,24 @@ CaptureLine splitCapturePrefix(const QByteArray &line)
     return result;
 }
 
+QMap<QString, double> parseKeyValues(const QByteArray &line)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("([A-Za-z_][A-Za-z0-9_.-]*)\\s*[=:]\\s*"
+                       "([-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?)"));
+    QMap<QString, double> values;
+    auto it = pattern.globalMatch(QString::fromUtf8(line));
+    while (it.hasNext()) {
+        const auto match = it.next();
+        bool ok = false;
+        const double value = match.captured(2).toDouble(&ok);
+        if (ok && std::isfinite(value)) {
+            values.insert(match.captured(1), value);
+        }
+    }
+    return values;
+}
+
 QList<double> parseNumberColumns(const QByteArray &line)
 {
     static const QRegularExpression pattern(

@@ -4,6 +4,7 @@
 #include "tools/plot/domain/Sample.h"
 
 #include <QByteArray>
+#include <QMap>
 #include <QMutex>
 #include <QObject>
 #include <QQueue>
@@ -47,6 +48,9 @@ private:
     quint64 m_chunks = 0;
     quint64 m_points = 0;
     QByteArray m_textBuffer;
+    QMap<QString, int> m_seriesByName;
+    int m_nextSeries = 0;
+    double m_rowIndex = 0;
     QTimer *m_timer = nullptr;
     bool m_attached = false;
 };

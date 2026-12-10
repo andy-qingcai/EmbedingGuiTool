@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QMap>
 #include <QList>
 
 namespace egt::plot {
@@ -19,5 +20,8 @@ struct CaptureLine {
 /// Strip the `[YYYY-mm-dd HH:MM:SS.mmm] RX|TX|SYS ` prefix written by the
 /// serial capture log. Non-capture lines pass through unchanged.
 CaptureLine splitCapturePrefix(const QByteArray &line);
+
+/// All `name=value` / `name:value` finite pairs of a line, in appearance order.
+QMap<QString, double> parseKeyValues(const QByteArray &line);
 
 } // namespace egt::plot
