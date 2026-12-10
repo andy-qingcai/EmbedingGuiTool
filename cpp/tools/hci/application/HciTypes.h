@@ -17,17 +17,23 @@ inline constexpr int kMaxRows = 5000;
 inline constexpr int kMaxFilterText = 200;
 /// Largest log the tool reads (64 MiB; a bug-report log is a few MB at most).
 inline constexpr qint64 kDefaultMaxFileBytes = 64LL << 20;
+/// Folder imports may contain many files; this bounds their combined bytes.
+inline constexpr qint64 kDefaultMaxFolderBytes = 512LL << 20;
 /// A detail view shows at most this many payload bytes; a corrupt record can be 1 MiB.
 inline constexpr int kDetailHexBytes = 1 << 16;
 
+enum class HciSearchMode { Substring, Regex, Hex, Address };
+
 /// Which records the user wants to see. An empty member means "no
 /// restriction"; members are OR-ed inside one set and AND-ed between them.
-/// `text` is matched case-insensitively against the decoded summary (which
-/// carries packet names, opcodes and addresses).
+/// `text` is matched according to `searchMode`: case-insensitive summary /
+/// address / opcode substring, a regular expression, raw packet hex, or a
+/// Bluetooth address substring.
 struct HciFilter {
     QSet<QString> kinds;
     QSet<QString> directions;
     QString text;
+    HciSearchMode searchMode = HciSearchMode::Substring;
 
     bool isEmpty() const { return kinds.isEmpty() && directions.isEmpty() && text.isEmpty(); }
 };
@@ -35,7 +41,7 @@ struct HciFilter {
 inline bool operator==(const HciFilter &left, const HciFilter &right)
 {
     return left.kinds == right.kinds && left.directions == right.directions
-        && left.text == right.text;
+        && left.text == right.text && left.searchMode == right.searchMode;
 }
 
 inline bool operator!=(const HciFilter &left, const HciFilter &right)
@@ -64,6 +70,8 @@ struct HciRow {
     QString kind;
     int length = 0;
     QString summary;
+    /// Source file for a folder import (empty for a single-file load).
+    QString file;
 };
 
 inline bool operator==(const HciRow &left, const HciRow &right)
@@ -71,7 +79,7 @@ inline bool operator==(const HciRow &left, const HciRow &right)
     return left.index == right.index && left.timestampUs == right.timestampUs
         && left.unixTimestampUs == right.unixTimestampUs && left.direction == right.direction
         && left.kind == right.kind && left.length == right.length
-        && left.summary == right.summary;
+        && left.summary == right.summary && left.file == right.file;
 }
 
 inline bool operator!=(const HciRow &left, const HciRow &right)
@@ -83,6 +91,8 @@ struct HciDetail {
     HciRow row;
     QVector<QPair<QString, QString>> fields;
     QString hex;
+    /// Raw H4 payload, used by the packet-segment breakdown.
+    QByteArray payload;
 };
 
 struct HciSnapshot {

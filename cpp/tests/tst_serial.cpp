@@ -58,6 +58,7 @@ private slots:
     void rawSourcePublishesChunksAndSessions();
     void serviceRejectsBusyEndpoint();
     void captureFilesAreWritten();
+    void captureCanBeToggledWhileOpen();
     void lineFramingReachesListeners();
 };
 
@@ -293,6 +294,36 @@ void TestSerial::lineFramingReachesListeners()
     QVERIFY(records.first().kind == RecordKind::Line);
     QVERIFY(records.first().data.endsWith('\n'));
     service.unsubscribe(&collector);
+    service.closeSession(id);
+    QVERIFY(waitFor([&service, &id]() { return !service.session(id).has_value(); }));
+    service.shutdown();
+}
+
+void TestSerial::captureCanBeToggledWhileOpen()
+{
+    QTemporaryDir dir;
+    SerialService service(dir.path());
+    SerialConfig config;
+    config.endpoint = QStringLiteral("sim://binary");
+    QString error;
+    const QString id = service.openSession(config, false, &error);
+    QVERIFY2(!id.isEmpty(), qPrintable(error));
+    QVERIFY(waitFor([&service, &id]() {
+        const auto snapshot = service.session(id);
+        return snapshot.has_value() && snapshot->state == SessionState::Open;
+    }));
+    QVERIFY(waitFor([&service, &id]() { return service.session(id)->rxBytes > 0; }));
+    service.setCapture(id, true);
+    QVERIFY(waitFor([&service, &id]() {
+        const auto snapshot = service.session(id);
+        return snapshot.has_value() && snapshot->capturing
+            && !snapshot->capturePath.isEmpty();
+    }));
+    service.setCapture(id, false);
+    QVERIFY(waitFor([&service, &id]() {
+        const auto snapshot = service.session(id);
+        return snapshot.has_value() && !snapshot->capturing;
+    }));
     service.closeSession(id);
     QVERIFY(waitFor([&service, &id]() { return !service.session(id).has_value(); }));
     service.shutdown();

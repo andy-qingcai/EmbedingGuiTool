@@ -3,6 +3,7 @@
 #include "tools/hci/application/HciMessages.h"
 
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 
 #include <algorithm>
@@ -29,6 +30,36 @@ HciFileSize FileSource::size(const QString &path)
     result.ok = true;
     result.size = size;
     return result;
+}
+
+QStringList FileSource::listFiles(const QString &directory, QString *error)
+{
+    const QFileInfo info(directory);
+    if (!info.exists()) {
+        if (error != nullptr) {
+            *error = messages::fileNotFound(directory);
+        }
+        return {};
+    }
+    if (!info.isDir()) {
+        if (error != nullptr) {
+            *error = messages::notADirectory(directory);
+        }
+        return {};
+    }
+    QStringList paths;
+    const QDir dir(directory);
+    const QStringList filters = {QStringLiteral("*.log"), QStringLiteral("*.btsnoop"),
+                                 QStringLiteral("*.cfa"), QStringLiteral("*.bin")};
+    const QFileInfoList entries = dir.entryInfoList(filters, QDir::Files | QDir::Readable,
+                                                    QDir::Name);
+    for (const QFileInfo &entry : entries) {
+        paths.append(entry.absoluteFilePath());
+    }
+    if (paths.isEmpty() && error != nullptr) {
+        *error = messages::folderEmpty(directory);
+    }
+    return paths;
 }
 
 HciFileRead FileSource::read(const QString &path, qint64 maxBytes)

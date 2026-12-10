@@ -31,6 +31,7 @@ public slots:
     void stop();
     void write(const QByteArray &payload);
     void setFraming(egt::serial::FramingMode mode);
+    void setCapture(bool enabled);
 
 signals:
     void opened(bool ok, const QString &message);
@@ -65,6 +66,7 @@ private:
     QByteArray makeMatrixFrame();
 
     QString m_sessionId;
+    QString m_workspace;
     SerialConfig m_config;
     FramingMode m_framing = FramingMode::Chunk;
     std::unique_ptr<Framer> m_framer;

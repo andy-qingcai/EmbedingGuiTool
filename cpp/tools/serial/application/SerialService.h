@@ -39,6 +39,7 @@ public:
     QList<SessionSnapshot> sessions() const override;
     std::optional<SessionSnapshot> session(const QString &sessionId) const override;
     void setFraming(const QString &sessionId, FramingMode mode) override;
+    void setCapture(const QString &sessionId, bool enabled) override;
     void subscribe(SerialListener *listener) override;
     void unsubscribe(SerialListener *listener) override;
     void shutdown() override;

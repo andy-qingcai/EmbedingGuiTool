@@ -33,7 +33,9 @@ SerialSessionPane::SerialSessionPane(SerialService *service, const SessionSnapsh
                 m_view->appendNotice(error);
             }
         },
-        [this]() { m_service->closeSession(m_sessionId); }, this);
+        [this]() { m_service->closeSession(m_sessionId); },
+        [this](bool enabled) { m_service->setCapture(m_sessionId, enabled); },
+        settings, this);
     m_view->applySnapshot(snapshot);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);

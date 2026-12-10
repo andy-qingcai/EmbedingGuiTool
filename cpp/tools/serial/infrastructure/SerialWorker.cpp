@@ -198,6 +198,7 @@ void SerialWorker::start(const SerialConfig &config, bool capture, const QString
         stop();
     }
     m_config = config;
+    m_workspace = workspace;
     m_capturing = capture;
     m_rx = m_tx = m_droppedRecords = 0;
     m_chunkSeq = 0;
@@ -329,6 +330,27 @@ void SerialWorker::setFraming(FramingMode mode)
     flushRecords();
     m_framing = mode;
     m_framer = createFramer(mode);
+}
+
+void SerialWorker::setCapture(bool enabled)
+{
+    if (!m_running || enabled == m_capturing) {
+        return;
+    }
+    if (enabled) {
+        m_capturing = true;
+        if (!openCapture(m_workspace)) {
+            m_capturing = false;
+            m_capturePath.clear();
+            emit capturePathChanged(QString());
+            emit failure(QStringLiteral("开启落盘失败：无法创建文件"));
+        }
+    } else {
+        m_capturing = false;
+        closeCapture();
+        m_capturePath.clear();
+        emit capturePathChanged(QString());
+    }
 }
 
 void SerialWorker::appendIncoming(const QByteArray &bytes, qint64 timestampNs)

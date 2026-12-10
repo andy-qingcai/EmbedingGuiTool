@@ -33,6 +33,8 @@ public:
     /// Read and parse `path` (asynchronously; `loading` says when done).
     /// Returns false with `error` for an empty path or after shutdown.
     virtual bool load(const QString &path, QString *error) = 0;
+    /// Read every file in `directory` and merge them into one log.
+    virtual bool loadFolder(const QString &directory, QString *error) = 0;
 
     /// Restrict the rows the next snapshots carry (asynchronously). Returns
     /// false with `error` for an unknown kind/direction or a text too long;

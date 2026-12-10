@@ -56,6 +56,13 @@ void TestShell::modulesBecomePanesAndSettingsAreInjected()
     auto *splitDock = window.findChild<QDockWidget *>(QStringLiteral("fake.split"));
     QVERIFY(splitDock != nullptr);
     QVERIFY(window.tabifiedDockWidgets(splitDock).isEmpty());
+    window.embedCurrentPane(Qt::RightDockWidgetArea);
+    QCOMPARE(window.dockWidgetArea(splitDock), Qt::RightDockWidgetArea);
+    window.showTool(0);
+    window.toggleMaximizeCurrentPane();
+    QVERIFY(!splitDock->isVisible());
+    window.toggleMaximizeCurrentPane();
+    QVERIFY(splitDock->isVisible());
     window.removePane(QStringLiteral("fake.split"));
     QCoreApplication::processEvents();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

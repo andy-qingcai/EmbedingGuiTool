@@ -24,6 +24,7 @@ public:
     HciService &operator=(const HciService &) = delete;
 
     bool load(const QString &path, QString *error) override;
+    bool loadFolder(const QString &directory, QString *error) override;
     bool setFilter(const HciFilter &filter, QString *error) override;
     HciSnapshotPtr snapshot() const override;
     HciRecordResult record(int index) const override;

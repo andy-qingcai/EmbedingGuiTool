@@ -49,6 +49,8 @@ public:
     const QVector<HciRow> &shownRows() const { return m_shownRows; }
     QString messageText() const;
     QString detailText() const;
+    /// Write the currently shown rows as UTF-8-BOM CSV. Returns false + error.
+    bool exportCsv(const QString &path, QString *error) const;
 
     QPushButton *openButton() const { return m_openButton; }
     QLabel *sourceLabel() const { return m_sourceLabel; }
@@ -60,6 +62,9 @@ public:
     QComboBox *directionCombo() const { return m_directionCombo; }
     QLineEdit *searchEdit() const { return m_searchEdit; }
     QPushButton *clearFilterButton() const { return m_clearFilterButton; }
+    QPushButton *openFolderButton() const { return m_openFolderButton; }
+    QPushButton *exportButton() const { return m_exportButton; }
+    QComboBox *searchModeCombo() const { return m_searchModeCombo; }
     QCheckBox *kindBox(const QString &kind) const { return m_kindBoxes.value(kind); }
 
 private slots:
@@ -69,6 +74,9 @@ private slots:
     void onSearchTimeout();
     void onClearFilterClicked();
     void onSelectionChanged();
+    void onOpenFolderClicked();
+    void onExportClicked();
+    void onRowDoubleClicked(int row, int column);
 
 private:
     void buildUi();
@@ -78,6 +86,7 @@ private:
     void syncMessage(const HciSnapshot &snapshot);
     void showMessage(const QString &text, const QString &color);
     void showSelected();
+    void showDetailDialog(const HciDetail &detail);
 
     HciApi *m_api = nullptr;
     int m_maxRows = kMaxRows;
@@ -87,6 +96,8 @@ private:
     bool m_updatingTable = false;
 
     QPushButton *m_openButton = nullptr;
+    QPushButton *m_openFolderButton = nullptr;
+    QPushButton *m_exportButton = nullptr;
     QLabel *m_sourceLabel = nullptr;
     QLabel *m_formatLabel = nullptr;
     QLabel *m_statsLabel = nullptr;
@@ -95,6 +106,7 @@ private:
     QHash<QString, QCheckBox *> m_kindBoxes;
     QComboBox *m_directionCombo = nullptr;
     QLineEdit *m_searchEdit = nullptr;
+    QComboBox *m_searchModeCombo = nullptr;
     QPushButton *m_clearFilterButton = nullptr;
     QTableWidget *m_table = nullptr;
     QPlainTextEdit *m_detailView = nullptr;

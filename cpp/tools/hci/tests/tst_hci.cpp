@@ -291,6 +291,19 @@ public:
         return result;
     }
 
+    QStringList listFiles(const QString &directory, QString *error) override
+    {
+        Q_UNUSED(error);
+        QStringList paths;
+        for (auto it = files.cbegin(); it != files.cend(); ++it) {
+            if (it.key().startsWith(directory)) {
+                paths.append(it.key());
+            }
+        }
+        paths.sort();
+        return paths;
+    }
+
     HciFileRead read(const QString &path, qint64 maxBytes) override
     {
         readCalls.append(qMakePair(path, maxBytes));
@@ -483,6 +496,25 @@ public:
             return false;
         }
         loads.append(trimmed);
+        return true;
+    }
+
+    bool loadFolder(const QString &directory, QString *error) override
+    {
+        requests.append(QStringLiteral("loadFolder"));
+        if (shutdownCalls > 0) {
+            if (error != nullptr) {
+                *error = messages::serviceClosed();
+            }
+            return false;
+        }
+        if (!loadError.isEmpty()) {
+            if (error != nullptr) {
+                *error = loadError;
+            }
+            return false;
+        }
+        loads.append(directory);
         return true;
     }
 
@@ -710,6 +742,8 @@ private slots:
     void serviceTextFilter();
     void serviceFilterBeforeLoad();
     void serviceInvalidFilters();
+    void serviceRegexAndHexFilters();
+    void serviceFolderLoadMergesFiles();
     void serviceDetail();
     void serviceDetailOutOfRange();
     void serviceHugeHexCapped();
@@ -727,6 +761,7 @@ private slots:
     void paneDetail();
     void paneFilters();
     void paneSearchDebounce();
+    void paneExportsCsv();
     void paneClearFilter();
     void paneFilterErrors();
     void paneProgressKeepsRows();
@@ -1344,6 +1379,7 @@ void TestHci::servicePortThrowIsContained()
             throw std::runtime_error("port exploded");
         }
         HciFileRead read(const QString &, qint64) override { return {}; }
+        QStringList listFiles(const QString &, QString *) override { return {}; }
     };
     HciService service(std::make_shared<ThrowingPort>());
     QString error;
@@ -1716,6 +1752,54 @@ void TestHci::serviceEmptyPathRefused()
 
 // ---- presentation -----------------------------------------------------------------
 
+void TestHci::serviceRegexAndHexFilters()
+{
+    auto port = std::make_shared<FakeFilePort>();
+    const QString path = QStringLiteral("log.btsnoop");
+    port->files.insert(path, logThree());
+    HciService service(port);
+    QString error;
+    QVERIFY(service.load(path, &error));
+    QVERIFY(waitUntil([&]() { return service.snapshot()->state == HciState::Ready; }));
+    HciFilter regex;
+    regex.searchMode = HciSearchMode::Regex;
+    regex.text = QStringLiteral("Command Complete");
+    QVERIFY(service.setFilter(regex, &error));
+    QVERIFY(waitUntil([&]() { return service.snapshot()->matches == 1; }));
+    QCOMPARE(service.snapshot()->rows.first().kind, QStringLiteral("event"));
+
+    HciFilter hex;
+    hex.searchMode = HciSearchMode::Hex;
+    hex.text = QStringLiteral("1b 01");
+    QVERIFY(service.setFilter(hex, &error));
+    QVERIFY(waitUntil([&]() {
+        const auto snapshot = service.snapshot();
+        return !snapshot->rows.isEmpty()
+            && snapshot->rows.first().kind == QStringLiteral("acl");
+    }));
+    service.shutdown();
+}
+
+void TestHci::serviceFolderLoadMergesFiles()
+{
+    auto port = std::make_shared<FakeFilePort>();
+    port->files.insert(QStringLiteral("/logs/a.log"),
+                       btsnoop({record(command(0x0C03), true)}));
+    port->files.insert(QStringLiteral("/logs/b.log"),
+                       btsnoop({record(hciEvent(0x0E, commandComplete(0x0C03)))}));
+    HciService service(port);
+    QString error;
+    QVERIFY(service.loadFolder(QStringLiteral("/logs"), &error));
+    QVERIFY(waitUntil([&]() { return service.snapshot()->state == HciState::Ready; }));
+    const HciSnapshotPtr snapshot = service.snapshot();
+    QCOMPARE(snapshot->total, 2);
+    QCOMPARE(snapshot->rows.size(), 2);
+    QCOMPARE(snapshot->rows.at(0).file, QStringLiteral("a.log"));
+    QCOMPARE(snapshot->rows.at(1).file, QStringLiteral("b.log"));
+    QCOMPARE(snapshot->path, QStringLiteral("/logs"));
+    service.shutdown();
+}
+
 void TestHci::paneConstructionAndEmptyState()
 {
     PaneHarness harness;
@@ -1819,7 +1903,7 @@ void TestHci::paneTableRows()
     QCOMPARE(table->item(0, 3)->text(), QStringLiteral("命令"));
     QCOMPARE(table->item(2, 3)->text(), QStringLiteral("ACL"));
     QCOMPARE(table->item(0, 4)->text(), QStringLiteral("4"));
-    QCOMPARE(table->item(1, 5)->text(), rows.at(1).summary);
+    QCOMPARE(table->item(1, 6)->text(), rows.at(1).summary);
     QVERIFY(table->item(0, 1)->text().contains(formatTimeUs(kUnixTsUs)));
 }
 
@@ -1936,6 +2020,27 @@ void TestHci::paneFilters()
     harness.pane->directionCombo()->setCurrentIndex(1);
     QCOMPARE(harness.api.filters.last().directions, QSet<QString>{QStringLiteral("sent")});
     QCOMPARE(harness.pane->table()->rowCount(), 1);
+}
+
+void TestHci::paneExportsCsv()
+{
+    PaneHarness harness;
+    HciRow row = makeRow(3, QStringLiteral("acl"), QStringLiteral("received"),
+                         QStringLiteral("handle 0x0040 · L2CAP CID 0x0004"));
+    row.file = QStringLiteral("btsnoop_1.log");
+    harness.api.seedRows({row});
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("export.csv"));
+    QString error;
+    QVERIFY(harness.pane->exportCsv(path, &error));
+    QVERIFY(error.isEmpty());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray data = file.readAll();
+    QVERIFY(data.startsWith("\xEF\xBB\xBF"));
+    QVERIFY(data.contains("btsnoop_1.log"));
+    QVERIFY(data.contains("handle 0x0040"));
+    QVERIFY(QString::fromUtf8(data).contains(QStringLiteral("文件")));
 }
 
 void TestHci::paneSearchDebounce()

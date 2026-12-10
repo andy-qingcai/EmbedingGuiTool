@@ -134,6 +134,63 @@ std::optional<BtsnoopRecord> BtsnoopLog::record(int index) const
     return record;
 }
 
+QString BtsnoopLog::sourceFile(int index) const
+{
+    if (index < 0 || index >= m_files.size()) {
+        return {};
+    }
+    return m_files.at(index);
+}
+
+void BtsnoopLog::appendLog(const BtsnoopLog &other, const QString &fileName)
+{
+    if (size() == 0) {
+        m_header = other.m_header;
+    }
+    for (int index = 0; index < other.size(); ++index) {
+        const auto record = other.record(index);
+        if (!record.has_value()) {
+            continue;
+        }
+        const qint64 offset = m_data.size();
+        m_data.append(record->payload);
+        m_offsets.append(static_cast<qint32>(offset));
+        m_lengths.append(record->includedLength);
+        m_originals.append(record->originalLength);
+        m_flags.append(record->flags);
+        m_drops.append(record->cumulativeDrops);
+        m_timestamps.append(record->timestampUs);
+        m_files.append(fileName);
+    }
+    const BtsnoopStats &stats = other.stats();
+    m_stats.total += stats.total;
+    m_stats.commands += stats.commands;
+    m_stats.events += stats.events;
+    m_stats.acl += stats.acl;
+    m_stats.sco += stats.sco;
+    m_stats.iso += stats.iso;
+    m_stats.unknown += stats.unknown;
+    m_stats.drops = std::max(m_stats.drops, stats.drops);
+    if (stats.firstTimestampUs.has_value()) {
+        if (!m_stats.firstTimestampUs.has_value()
+            || *stats.firstTimestampUs < *m_stats.firstTimestampUs) {
+            m_stats.firstTimestampUs = stats.firstTimestampUs;
+        }
+    }
+    if (stats.lastTimestampUs.has_value()) {
+        if (!m_stats.lastTimestampUs.has_value()
+            || *stats.lastTimestampUs > *m_stats.lastTimestampUs) {
+            m_stats.lastTimestampUs = stats.lastTimestampUs;
+        }
+    }
+    if (!other.error().isEmpty()) {
+        if (!m_error.isEmpty()) {
+            m_error += QStringLiteral("；");
+        }
+        m_error += fileName + QStringLiteral(": ") + other.error();
+    }
+}
+
 std::optional<quint8> BtsnoopLog::packetType(int index) const
 {
     if (index < 0 || index >= size()) {

@@ -58,7 +58,7 @@ SerialPane::SerialPane(SerialService *service, Settings *settings, const QString
                                     QStringLiteral("ascii")}) {
         m_encodingCombo->addItem(encoding);
     }
-    m_captureCheck = new QCheckBox(QStringLiteral("落盘"), this);
+    m_captureCheck = new QCheckBox(QStringLiteral("新会话落盘"), this);
     m_captureCheck->setChecked(true);
     m_captureCheck->setToolTip(QStringLiteral("把原始字节与收发日志写入 sessions/serial_<时间戳>/"));
     m_openButton = new QPushButton(QStringLiteral("新建会话"), this);

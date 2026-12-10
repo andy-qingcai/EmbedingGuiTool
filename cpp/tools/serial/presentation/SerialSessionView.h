@@ -12,6 +12,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class Settings;
 
 namespace egt::serial {
 
@@ -23,10 +24,11 @@ public:
     using FramingCallback = std::function<void(FramingMode)>;
     using SendCallback = std::function<void(const QByteArray &)>;
     using CloseCallback = std::function<void()>;
+    using CaptureCallback = std::function<void(bool)>;
 
     SerialSessionView(QString sessionId, SerialConfig config, FramingMode initialFraming,
                       FramingCallback onFraming, SendCallback onSend, CloseCallback onClose,
-                      QWidget *parent = nullptr);
+                      CaptureCallback onCapture, Settings *settings, QWidget *parent = nullptr);
 
     QString sessionId() const { return m_sessionId; }
     void appendRecords(const QList<StreamRecord> &records);
@@ -37,15 +39,30 @@ private:
     void appendPlainText(const QString &text);
     void appendHexRecord(const StreamRecord &record);
     void sendCurrent();
+    void sendPayload(const QString &text, bool hex);
+    void sendQuickCommand();
+    void saveQuickCommand();
+    void deleteQuickCommand();
+    void loadQuickCommands();
+    void persistQuickCommands();
+    void updateQuickButtons();
 
     QString m_sessionId;
     SerialConfig m_config;
     FramingCallback m_onFraming;
     SendCallback m_onSend;
     CloseCallback m_onClose;
+    CaptureCallback m_onCapture;
+    Settings *m_settings = nullptr;
 
     QComboBox *m_framingCombo = nullptr;
     QComboBox *m_modeCombo = nullptr;
+    QComboBox *m_sendModeCombo = nullptr;
+    QComboBox *m_quickCombo = nullptr;
+    QCheckBox *m_captureCheck = nullptr;
+    QPushButton *m_quickSendButton = nullptr;
+    QPushButton *m_saveCommandButton = nullptr;
+    QPushButton *m_deleteCommandButton = nullptr;
     QCheckBox *m_enterCheck = nullptr;
     QPushButton *m_sendButton = nullptr;
     QPushButton *m_closeButton = nullptr;

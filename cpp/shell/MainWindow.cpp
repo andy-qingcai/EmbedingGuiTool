@@ -208,6 +208,19 @@ void MainWindow::buildMenus()
         logAction->setChecked(visible);
     });
     m_viewMenu->addSeparator();
+    auto *embedMenu = m_viewMenu->addMenu(QStringLiteral("嵌入当前工具"));
+    const QList<QPair<QString, Qt::DockWidgetArea>> embedAreas = {
+        {QStringLiteral("上方"), Qt::TopDockWidgetArea},
+        {QStringLiteral("下方"), Qt::BottomDockWidgetArea},
+        {QStringLiteral("左侧"), Qt::LeftDockWidgetArea},
+        {QStringLiteral("右侧"), Qt::RightDockWidgetArea},
+    };
+    for (const auto &[label, area] : embedAreas) {
+        QAction *action = embedMenu->addAction(label);
+        connect(action, &QAction::triggered, this, [this, area]() { embedCurrentPane(area); });
+    }
+    QAction *maximizeAction = m_viewMenu->addAction(QStringLiteral("最大化/还原当前工具"));
+    connect(maximizeAction, &QAction::triggered, this, &MainWindow::toggleMaximizeCurrentPane);
     QAction *floatAction = m_viewMenu->addAction(QStringLiteral("浮动当前工具"));
     connect(floatAction, &QAction::triggered, this, [this]() {
         if (QDockWidget *dock = m_panes.value(m_currentPane, nullptr)) {
@@ -245,8 +258,67 @@ void MainWindow::applyTheme(const QString &theme)
     }
 }
 
+void MainWindow::embedCurrentPane(Qt::DockWidgetArea area)
+{
+    QDockWidget *dock = m_panes.value(m_currentPane, nullptr);
+    if (dock == nullptr) {
+        return;
+    }
+    if (m_maximizedDock == dock) {
+        toggleMaximizeCurrentPane();
+    }
+    dock->setFloating(false);
+    addDockWidget(area, dock);
+    dock->show();
+    dock->raise();
+}
+
+void MainWindow::toggleMaximizeCurrentPane()
+{
+    if (m_maximizedDock != nullptr) {
+        if (m_maximizedFloating) {
+            m_maximizedDock->showNormal();
+            m_maximizedDock->setFloating(false);
+            addDockWidget(Qt::TopDockWidgetArea, m_maximizedDock);
+        }
+        for (auto it = m_maximizedVisibility.cbegin(); it != m_maximizedVisibility.cend(); ++it) {
+            if (QDockWidget *dock = m_panes.value(it.key(), nullptr)) {
+                dock->setVisible(it.value());
+            }
+        }
+        m_maximizedVisibility.clear();
+        m_maximizedDock = nullptr;
+        m_maximizedFloating = false;
+        return;
+    }
+    QDockWidget *dock = m_panes.value(m_currentPane, nullptr);
+    if (dock == nullptr) {
+        return;
+    }
+    m_maximizedDock = dock;
+    m_maximizedFloating = dock->isFloating();
+    if (m_maximizedFloating) {
+        dock->showMaximized();
+        return;
+    }
+    for (auto it = m_panes.cbegin(); it != m_panes.cend(); ++it) {
+        if (!it.value()->isVisible()) {
+            continue;
+        }
+        m_maximizedVisibility.insert(it.key(), true);
+        if (it.value() != dock) {
+            it.value()->hide();
+        }
+    }
+    dock->show();
+    dock->raise();
+}
+
 void MainWindow::resetLayout()
 {
+    if (m_maximizedDock != nullptr) {
+        toggleMaximizeCurrentPane();
+    }
     if (m_primaryPane.isEmpty()) {
         return;
     }

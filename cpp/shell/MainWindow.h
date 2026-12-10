@@ -8,6 +8,7 @@
 
 #include <QHash>
 #include <QMainWindow>
+#include <Qt>
 #include <QPalette>
 
 class QAction;
@@ -33,6 +34,8 @@ public:
     void shutdown();
     void setTheme(const QString &theme);
     void resetLayout();
+    void embedCurrentPane(Qt::DockWidgetArea area);
+    void toggleMaximizeCurrentPane();
 
     // IToolHost
     void addPane(const egt::PaneSpec &pane) override;
@@ -70,6 +73,9 @@ private:
     QString m_primaryPane;
     QString m_currentPane;
     QDockWidget *m_splitAnchor = nullptr;
+    QDockWidget *m_maximizedDock = nullptr;
+    QHash<QString, bool> m_maximizedVisibility;
+    bool m_maximizedFloating = false;
     QMenu *m_panesMenu = nullptr;
     QToolBar *m_activity = nullptr;
     QLabel *m_status = nullptr;

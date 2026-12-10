@@ -62,6 +62,7 @@ public:
     virtual QList<SessionSnapshot> sessions() const = 0;
     virtual std::optional<SessionSnapshot> session(const QString &sessionId) const = 0;
     virtual void setFraming(const QString &sessionId, FramingMode mode) = 0;
+    virtual void setCapture(const QString &sessionId, bool enabled) = 0;
     virtual void subscribe(SerialListener *listener) = 0;
     virtual void unsubscribe(SerialListener *listener) = 0;
     virtual void shutdown() = 0;

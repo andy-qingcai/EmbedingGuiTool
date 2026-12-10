@@ -10,6 +10,7 @@ namespace egt::hci {
 
 struct HciRuntimeOptions {
     qint64 maxFileBytes = kDefaultMaxFileBytes;
+    qint64 maxFolderBytes = kDefaultMaxFolderBytes;
     int maxRows = kMaxRows;
     int progressIntervalMs = 250;
     int progressEvery = 2000;
@@ -40,6 +41,7 @@ public:
     HciRuntime &operator=(const HciRuntime &) = delete;
 
     void postLoad(const QString &path);
+    void postLoadFolder(const QString &directory);
     void postFilter(const HciFilter &filter);
 
     HciSnapshotPtr snapshot() const;

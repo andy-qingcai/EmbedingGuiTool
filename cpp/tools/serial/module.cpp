@@ -57,7 +57,7 @@ public:
                                                             new serial::SerialSessionPane(
                                                                 m_service.get(), snapshot,
                                                                 m_settings.get(), parent);
-                                                        sessionPane->setMinimumHeight(220);
+                                                        sessionPane->setMinimumHeight(340);
                                                         m_sessionPanes.insert(sessionId,
                                                                               sessionPane);
                                                         return sessionPane;

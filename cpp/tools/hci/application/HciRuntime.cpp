@@ -5,6 +5,8 @@
 #include "tools/hci/domain/Hci.h"
 
 #include <QDebug>
+#include <QFileInfo>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include <algorithm>
@@ -25,6 +27,7 @@ struct Command {
     enum class Type { Load, Filter };
     Type type = Type::Load;
     QString path;
+    bool folder = false;
     HciFilter filter;
 };
 
@@ -64,6 +67,11 @@ std::optional<int> packetTypeInt(const BtsnoopLog &log, int index)
         return std::nullopt;
     }
     return int(*type);
+}
+
+QString sourceFile(const std::shared_ptr<const BtsnoopLog> &log, int index)
+{
+    return log->sourceFile(index);
 }
 
 } // namespace
@@ -200,6 +208,15 @@ bool selectRows(const std::shared_ptr<State> &state,
     *matches = 0;
     *truncated = false;
     const QString text = filter.text.toLower();
+    QRegularExpression regex;
+    if (filter.searchMode == HciSearchMode::Regex && !text.isEmpty()) {
+        regex.setPattern(filter.text);
+        regex.setPatternOptions(QRegularExpression::CaseInsensitiveOption);
+    }
+    QString hexNeedle = filter.text;
+    hexNeedle.remove(QRegularExpression(QStringLiteral("\\s+")));
+    hexNeedle.remove(QRegularExpression(QStringLiteral("0[xX]")));
+    hexNeedle = hexNeedle.toLower();
     const int maxRows = std::max(state->options.maxRows, 1);
     for (int index = 0; index < log->size(); ++index) {
         if ((index % 4096) == 0) {
@@ -227,23 +244,42 @@ bool selectRows(const std::shared_ptr<State> &state,
             if (!record.has_value()) {
                 continue;
             }
-            decoded = decodePacket(record->payload);
-            QStringList needleParts;
-            needleParts.append(decoded->summary);
-            if (!decoded->address.isEmpty()) {
-                needleParts.append(decoded->address);
-            }
-            if (decoded->opcode.has_value()) {
-                needleParts.append(hexNumber(*decoded->opcode, 4));
-            }
-            if (decoded->eventCode.has_value()) {
-                needleParts.append(hexNumber(*decoded->eventCode, 2));
-            }
-            if (decoded->subevent.has_value()) {
-                needleParts.append(hexNumber(*decoded->subevent, 2));
-            }
-            if (!needleParts.join(QLatin1Char(' ')).toLower().contains(text)) {
-                continue;
+            if (filter.searchMode == HciSearchMode::Hex) {
+                const QString payloadHex =
+                    QString::fromLatin1(record->payload.toHex());
+                if (!payloadHex.contains(hexNeedle)) {
+                    continue;
+                }
+            } else {
+                decoded = decodePacket(record->payload);
+                if (filter.searchMode == HciSearchMode::Address) {
+                    if (!decoded->address.toLower().contains(text)) {
+                        continue;
+                    }
+                } else {
+                    QStringList needleParts;
+                    needleParts.append(decoded->summary);
+                    if (!decoded->address.isEmpty()) {
+                        needleParts.append(decoded->address);
+                    }
+                    if (decoded->opcode.has_value()) {
+                        needleParts.append(hexNumber(*decoded->opcode, 4));
+                    }
+                    if (decoded->eventCode.has_value()) {
+                        needleParts.append(hexNumber(*decoded->eventCode, 2));
+                    }
+                    if (decoded->subevent.has_value()) {
+                        needleParts.append(hexNumber(*decoded->subevent, 2));
+                    }
+                    needleParts.append(log->sourceFile(index));
+                    const QString haystack = needleParts.join(QLatin1Char(' '));
+                    const bool matched = filter.searchMode == HciSearchMode::Regex
+                        ? regex.match(haystack).hasMatch()
+                        : haystack.toLower().contains(text);
+                    if (!matched) {
+                        continue;
+                    }
+                }
             }
         }
         ++(*matches);
@@ -267,6 +303,7 @@ bool selectRows(const std::shared_ptr<State> &state,
         row.kind = kindText;
         row.length = int(record->includedLength);
         row.summary = decoded->summary;
+        row.file = sourceFile(log, index);
         rows->append(row);
     }
     *truncated = *matches > rows->size();
@@ -342,8 +379,9 @@ bool parseProgress(const std::shared_ptr<State> &state,
     return true;
 }
 
-void applyLoad(const std::shared_ptr<State> &state, const QString &path)
+void applyLoad(const std::shared_ptr<State> &state, const Command &command)
 {
+    const QString label = command.path;
     quint64 generation = 0;
     HciSnapshotPtr snapshot;
     {
@@ -354,7 +392,7 @@ void applyLoad(const std::shared_ptr<State> &state, const QString &path)
         ++state->generation;
         generation = state->generation;
         state->state = HciState::Loading;
-        state->path = path;
+        state->path = label;
         state->fileSize = 0;
         state->log.reset();
         state->error.clear();
@@ -370,12 +408,57 @@ void applyLoad(const std::shared_ptr<State> &state, const QString &path)
     dispatch(state, snapshot, false);
 
     if (state->port == nullptr) {
-        failLoad(state, path, generation, messages::workerFailed(QStringLiteral("没有文件端口")));
+        failLoad(state, label, generation,
+                 messages::workerFailed(QStringLiteral("没有文件端口")));
         return;
     }
-    const HciFileSize sizeResult = state->port->size(path);
-    if (!sizeResult.ok) {
-        failLoad(state, path, generation, sizeResult.error);
+
+    QStringList paths;
+    if (command.folder) {
+        QString error;
+        paths = state->port->listFiles(label, &error);
+        if (paths.isEmpty()) {
+            failLoad(state, label, generation,
+                     error.isEmpty() ? messages::folderEmpty(label) : error);
+            return;
+        }
+    } else {
+        paths.append(label);
+    }
+
+    QVector<qint64> sizes;
+    qint64 totalSize = 0;
+    QStringList loadErrors;
+    for (const QString &path : paths) {
+        const HciFileSize sizeResult = state->port->size(path);
+        if (!sizeResult.ok) {
+            loadErrors.append(sizeResult.error);
+            continue;
+        }
+        if (sizeResult.size == 0) {
+            loadErrors.append(messages::fileEmpty(path));
+            continue;
+        }
+        if (sizeResult.size > state->options.maxFileBytes) {
+            loadErrors.append(messages::fileTooLarge(path, sizeResult.size,
+                                                     state->options.maxFileBytes));
+            continue;
+        }
+        totalSize += sizeResult.size;
+        sizes.append(sizeResult.size);
+        if (!command.folder) {
+            break;
+        }
+    }
+    if (sizes.isEmpty()) {
+        failLoad(state, label, generation,
+                 loadErrors.isEmpty() ? messages::folderEmpty(label)
+                                      : loadErrors.join(QStringLiteral("；")));
+        return;
+    }
+    if (totalSize > state->options.maxFolderBytes) {
+        failLoad(state, label, generation,
+                 messages::folderTooLarge(totalSize, state->options.maxFolderBytes));
         return;
     }
     {
@@ -383,52 +466,65 @@ void applyLoad(const std::shared_ptr<State> &state, const QString &path)
         if (state->stop || state->generation != generation) {
             return;
         }
-        state->fileSize = sizeResult.size;
+        state->fileSize = totalSize;
         snapshot = publishLocked(*state);
     }
     dispatch(state, snapshot, false);
-    if (sizeResult.size == 0) {
-        failLoad(state, path, generation, messages::fileEmpty(path));
-        return;
-    }
-    if (sizeResult.size > state->options.maxFileBytes) {
-        failLoad(state, path, generation,
-                 messages::fileTooLarge(path, sizeResult.size, state->options.maxFileBytes));
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> lock(state->mutex);
-        if (state->stop || state->generation != generation) {
+
+    BtsnoopLog merged;
+    int acceptedFiles = 0;
+    qint64 handledBytes = 0;
+    int handledRecords = 0;
+    size_t sizeIndex = 0;
+    for (const QString &path : paths) {
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->stop || state->generation != generation
+                || state->hasQueuedLoadLocked()) {
+                return;
+            }
+        }
+        HciFileSize sizeResult = state->port->size(path);
+        if (!sizeResult.ok || sizeResult.size == 0
+            || sizeResult.size > state->options.maxFileBytes) {
+            continue; // already recorded in loadErrors above
+        }
+        const qint64 fileSize = sizes.value(static_cast<int>(sizeIndex++), sizeResult.size);
+        const HciFileRead readResult = state->port->read(path, state->options.maxFileBytes);
+        if (!readResult.ok) {
+            loadErrors.append(readResult.error);
+            continue;
+        }
+        const int baseRecords = handledRecords;
+        const qint64 baseBytes = handledBytes;
+        BtsnoopParseResult parsed = parseBtsnoop(
+            readResult.data,
+            [state, generation, baseRecords, baseBytes](int recordsSeen, qint64 byteOffset) {
+                return parseProgress(state, generation, baseRecords + recordsSeen,
+                                     baseBytes + byteOffset);
+            },
+            state->options.progressEvery);
+        if (parsed.cancelled) {
             return;
         }
-    }
-    const HciFileRead readResult = state->port->read(path, state->options.maxFileBytes);
-    if (!readResult.ok) {
-        failLoad(state, path, generation, readResult.error);
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> lock(state->mutex);
-        if (state->stop || state->generation != generation || state->hasQueuedLoadLocked()) {
-            return;
+        if (!parsed.ok) {
+            loadErrors.append(QFileInfo(path).fileName() + QStringLiteral(": ")
+                              + parsed.error);
+            continue;
         }
+        merged.appendLog(parsed.log, QFileInfo(path).fileName());
+        handledBytes += fileSize;
+        handledRecords += parsed.log.size();
+        ++acceptedFiles;
     }
-
-    BtsnoopParseResult parsed = parseBtsnoop(
-        readResult.data,
-        [state, generation](int recordsSeen, qint64 byteOffset) {
-            return parseProgress(state, generation, recordsSeen, byteOffset);
-        },
-        state->options.progressEvery);
-    if (parsed.cancelled) {
-        return;
-    }
-    if (!parsed.ok) {
-        failLoad(state, path, generation, parsed.error);
+    if (merged.size() == 0) {
+        failLoad(state, label, generation,
+                 loadErrors.isEmpty() ? messages::folderEmpty(label)
+                                      : loadErrors.join(QStringLiteral("；")));
         return;
     }
 
-    auto log = std::make_shared<const BtsnoopLog>(std::move(parsed.log));
+    auto log = std::make_shared<BtsnoopLog>(std::move(merged));
     QVector<HciRow> rows;
     int matches = 0;
     bool truncated = false;
@@ -442,13 +538,18 @@ void applyLoad(const std::shared_ptr<State> &state, const QString &path)
         }
         state->log = log;
         state->state = HciState::Ready;
-        state->error = log->error();
+        state->error = loadErrors.join(QStringLiteral("；"));
+        if (state->error.isEmpty()) {
+            state->error = log->error();
+        } else if (!log->error().isEmpty()) {
+            state->error += QStringLiteral("；") + log->error();
+        }
         state->rows = rows;
         state->matches = matches;
         state->rowsTruncated = truncated;
         state->querying = false;
         state->progressRecords = log->size();
-        state->progressBytes = state->fileSize;
+        state->progressBytes = totalSize;
         snapshot = publishLocked(*state);
     }
     dispatch(state, snapshot, false);
@@ -523,7 +624,7 @@ void run(const std::shared_ptr<State> &state)
         }
         try {
             if (command.type == Command::Type::Load) {
-                applyLoad(state, command.path);
+                applyLoad(state, command);
             } else {
                 applyFilter(state, command.filter);
             }
@@ -600,6 +701,7 @@ HciRecordResult recordDetail(const std::shared_ptr<State> &state, int index)
     row.kind = kindKey(decoded.kind);
     row.length = int(record->includedLength);
     row.summary = decoded.summary;
+    row.file = log->sourceFile(index);
 
     QVector<QPair<QString, QString>> fields = decoded.fields;
     fields.append(qMakePair(QStringLiteral("原始长度"),
@@ -621,6 +723,7 @@ HciRecordResult recordDetail(const std::shared_ptr<State> &state, int index)
     result.detail.row = row;
     result.detail.fields = fields;
     result.detail.hex = detailHex(record->payload);
+    result.detail.payload = record->payload;
     return result;
 }
 
@@ -655,6 +758,15 @@ void HciRuntime::postLoad(const QString &path)
     Command command;
     command.type = Command::Type::Load;
     command.path = path;
+    post(m_state, std::move(command));
+}
+
+void HciRuntime::postLoadFolder(const QString &directory)
+{
+    Command command;
+    command.type = Command::Type::Load;
+    command.path = directory;
+    command.folder = true;
     post(m_state, std::move(command));
 }
 

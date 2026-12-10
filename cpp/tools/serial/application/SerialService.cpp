@@ -195,6 +195,7 @@ void SerialService::onFailure(const QString &sessionId, const QString &message)
     }
     entry->snapshot.state = SessionState::Error;
     entry->snapshot.error = message;
+    entry->snapshot.capturing = false;
     publish(sessionId);
     emit sessionFailed(sessionId, message);
 }
@@ -354,6 +355,21 @@ std::optional<SessionSnapshot> SerialService::session(const QString &sessionId) 
         return std::nullopt;
     }
     return entry->snapshot;
+}
+
+void SerialService::setCapture(const QString &sessionId, bool enabled)
+{
+    SerialSessionEntry *entry = findEntry(sessionId);
+    if (entry == nullptr) {
+        return;
+    }
+    entry->snapshot.capturing = enabled;
+    if (entry->worker != nullptr) {
+        QMetaObject::invokeMethod(
+            entry->worker, [worker = entry->worker, enabled]() { worker->setCapture(enabled); },
+            Qt::QueuedConnection);
+    }
+    publish(sessionId);
 }
 
 void SerialService::setFraming(const QString &sessionId, FramingMode mode)

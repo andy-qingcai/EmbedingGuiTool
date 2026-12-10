@@ -9,6 +9,9 @@
 #include <QDebug>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QDialog>
+#include <QSaveFile>
+#include <QTextStream>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -32,7 +35,8 @@ const QString kNoticeColor = QStringLiteral("#9a6700");
 
 const QStringList kColumns = {QStringLiteral("序号"), QStringLiteral("时间"),
                               QStringLiteral("方向"), QStringLiteral("类型"),
-                              QStringLiteral("长度"), QStringLiteral("摘要")};
+                              QStringLiteral("长度"), QStringLiteral("文件"),
+                              QStringLiteral("摘要")};
 
 const QString kHint =
     QStringLiteral("打开 Android btsnoop 日志（btsnoop_hci.log）查看 HCI 命令与事件");
@@ -129,11 +133,70 @@ QString formatHexBlock(const QString &text, int perLine)
     return lines.join(QLatin1Char('\n'));
 }
 
+struct PacketSegment {
+    QString name;
+    int offset = 0;
+    int length = 0;
+};
+
+QVector<PacketSegment> packetSegments(const HciDetail &detail)
+{
+    const QByteArray &payload = detail.payload;
+    QVector<PacketSegment> segments;
+    auto add = [&segments, &payload](const QString &name, int offset, int length) {
+        if (offset < 0 || offset >= payload.size() || length <= 0) {
+            return;
+        }
+        segments.append({name, offset,
+                         static_cast<int>(std::min<qsizetype>(length, payload.size() - offset))});
+    };
+    const QString kind = detail.row.kind;
+    if (kind == QLatin1String("command")) {
+        add(QStringLiteral("H4 包类型"), 0, 1);
+        add(QStringLiteral("Opcode"), 1, 2);
+        add(QStringLiteral("参数长度"), 3, 1);
+        add(QStringLiteral("命令参数"), 4, payload.size() - 4);
+    } else if (kind == QLatin1String("event")) {
+        add(QStringLiteral("H4 包类型"), 0, 1);
+        add(QStringLiteral("Event Code"), 1, 1);
+        add(QStringLiteral("参数长度"), 2, 1);
+        add(QStringLiteral("事件参数"), 3, payload.size() - 3);
+    } else if (kind == QLatin1String("acl")) {
+        add(QStringLiteral("H4 包类型"), 0, 1);
+        add(QStringLiteral("Handle + Flags"), 1, 2);
+        add(QStringLiteral("Data Length"), 3, 2);
+        add(QStringLiteral("L2CAP Length"), 5, 2);
+        add(QStringLiteral("L2CAP CID"), 7, 2);
+        add(QStringLiteral("L2CAP Payload"), 9, payload.size() - 9);
+    } else if (kind == QLatin1String("sco")) {
+        add(QStringLiteral("H4 包类型"), 0, 1);
+        add(QStringLiteral("Handle + Flags"), 1, 2);
+        add(QStringLiteral("Data Length"), 3, 1);
+        add(QStringLiteral("SCO Data"), 4, payload.size() - 4);
+    } else if (kind == QLatin1String("iso")) {
+        add(QStringLiteral("H4 包类型"), 0, 1);
+        add(QStringLiteral("Handle + Flags"), 1, 2);
+        add(QStringLiteral("Data Length"), 3, 2);
+        add(QStringLiteral("ISO Data"), 5, payload.size() - 5);
+    } else {
+        add(QStringLiteral("原始载荷"), 0, payload.size());
+    }
+    return segments;
+}
+
+QString segmentHex(const QByteArray &payload, const PacketSegment &segment)
+{
+    return QString::fromLatin1(payload.mid(segment.offset, segment.length).toHex(' '));
+}
+
 QString describeDetail(const HciDetail &detail)
 {
     const HciRow &row = detail.row;
     QStringList lines;
     lines.append(QStringLiteral("序号: %1").arg(row.index));
+    if (!row.file.isEmpty()) {
+        lines.append(QStringLiteral("文件: %1").arg(row.file));
+    }
     lines.append(QStringLiteral("时间: %1（Unix 微秒 %2）")
                      .arg(formatDatetimeUs(row.unixTimestampUs))
                      .arg(row.unixTimestampUs));
@@ -161,11 +224,16 @@ HciPane::HciPane(HciApi *api, QWidget *parent, int maxRows, HciFilePicker filePi
 void HciPane::buildUi()
 {
     m_openButton = new QPushButton(QStringLiteral("打开日志…"), this);
+    m_openFolderButton = new QPushButton(QStringLiteral("导入文件夹…"), this);
+    m_exportButton = new QPushButton(QStringLiteral("导出 CSV…"), this);
+    m_exportButton->setToolTip(QStringLiteral("把当前筛选结果中已显示的行导出为 CSV"));
     m_sourceLabel = new QLabel(QStringLiteral("未打开日志"), this);
     m_sourceLabel->setMinimumWidth(120);
 
     auto *row0 = new QHBoxLayout();
     row0->addWidget(m_openButton);
+    row0->addWidget(m_openFolderButton);
+    row0->addWidget(m_exportButton);
     row0->addWidget(new QLabel(QStringLiteral("来源"), this));
     row0->addWidget(m_sourceLabel, 1);
 
@@ -205,6 +273,13 @@ void HciPane::buildUi()
             [this](int) { onFilterChanged(); });
     filterRow->addWidget(new QLabel(QStringLiteral("方向"), this));
     filterRow->addWidget(m_directionCombo);
+    m_searchModeCombo = new QComboBox(this);
+    m_searchModeCombo->addItem(QStringLiteral("摘要/地址"), int(HciSearchMode::Substring));
+    m_searchModeCombo->addItem(QStringLiteral("正则"), int(HciSearchMode::Regex));
+    m_searchModeCombo->addItem(QStringLiteral("HEX"), int(HciSearchMode::Hex));
+    m_searchModeCombo->addItem(QStringLiteral("蓝牙地址"), int(HciSearchMode::Address));
+    m_searchModeCombo->setObjectName(QStringLiteral("searchModeCombo"));
+    filterRow->addWidget(m_searchModeCombo);
     m_searchEdit = new QLineEdit(this);
     m_searchEdit->setPlaceholderText(QStringLiteral("筛选：摘要 / 地址 / opcode"));
     m_searchEdit->setClearButtonEnabled(true);
@@ -257,6 +332,22 @@ void HciPane::buildUi()
     connect(m_searchTimer, &QTimer::timeout, this, &HciPane::onSearchTimeout);
 
     connect(m_openButton, &QPushButton::clicked, this, &HciPane::onOpenClicked);
+    connect(m_openFolderButton, &QPushButton::clicked, this,
+            &HciPane::onOpenFolderClicked);
+    connect(m_exportButton, &QPushButton::clicked, this, &HciPane::onExportClicked);
+    connect(m_table, &QTableWidget::cellDoubleClicked, this,
+            &HciPane::onRowDoubleClicked);
+    connect(m_searchModeCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int) {
+                const auto mode = static_cast<HciSearchMode>(
+                    m_searchModeCombo->currentData().toInt());
+                m_searchEdit->setPlaceholderText(
+                    mode == HciSearchMode::Regex ? QStringLiteral("正则表达式")
+                    : mode == HciSearchMode::Hex ? QStringLiteral("HEX 字节，如 01 03 0c 00")
+                    : mode == HciSearchMode::Address ? QStringLiteral("蓝牙地址片段")
+                    : QStringLiteral("筛选：摘要 / 地址 / opcode"));
+                onFilterChanged();
+            });
     connect(m_clearFilterButton, &QPushButton::clicked, this, &HciPane::onClearFilterClicked);
     connect(m_table, &QTableWidget::itemSelectionChanged, this, &HciPane::onSelectionChanged);
 
@@ -351,6 +442,7 @@ void HciPane::syncTable(const HciSnapshot &snapshot)
             directionLabel(row.direction),
             kindLabel(row.kind),
             QString::number(row.length),
+            row.file,
             row.summary,
         };
         for (int column = 0; column < kColumns.size(); ++column) {
@@ -358,7 +450,7 @@ void HciPane::syncTable(const HciSnapshot &snapshot)
             if (column == 0 || column == 4) {
                 item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
             }
-            if (column == 5) {
+            if (column == kColumns.size() - 1) {
                 item->setToolTip(values[column]);
             }
             m_table->setItem(line, column, item);
@@ -392,6 +484,9 @@ void HciPane::syncMessage(const HciSnapshot &snapshot)
         return;
     }
     QStringList notices;
+    if (!snapshot.error.isEmpty() && snapshot.state == HciState::Ready) {
+        notices.append(snapshot.error);
+    }
     if (snapshot.truncated) {
         notices.append(QStringLiteral("日志在读取中被截断：%1")
                            .arg(snapshot.error.isEmpty() ? QStringLiteral("记录不完整")
@@ -449,6 +544,8 @@ HciFilter HciPane::filterFromBar() const
         filter.directions.insert(direction);
     }
     filter.text = m_searchEdit->text();
+    filter.searchMode = static_cast<HciSearchMode>(
+        m_searchModeCombo->currentData().toInt());
     return filter;
 }
 
@@ -460,6 +557,156 @@ QString HciPane::messageText() const
 QString HciPane::detailText() const
 {
     return m_detailView != nullptr ? m_detailView->toPlainText() : QString();
+}
+
+void HciPane::onOpenFolderClicked()
+{
+    try {
+        const QString directory = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("导入 btsnoop 文件夹"));
+        if (directory.isEmpty()) {
+            return;
+        }
+        QString error;
+        if (m_api == nullptr || !m_api->loadFolder(directory, &error)) {
+            showMessage(error.isEmpty() ? QStringLiteral("导入文件夹失败") : error,
+                        kErrorColor);
+        }
+    } catch (...) {
+        showMessage(QStringLiteral("导入文件夹失败（详见日志）"), kErrorColor);
+    }
+}
+
+void HciPane::onExportClicked()
+{
+    try {
+        const QString path = QFileDialog::getSaveFileName(
+            this, QStringLiteral("导出 CSV"), QStringLiteral("hci_export.csv"),
+            QStringLiteral("CSV (*.csv)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        QString error;
+        if (!exportCsv(path, &error)) {
+            showMessage(error, kErrorColor);
+            return;
+        }
+        showMessage(QStringLiteral("已导出 %1 行到 %2").arg(m_shownRows.size()).arg(path),
+                    kNoticeColor);
+        if (m_snapshot != nullptr
+            && (m_snapshot->rowsTruncated || m_snapshot->matches > m_shownRows.size())) {
+            showMessage(QStringLiteral("已导出当前显示的前 %1 行（共 %2 条匹配）")
+                            .arg(m_shownRows.size())
+                            .arg(m_snapshot->matches),
+                        kNoticeColor);
+        }
+    } catch (...) {
+        showMessage(QStringLiteral("导出 CSV 失败（详见日志）"), kErrorColor);
+    }
+}
+
+bool HciPane::exportCsv(const QString &path, QString *error) const
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        if (error != nullptr) {
+            *error = QStringLiteral("无法写入 CSV：%1").arg(path);
+        }
+        return false;
+    }
+    auto csv = [](QString value) {
+        value.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        return QStringLiteral("\"%1\"").arg(value);
+    };
+    const QStringList header = {QStringLiteral("序号"), QStringLiteral("时间"),
+                                QStringLiteral("方向"), QStringLiteral("类型"),
+                                QStringLiteral("长度"), QStringLiteral("文件"),
+                                QStringLiteral("摘要")};
+    QByteArray output("\xEF\xBB\xBF");
+    output += (header.join(QLatin1Char(',')) + QLatin1Char('\n')).toUtf8();
+    for (const HciRow &row : m_shownRows) {
+        const QString line = QStringList{csv(QString::number(row.index)),
+                                         csv(formatDatetimeUs(row.unixTimestampUs)),
+                                         csv(directionLabel(row.direction)),
+                                         csv(kindLabel(row.kind)),
+                                         csv(QString::number(row.length)), csv(row.file),
+                                         csv(row.summary)}
+                                 .join(QLatin1Char(',')) + QLatin1Char('\n');
+        output += line.toUtf8();
+    }
+    file.write(output);
+    if (!file.commit()) {
+        if (error != nullptr) {
+            *error = QStringLiteral("CSV 写入失败：%1").arg(path);
+        }
+        return false;
+    }
+    return true;
+}
+
+void HciPane::onRowDoubleClicked(int row, int column)
+{
+    Q_UNUSED(column);
+    if (m_api == nullptr || row < 0 || row >= m_shownRows.size()) {
+        return;
+    }
+    try {
+        const HciRecordResult result = m_api->record(m_shownRows.at(row).index);
+        if (result.status == HciRecordResult::Status::Found) {
+            showDetailDialog(result.detail);
+        } else {
+            showMessage(result.error.isEmpty() ? QStringLiteral("无法读取这条记录")
+                                                : result.error,
+                        kErrorColor);
+        }
+    } catch (...) {
+        showMessage(QStringLiteral("读取包详情失败（详见日志）"), kErrorColor);
+    }
+}
+
+void HciPane::showDetailDialog(const HciDetail &detail)
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("HCI 包详情 #%1").arg(detail.row.index));
+    dialog.resize(900, 620);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *title = new QLabel(QStringLiteral("%1 · %2 · %3")
+                                 .arg(detail.row.file.isEmpty() ? QStringLiteral("单文件")
+                                                               : detail.row.file,
+                                      directionLabel(detail.row.direction),
+                                      kindLabel(detail.row.kind)),
+                             &dialog);
+    layout->addWidget(title);
+    auto *segmentsTable = new QTableWidget(0, 4, &dialog);
+    segmentsTable->setHorizontalHeaderLabels({QStringLiteral("段"), QStringLiteral("偏移"),
+                                              QStringLiteral("长度"), QStringLiteral("内容（hex）")});
+    segmentsTable->verticalHeader()->setVisible(false);
+    segmentsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    const QVector<PacketSegment> segments = packetSegments(detail);
+    segmentsTable->setRowCount(segments.size());
+    for (int index = 0; index < segments.size(); ++index) {
+        const PacketSegment &segment = segments.at(index);
+        segmentsTable->setItem(index, 0, new QTableWidgetItem(segment.name));
+        segmentsTable->setItem(index, 1, new QTableWidgetItem(QString::number(segment.offset)));
+        segmentsTable->setItem(index, 2, new QTableWidgetItem(QString::number(segment.length)));
+        segmentsTable->setItem(index, 3,
+                               new QTableWidgetItem(segmentHex(detail.payload, segment)));
+    }
+    segmentsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    segmentsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    segmentsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    segmentsTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    layout->addWidget(segmentsTable, 2);
+    auto *detailView = new QPlainTextEdit(describeDetail(detail), &dialog);
+    detailView->setReadOnly(true);
+    layout->addWidget(detailView, 3);
+    auto *closeButton = new QPushButton(QStringLiteral("关闭"), &dialog);
+    connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+    auto *buttons = new QHBoxLayout();
+    buttons->addStretch(1);
+    buttons->addWidget(closeButton);
+    layout->addLayout(buttons);
+    dialog.exec();
 }
 
 void HciPane::onOpenClicked()
@@ -521,6 +768,9 @@ void HciPane::onClearFilterClicked()
         m_searchEdit->blockSignals(true);
         m_searchEdit->clear();
         m_searchEdit->blockSignals(false);
+        m_searchModeCombo->blockSignals(true);
+        m_searchModeCombo->setCurrentIndex(0);
+        m_searchModeCombo->blockSignals(false);
         onFilterChanged();
     } catch (...) {
         qWarning() << "hci pane: clearing the filter failed";

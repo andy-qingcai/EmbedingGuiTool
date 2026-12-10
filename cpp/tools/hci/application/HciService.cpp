@@ -46,6 +46,28 @@ bool HciService::load(const QString &path, QString *error)
     return true;
 }
 
+bool HciService::loadFolder(const QString &directory, QString *error)
+{
+    if (error != nullptr) {
+        error->clear();
+    }
+    if (isShutDown()) {
+        if (error != nullptr) {
+            *error = messages::serviceClosed();
+        }
+        return false;
+    }
+    const QString trimmed = directory.trimmed();
+    if (trimmed.isEmpty()) {
+        if (error != nullptr) {
+            *error = QStringLiteral("文件夹路径不能为空");
+        }
+        return false;
+    }
+    m_runtime->postLoadFolder(trimmed);
+    return true;
+}
+
 bool HciService::setFilter(const HciFilter &filter, QString *error)
 {
     if (error != nullptr) {

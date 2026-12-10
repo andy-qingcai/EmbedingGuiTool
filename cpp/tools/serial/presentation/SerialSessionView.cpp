@@ -1,8 +1,12 @@
 #include "tools/serial/presentation/SerialSessionView.h"
 
+#include "core/Settings.h"
 #include "tools/serial/domain/SerialConfig.h"
 
 #include <QCheckBox>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QHBoxLayout>
@@ -20,13 +24,15 @@ namespace egt::serial {
 SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
                                      FramingMode initialFraming,
                                      FramingCallback onFraming, SendCallback onSend,
-                                     CloseCallback onClose, QWidget *parent)
+                                     CloseCallback onClose, CaptureCallback onCapture,
+                                     Settings *settings, QWidget *parent)
     : QWidget(parent),
       m_sessionId(std::move(sessionId)),
       m_config(std::move(config)),
       m_onFraming(std::move(onFraming)),
       m_onSend(std::move(onSend)),
-      m_onClose(std::move(onClose))
+      m_onClose(std::move(onClose)),
+      m_onCapture(std::move(onCapture)), m_settings(settings)
 {
     m_header = new QLabel(this);
     m_header->setText(QStringLiteral("%1 · %2").arg(m_config.displayName(), m_config.describe()));
@@ -38,12 +44,16 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
     m_modeCombo = new QComboBox(this);
     m_modeCombo->addItem(QStringLiteral("文本"), false);
     m_modeCombo->addItem(QStringLiteral("HEX"), true);
+    m_captureCheck = new QCheckBox(QStringLiteral("本会话落盘"), this);
+    m_captureCheck->setObjectName(QStringLiteral("serial.capture"));
+    m_captureCheck->setToolTip(QStringLiteral("本会话的原始字节与收发日志写入 sessions/"));
 
     auto *head = new QHBoxLayout();
     head->addWidget(m_header, 1);
     head->addWidget(new QLabel(QStringLiteral("分帧"), this));
     head->addWidget(m_framingCombo);
     head->addWidget(m_modeCombo);
+    head->addWidget(m_captureCheck);
     head->addWidget(m_closeButton);
 
     m_view = new QPlainTextEdit(this);
@@ -54,24 +64,51 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
 
     m_sendEdit = new QLineEdit(this);
     m_sendEdit->setPlaceholderText(QStringLiteral("输入要发送的文本或 HEX（如 01 03 00 00）"));
+    m_sendModeCombo = new QComboBox(this);
+    m_sendModeCombo->setObjectName(QStringLiteral("serial.sendMode"));
+    m_sendModeCombo->addItem(QStringLiteral("字符"), false);
+    m_sendModeCombo->addItem(QStringLiteral("HEX"), true);
     m_enterCheck = new QCheckBox(QStringLiteral("回车发送"), this);
     m_enterCheck->setChecked(true);
     m_sendButton = new QPushButton(QStringLiteral("发送"), this);
     auto *sendRow = new QHBoxLayout();
+    sendRow->addWidget(new QLabel(QStringLiteral("发送"), this));
+    sendRow->addWidget(m_sendModeCombo);
     sendRow->addWidget(m_sendEdit, 1);
     sendRow->addWidget(m_enterCheck);
     sendRow->addWidget(m_sendButton);
+
+    m_quickCombo = new QComboBox(this);
+    m_quickCombo->setObjectName(QStringLiteral("serial.quick"));
+    m_quickCombo->setMinimumWidth(220);
+    m_quickSendButton = new QPushButton(QStringLiteral("快捷发送"), this);
+    m_saveCommandButton = new QPushButton(QStringLiteral("保存当前"), this);
+    m_saveCommandButton->setObjectName(QStringLiteral("serial.saveQuick"));
+    m_saveCommandButton->setToolTip(QStringLiteral("把发送框内容按当前发送方式存为快捷指令"));
+    m_deleteCommandButton = new QPushButton(QStringLiteral("删除"), this);
+    auto *quickRow = new QHBoxLayout();
+    quickRow->addWidget(new QLabel(QStringLiteral("快捷指令"), this));
+    quickRow->addWidget(m_quickCombo, 1);
+    quickRow->addWidget(m_quickSendButton);
+    quickRow->addWidget(m_saveCommandButton);
+    quickRow->addWidget(m_deleteCommandButton);
 
     m_stats = new QLabel(QStringLiteral("RX 0 B · TX 0 B"), this);
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(head);
     layout->addWidget(m_view, 1);
     layout->addLayout(sendRow);
+    layout->addLayout(quickRow);
     layout->addWidget(m_stats);
 
     connect(m_closeButton, &QPushButton::clicked, this, [this]() {
         if (m_onClose) {
             m_onClose();
+        }
+    });
+    connect(m_captureCheck, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (m_onCapture) {
+            m_onCapture(enabled);
         }
     });
     connect(m_modeCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this]() {
@@ -84,6 +121,18 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
         }
     });
     connect(m_sendButton, &QPushButton::clicked, this, &SerialSessionView::sendCurrent);
+    connect(m_quickSendButton, &QPushButton::clicked, this,
+            &SerialSessionView::sendQuickCommand);
+    connect(m_saveCommandButton, &QPushButton::clicked, this,
+            &SerialSessionView::saveQuickCommand);
+    connect(m_deleteCommandButton, &QPushButton::clicked, this,
+            &SerialSessionView::deleteQuickCommand);
+    connect(m_quickCombo, qOverload<int>(&QComboBox::activated), this, [this](int) {
+        sendQuickCommand();
+    });
+    connect(m_quickCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int) { updateQuickButtons(); });
+    loadQuickCommands();
     connect(m_sendEdit, &QLineEdit::returnPressed, this, [this]() {
         if (m_enterCheck->isChecked()) {
             sendCurrent();
@@ -204,6 +253,10 @@ void SerialSessionView::applySnapshot(const SessionSnapshot &snapshot)
     m_header->setText(QStringLiteral("%1 · %2 · %3")
                           .arg(snapshot.config.displayName(), snapshot.config.describe(),
                                sessionStateText(snapshot.state)));
+    {
+        const QSignalBlocker blocker(m_captureCheck);
+        m_captureCheck->setChecked(snapshot.capturing);
+    }
     QString stats = QStringLiteral("RX %1 B · TX %2 B · %3 B/s")
                         .arg(snapshot.rxBytes)
                         .arg(snapshot.txBytes)
@@ -220,11 +273,10 @@ void SerialSessionView::applySnapshot(const SessionSnapshot &snapshot)
     m_stats->setText(stats);
 }
 
-void SerialSessionView::sendCurrent()
+void SerialSessionView::sendPayload(const QString &text, bool hex)
 {
-    const QString text = m_sendEdit->text();
     QByteArray payload;
-    if (m_hex) {
+    if (hex) {
         QString compact = text;
         compact.remove(QRegularExpression(QStringLiteral("\\s+")));
         compact.remove(QRegularExpression(QStringLiteral("0[xX]")));
@@ -246,7 +298,108 @@ void SerialSessionView::sendCurrent()
     if (m_onSend) {
         m_onSend(payload);
     }
+}
+
+void SerialSessionView::sendCurrent()
+{
+    sendPayload(m_sendEdit->text(), m_sendModeCombo->currentData().toBool());
     m_sendEdit->clear();
+}
+
+void SerialSessionView::sendQuickCommand()
+{
+    const QVariantMap command = m_quickCombo->currentData().toMap();
+    if (command.isEmpty()) {
+        return;
+    }
+    sendPayload(command.value(QStringLiteral("text")).toString(),
+                command.value(QStringLiteral("hex")).toBool());
+}
+
+void SerialSessionView::loadQuickCommands()
+{
+    m_quickCombo->clear();
+    if (m_settings == nullptr) {
+        updateQuickButtons();
+        return;
+    }
+    const QByteArray raw =
+        m_settings->stringValue(QStringLiteral("serial/quickCommands")).toUtf8();
+    const QJsonDocument document = QJsonDocument::fromJson(raw);
+    for (const QJsonValue &value : document.array()) {
+        const QJsonObject object = value.toObject();
+        const QString text = object.value(QStringLiteral("text")).toString();
+        if (text.isEmpty()) {
+            continue;
+        }
+        const bool hex = object.value(QStringLiteral("hex")).toBool();
+        const QString label = (hex ? QStringLiteral("[HEX] ") : QStringLiteral("[字符] ")) + text;
+        m_quickCombo->addItem(label, QVariantMap{{QStringLiteral("text"), text},
+                                                 {QStringLiteral("hex"), hex}});
+    }
+    updateQuickButtons();
+}
+
+void SerialSessionView::persistQuickCommands()
+{
+    if (m_settings == nullptr) {
+        return;
+    }
+    QJsonArray array;
+    for (int index = 0; index < m_quickCombo->count(); ++index) {
+        const QVariantMap command = m_quickCombo->itemData(index).toMap();
+        if (command.isEmpty()) {
+            continue;
+        }
+        array.append(QJsonObject{{QStringLiteral("text"),
+                                  command.value(QStringLiteral("text")).toString()},
+                                 {QStringLiteral("hex"),
+                                  command.value(QStringLiteral("hex")).toBool()}});
+    }
+    m_settings->setValue(QStringLiteral("serial/quickCommands"),
+                         QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact)));
+}
+
+void SerialSessionView::saveQuickCommand()
+{
+    const QString text = m_sendEdit->text();
+    if (text.isEmpty()) {
+        return;
+    }
+    const bool hex = m_sendModeCombo->currentData().toBool();
+    const QString label = (hex ? QStringLiteral("[HEX] ") : QStringLiteral("[字符] ")) + text;
+    for (int index = 0; index < m_quickCombo->count(); ++index) {
+        const QVariantMap existing = m_quickCombo->itemData(index).toMap();
+        if (existing.value(QStringLiteral("text")).toString() == text
+            && existing.value(QStringLiteral("hex")).toBool() == hex) {
+            m_quickCombo->setCurrentIndex(index);
+            persistQuickCommands();
+            return;
+        }
+    }
+    m_quickCombo->addItem(label, QVariantMap{{QStringLiteral("text"), text},
+                                             {QStringLiteral("hex"), hex}});
+    m_quickCombo->setCurrentIndex(m_quickCombo->count() - 1);
+    persistQuickCommands();
+    updateQuickButtons();
+}
+
+void SerialSessionView::deleteQuickCommand()
+{
+    if (m_quickCombo->count() == 0 || m_quickCombo->currentIndex() < 0) {
+        return;
+    }
+    m_quickCombo->removeItem(m_quickCombo->currentIndex());
+    persistQuickCommands();
+    updateQuickButtons();
+}
+
+void SerialSessionView::updateQuickButtons()
+{
+    const bool hasCommand = m_quickCombo->count() > 0
+        && !m_quickCombo->currentData().toMap().isEmpty();
+    m_quickSendButton->setEnabled(hasCommand);
+    m_deleteCommandButton->setEnabled(hasCommand);
 }
 
 } // namespace egt::serial

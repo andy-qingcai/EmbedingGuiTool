@@ -11,6 +11,7 @@ class FileSource : public HciFilePort {
 public:
     HciFileSize size(const QString &path) override;
     HciFileRead read(const QString &path, qint64 maxBytes) override;
+    QStringList listFiles(const QString &directory, QString *error) override;
 };
 
 } // namespace egt::hci

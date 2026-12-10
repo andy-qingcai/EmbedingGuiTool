@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 namespace egt::hci {
 
@@ -31,6 +32,9 @@ public:
 
     /// The whole file, refusing one larger than `maxBytes`.
     virtual HciFileRead read(const QString &path, qint64 maxBytes) = 0;
+
+    /// Files in a folder that may be btsnoop logs, sorted by name.
+    virtual QStringList listFiles(const QString &directory, QString *error) = 0;
 };
 
 } // namespace egt::hci

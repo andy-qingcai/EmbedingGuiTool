@@ -99,6 +99,11 @@ public:
     bool truncated() const { return !m_error.isEmpty(); }
 
     std::optional<BtsnoopRecord> record(int index) const;
+    /// Source file name for a record merged from a folder load.
+    QString sourceFile(int index) const;
+    /// Append another parsed log, labelling its records with `fileName`.
+    /// Used by folder imports; payloads are copied into this log's buffer.
+    void appendLog(const BtsnoopLog &other, const QString &fileName);
     /// The H4 type byte of record `index` without materialising the payload.
     std::optional<quint8> packetType(int index) const;
     quint32 flags(int index) const;
@@ -118,6 +123,7 @@ private:
     QVector<quint32> m_flags;
     QVector<quint32> m_drops;
     QVector<quint64> m_timestamps;
+    QVector<QString> m_files;
     BtsnoopStats m_stats;
     QString m_error;
 };

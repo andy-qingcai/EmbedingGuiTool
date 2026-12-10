@@ -24,6 +24,21 @@ inline QString notAFile(const QString &path)
     return QStringLiteral("不是普通文件（可能是目录）：%1").arg(path);
 }
 
+inline QString notADirectory(const QString &path)
+{
+    return QStringLiteral("不是文件夹：%1").arg(path);
+}
+
+inline QString folderEmpty(const QString &path)
+{
+    return QStringLiteral("文件夹里没有可读取的文件：%1").arg(path);
+}
+
+inline QString folderTooLarge(qint64 size, qint64 limit)
+{
+    return QStringLiteral("文件夹总大小太大：%1 字节（上限 %2 字节）").arg(size).arg(limit);
+}
+
 inline QString fileUnreadable(const QString &path)
 {
     return QStringLiteral("无法读取日志文件：%1").arg(path);

@@ -2,6 +2,8 @@
 
 #include "tools/hci/application/HciMessages.h"
 
+#include <QRegularExpression>
+
 namespace egt::hci {
 namespace {
 
@@ -31,6 +33,27 @@ bool validateHciFilter(const HciFilter &filter, QString *error)
             *error = messages::filterTextTooLong(text.size(), kMaxFilterText);
         }
         return false;
+    }
+    if (filter.searchMode == HciSearchMode::Regex && !text.isEmpty()) {
+        const QRegularExpression expression(text);
+        if (!expression.isValid()) {
+            if (error != nullptr) {
+                *error = QStringLiteral("正则表达式无效：%1").arg(expression.errorString());
+            }
+            return false;
+        }
+    }
+    if (filter.searchMode == HciSearchMode::Hex && !text.isEmpty()) {
+        QString compact = text;
+        compact.remove(QRegularExpression(QStringLiteral("\\s+")));
+        compact.remove(QRegularExpression(QStringLiteral("0[xX]")));
+        if (compact.size() % 2 != 0
+            || compact.contains(QRegularExpression(QStringLiteral("[^0-9A-Fa-f]")))) {
+            if (error != nullptr) {
+                *error = QStringLiteral("HEX 搜索需要偶数个十六进制字符");
+            }
+            return false;
+        }
     }
     for (const QString &kind : filter.kinds) {
         if (!knownKinds().contains(kind)) {
