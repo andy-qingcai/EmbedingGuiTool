@@ -40,6 +40,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgl1-mesa-dev libxkbcommon-x11-0 libxcb-xinerama0 libegl1
+      - name: Layer check
+        run: python3 cpp/scripts/check_layers.py
       - name: Configure
         shell: bash
         run: |
