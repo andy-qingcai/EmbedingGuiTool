@@ -4,11 +4,18 @@
 #include "core/Settings.h"
 #include "tools/plot/PlotChart.h"
 #include "tools/plot/application/PlotFileWorker.h"
+#include "tools/plot/infrastructure/NetworkSource.h"
 #include "tools/plot/application/PlotSourceWorker.h"
 
 #include <QComboBox>
+#include <QDialog>
+#include <QHeaderView>
+#include <QDoubleSpinBox>
+#include <QDialogButtonBox>
+#include <QTableWidget>
 #include <QFormLayout>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QFileDialog>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
@@ -24,8 +31,10 @@
 #include <cmath>
 #include <vector>
 
-PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
-    : QWidget(parent), m_source(source), m_settings(settings)
+PlotPane::PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource,
+                   Settings *settings, QWidget *parent)
+    : QWidget(parent), m_source(serialSource), m_networkSource(networkSource),
+      m_settings(settings)
 {
     m_chart = new PlotChart(this);
     m_rateSpin = new QSpinBox(this);
@@ -61,6 +70,9 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     row->addWidget(clearButton);
     row->addWidget(resetButton);
     row->addWidget(benchButton);
+    m_curveSettingsButton = new QPushButton(QStringLiteral("曲线增益…"), this);
+    m_curveSettingsButton->setToolTip(QStringLiteral("为每条曲线设置 y = raw × 增益 + 偏移"));
+    row->addWidget(m_curveSettingsButton);
     row->addStretch(1);
     row->addWidget(m_status);
 
@@ -75,8 +87,12 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     m_openSerialButton->setObjectName(QStringLiteral("plot.openSerial"));
     m_fileButton = new QPushButton(QStringLiteral("打开文件…"), this);
     m_attachButton = new QPushButton(QStringLiteral("接入会话"), this);
+    m_attachButton->setObjectName(QStringLiteral("plot.attach"));
     m_detachButton = new QPushButton(QStringLiteral("断开"), this);
+    m_detachButton->setObjectName(QStringLiteral("plot.detach"));
     m_detachButton->setEnabled(false);
+    m_detachAllButton = new QPushButton(QStringLiteral("全部断开"), this);
+    m_detachAllButton->setEnabled(false);
     m_sourceStatus = new QLabel(
         QStringLiteral("数据源：接一条已打开的串口会话，按行解析数值（第 1 列 x，其余列曲线）"),
         this);
@@ -88,6 +104,7 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     sourceRow->addWidget(m_fileButton);
     sourceRow->addWidget(m_attachButton);
     sourceRow->addWidget(m_detachButton);
+    sourceRow->addWidget(m_detachAllButton);
     sourceRow->addWidget(m_sourceStatus, 1);
     if (m_source == nullptr) {
         m_sourceCombo->setEnabled(false);
@@ -105,11 +122,17 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
                               static_cast<int>(egt::plot::ParseKind::Delimited));
     m_parseKindCombo->addItem(QStringLiteral("正则命名分组"),
                               static_cast<int>(egt::plot::ParseKind::Regex));
+    m_parseKindCombo->addItem(QStringLiteral("printf 多格式"),
+                              static_cast<int>(egt::plot::ParseKind::Printf));
     m_delimiterEdit = new QLineEdit(this);
     m_delimiterEdit->setPlaceholderText(QStringLiteral("留空 = 逗号/空白；或 , ; \\t"));
     m_delimiterEdit->setMaximumWidth(180);
-    m_patternEdit = new QLineEdit(this);
-    m_patternEdit->setPlaceholderText(QStringLiteral("例如 t=(?<t>[\\d.]+) temp=(?<temp>[\\d.]+)"));
+    m_patternEdit = new QPlainTextEdit(this);
+    m_patternEdit->setMaximumHeight(64);
+    m_patternEdit->setPlaceholderText(
+        QStringLiteral("正则，或 printf 多格式（每行一条，可写 label :: 格式 | 字段名）\n"
+                       "TEMP :: T=%f,H=%f | time,temp,hum\n"
+                       "ACC :: A=%f,%f,%f | time,ax,ay,az"));
     m_parserApplyButton = new QPushButton(QStringLiteral("应用解析"), this);
     m_parserApplyButton->setObjectName(QStringLiteral("plot.parserApply"));
     m_parserStatus = new QLabel(QStringLiteral("自动解析"), this);
@@ -152,8 +175,11 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     connect(m_fileButton, &QPushButton::clicked, this, &PlotPane::openFile);
     connect(m_openSerialButton, &QPushButton::clicked, this, &PlotPane::openSerialSource);
     connect(m_parserApplyButton, &QPushButton::clicked, this, &PlotPane::applyParser);
+    connect(m_curveSettingsButton, &QPushButton::clicked, this,
+            &PlotPane::openCurveSettings);
     connect(m_attachButton, &QPushButton::clicked, this, &PlotPane::attachSource);
     connect(m_detachButton, &QPushButton::clicked, this, &PlotPane::detachSource);
+    connect(m_detachAllButton, &QPushButton::clicked, this, &PlotPane::detachAllRuntimes);
     if (m_settings != nullptr) {
         m_seriesSpin->setValue(m_settings->intValue(QStringLiteral("plot/series"), 3));
         m_rateSpin->setValue(m_settings->intValue(QStringLiteral("plot/rate"), 60000));
@@ -169,11 +195,12 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
         }
         m_delimiterEdit->setText(
             m_settings->stringValue(QStringLiteral("plot/delimiter")));
-        m_patternEdit->setText(m_settings->stringValue(QStringLiteral("plot/pattern")));
+        m_patternEdit->setPlainText(m_settings->stringValue(QStringLiteral("plot/pattern")));
         m_parserSpec.kind = static_cast<egt::plot::ParseKind>(kind);
         m_parserSpec.delimiter = m_delimiterEdit->text();
-        m_parserSpec.pattern = m_patternEdit->text();
+        m_parserSpec.pattern = m_patternEdit->toPlainText();
     }
+    applyStoredTransforms();
     refreshSources();
 }
 
@@ -186,21 +213,26 @@ void PlotPane::refreshSources()
 {
     const QString current = m_sourceCombo->currentData().toString();
     m_sourceCombo->clear();
-    if (m_source == nullptr) {
-        return;
-    }
-    const QList<egt::SourceSessionInfo> sessions = m_source->sourceSessions();
-    for (const egt::SourceSessionInfo &session : sessions) {
-        if (session.state != egt::SourceState::Open) {
-            continue;
+    auto addSessions = [this](egt::IRawSource *source, const QString &prefix) {
+        if (source == nullptr) {
+            return;
         }
-        m_sourceCombo->addItem(QStringLiteral("%1 · %2").arg(session.endpoint, session.id),
-                               session.id);
-    }
+        for (const egt::SourceSessionInfo &session : source->sourceSessions()) {
+            if (session.state != egt::SourceState::Open) {
+                continue;
+            }
+            m_sourceCombo->addItem(QStringLiteral("%1 · %2").arg(session.endpoint, session.id),
+                                   prefix + QLatin1Char('|') + session.id);
+        }
+    };
+    addSessions(m_source, QStringLiteral("serial"));
+    addSessions(m_networkSource, QStringLiteral("net"));
     if (m_sourceCombo->count() == 0) {
         m_sourceCombo->addItem(QStringLiteral("sim://sensor"), QString());
         m_sourceCombo->addItem(QStringLiteral("sim://binary"), QString());
         m_sourceCombo->addItem(QStringLiteral("sim://matrix"), QString());
+        m_sourceCombo->addItem(QStringLiteral("tcp://127.0.0.1:9000"), QString());
+        m_sourceCombo->addItem(QStringLiteral("telnet://127.0.0.1:23"), QString());
     }
     const int index = m_sourceCombo->findData(current);
     if (index >= 0) {
@@ -242,22 +274,15 @@ void PlotPane::startDemo()
 
 void PlotPane::tryAttachDemoSource()
 {
-    if (m_source == nullptr || m_attachedSession.size() > 0 || m_demoRetries-- <= 0) {
+    if (m_source == nullptr || !m_runtimes.isEmpty() || m_demoRetries-- <= 0) {
         return;
     }
     refreshSources();
-    const QList<egt::SourceSessionInfo> sessions = m_source->sourceSessions();
     for (int index = 0; index < m_sourceCombo->count(); ++index) {
-        const QString id = m_sourceCombo->itemData(index).toString();
-        if (id.isEmpty()) {
-            continue;
-        }
-        for (const egt::SourceSessionInfo &session : sessions) {
-            if (session.id == id && session.endpoint.endsWith(QStringLiteral("sensor"))) {
-                m_sourceCombo->setCurrentIndex(index);
-                attachSource();
-                return;
-            }
+        if (m_sourceCombo->itemText(index).contains(QStringLiteral("sensor"))) {
+            m_sourceCombo->setCurrentIndex(index);
+            attachSource();
+            return;
         }
     }
     QTimer::singleShot(200, this, &PlotPane::tryAttachDemoSource);
@@ -271,7 +296,7 @@ void PlotPane::openFile()
     if (path.isEmpty()) {
         return;
     }
-    detachRuntime();
+    detachAllRuntimes();
     stopFileLoader();
     m_timer->stop();
     m_startButton->setEnabled(true);
@@ -336,14 +361,23 @@ void PlotPane::openSerialSource()
         m_sourceStatus->setText(QStringLiteral("请输入端点或选择会话"));
         return;
     }
+    const QString scheme = QUrl(text).scheme().toLower();
+    const bool network = scheme == QStringLiteral("tcp") || scheme == QStringLiteral("telnet")
+        || scheme == QStringLiteral("udp");
+    egt::IRawSource *target = network ? m_networkSource : m_source;
+    if (target == nullptr) {
+        m_sourceStatus->setText(QStringLiteral("该数据源不可用"));
+        return;
+    }
     QString error;
-    const QString sessionId = m_source->openSession(
+    const QString sessionId = target->openSession(
         egt::SourceOpenRequest{text, 115200, true}, &error);
     if (sessionId.isEmpty()) {
         m_sourceStatus->setText(error);
         return;
     }
-    m_pendingAttachSession = sessionId;
+    m_pendingAttachKey = QString(network ? QStringLiteral("net|") : QStringLiteral("serial|"))
+        + sessionId;
     m_attachRetries = 30;
     m_sourceStatus->setText(QStringLiteral("正在打开 %1…").arg(text));
     tryAttachPending();
@@ -351,36 +385,115 @@ void PlotPane::openSerialSource()
 
 void PlotPane::tryAttachPending()
 {
-    if (m_source == nullptr || m_pendingAttachSession.isEmpty()) {
+    if (m_pendingAttachKey.isEmpty()) {
         return;
     }
-    const QList<egt::SourceSessionInfo> sessions = m_source->sourceSessions();
-    for (const egt::SourceSessionInfo &session : sessions) {
-        if (session.id != m_pendingAttachSession) {
+    const QStringList parts = m_pendingAttachKey.split(QLatin1Char('|'));
+    if (parts.size() != 2) {
+        m_pendingAttachKey.clear();
+        return;
+    }
+    egt::IRawSource *source = parts.first() == QStringLiteral("net") ? m_networkSource : m_source;
+    if (source == nullptr) {
+        m_pendingAttachKey.clear();
+        return;
+    }
+    for (const egt::SourceSessionInfo &session : source->sourceSessions()) {
+        if (session.id != parts.at(1)) {
             continue;
         }
         if (session.state == egt::SourceState::Open) {
             refreshSources();
-            const int index = m_sourceCombo->findData(m_pendingAttachSession);
+            const int index = m_sourceCombo->findData(m_pendingAttachKey);
             if (index >= 0) {
                 m_sourceCombo->setCurrentIndex(index);
             }
-            m_pendingAttachSession.clear();
+            m_pendingAttachKey.clear();
             attachSource();
             return;
         }
         if (session.state == egt::SourceState::Error) {
             m_sourceStatus->setText(session.error);
-            m_pendingAttachSession.clear();
+            m_pendingAttachKey.clear();
             return;
         }
     }
     if (m_attachRetries-- <= 0) {
-        m_sourceStatus->setText(QStringLiteral("等待会话打开超时"));
-        m_pendingAttachSession.clear();
+        m_sourceStatus->setText(QStringLiteral("等待数据源打开超时"));
+        m_pendingAttachKey.clear();
         return;
     }
     QTimer::singleShot(100, this, &PlotPane::tryAttachPending);
+}
+
+void PlotPane::openCurveSettings()
+{
+    const int count = m_chart->seriesCount();
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("曲线增益 / 偏移"));
+    dialog.resize(560, 60 + count * 40);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *table = new QTableWidget(count, 3, &dialog);
+    table->setHorizontalHeaderLabels({QStringLiteral("曲线"), QStringLiteral("乘性增益"),
+                                      QStringLiteral("加性偏移")});
+    table->verticalHeader()->setVisible(false);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    QVector<QDoubleSpinBox *> gains;
+    QVector<QDoubleSpinBox *> offsets;
+    for (int index = 0; index < count; ++index) {
+        auto *gain = new QDoubleSpinBox(&dialog);
+        gain->setRange(-1000.0, 1000.0);
+        gain->setDecimals(6);
+        gain->setSingleStep(0.1);
+        gain->setValue(m_chart->series(index)->gain());
+        auto *offset = new QDoubleSpinBox(&dialog);
+        offset->setRange(-1e9, 1e9);
+        offset->setDecimals(6);
+        offset->setValue(m_chart->series(index)->offset());
+        table->setItem(index, 0, new QTableWidgetItem(m_chart->seriesName(index)));
+        table->setCellWidget(index, 1, gain);
+        table->setCellWidget(index, 2, offset);
+        gains.append(gain);
+        offsets.append(offset);
+    }
+    layout->addWidget(table, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                         &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    for (int index = 0; index < count; ++index) {
+        m_chart->series(index)->setTransform(gains[index]->value(), offsets[index]->value());
+        if (m_settings != nullptr) {
+            m_settings->setValue(QStringLiteral("plot/gain/%1").arg(index),
+                                 QString::number(gains[index]->value(), 'g', 12));
+            m_settings->setValue(QStringLiteral("plot/offset/%1").arg(index),
+                                 QString::number(offsets[index]->value(), 'g', 12));
+        }
+    }
+    m_chart->update();
+}
+
+void PlotPane::applyStoredTransforms()
+{
+    if (m_settings == nullptr) {
+        return;
+    }
+    for (int index = 0; index < m_chart->seriesCount(); ++index) {
+        const double gain = m_settings->stringValue(
+            QStringLiteral("plot/gain/%1").arg(index), QStringLiteral("1")).toDouble();
+        const double offset = m_settings->stringValue(
+            QStringLiteral("plot/offset/%1").arg(index), QStringLiteral("0")).toDouble();
+        if (m_chart->series(index) != nullptr) {
+            m_chart->series(index)->setTransform(gain, offset);
+        }
+    }
 }
 
 void PlotPane::applyParser()
@@ -391,7 +504,7 @@ void PlotPane::applyParser()
     if (spec.delimiter == QStringLiteral("\\t")) {
         spec.delimiter = QStringLiteral("\t");
     }
-    spec.pattern = m_patternEdit->text();
+    spec.pattern = m_patternEdit->toPlainText();
     QString error;
     if (!spec.validate(&error)) {
         m_parserStatus->setText(error);
@@ -407,13 +520,53 @@ void PlotPane::applyParser()
     }
     m_chart->clear();
     m_samplesGenerated = 0;
-    if (m_sourceWorker != nullptr) {
-        QMetaObject::invokeMethod(
-            m_sourceWorker, [worker = m_sourceWorker, spec]() { worker->setSpec(spec); },
-            Qt::QueuedConnection);
+    for (const SourceRuntime &runtime : m_runtimes) {
+        if (runtime.worker != nullptr) {
+            QMetaObject::invokeMethod(
+                runtime.worker, [worker = runtime.worker, spec]() { worker->setSpec(spec); },
+                Qt::QueuedConnection);
+        }
     }
     m_sourceStatus->setText(QStringLiteral("解析方式已切换为 %1；已有曲线已清空")
                                 .arg(spec.describe()));
+}
+
+bool PlotPane::hasRuntime(const QString &key) const
+{
+    return std::any_of(m_runtimes.cbegin(), m_runtimes.cend(),
+                       [&key](const SourceRuntime &runtime) {
+                           return runtime.key == key;
+                       });
+}
+
+void PlotPane::detachRuntime(const QString &key)
+{
+    for (int index = m_runtimes.size() - 1; index >= 0; --index) {
+        SourceRuntime runtime = m_runtimes.at(index);
+        if (!key.isEmpty() && runtime.key != key) {
+            continue;
+        }
+        if (runtime.worker != nullptr) {
+            QMetaObject::invokeMethod(runtime.worker, "stop", Qt::BlockingQueuedConnection);
+            runtime.worker->detach();
+        }
+        if (runtime.thread != nullptr) {
+            runtime.thread->quit();
+            runtime.thread->wait(3000);
+        }
+        delete runtime.worker;
+        delete runtime.thread;
+        m_runtimes.removeAt(index);
+    }
+    m_attachButton->setEnabled(m_source != nullptr);
+    m_detachButton->setEnabled(!m_runtimes.isEmpty());
+    m_detachAllButton->setEnabled(!m_runtimes.isEmpty());
+    m_sourceStatus->setText(QStringLiteral("已接入 %1 个数据源").arg(m_runtimes.size()));
+}
+
+void PlotPane::detachAllRuntimes()
+{
+    detachRuntime(QString());
 }
 
 void PlotPane::attachSource()
@@ -421,77 +574,102 @@ void PlotPane::attachSource()
     if (m_source == nullptr) {
         return;
     }
-    const QString sessionId = m_sourceCombo->currentData().toString();
-    if (sessionId.isEmpty()) {
-        m_sourceStatus->setText(QStringLiteral("请先打开一条串口会话"));
+    const QString key = m_sourceCombo->currentData().toString();
+    if (key.isEmpty()) {
+        m_sourceStatus->setText(QStringLiteral("请先打开一个数据源"));
         return;
     }
-    detachRuntime();
-    stopFileLoader();
-    m_timer->stop();
-    m_startButton->setEnabled(true);
-    m_stopButton->setEnabled(false);
-    m_chart->setSeriesCount(2);
-    m_chart->clear();
-    m_chart->setFollowLatest(true);
-    m_attachedSession = sessionId;
-    m_sourceThread = new QThread(this);
-    m_sourceThread->setObjectName(QStringLiteral("plot-source"));
-    m_sourceWorker = new egt::plot::PlotSourceWorker(m_source, sessionId);
-    m_sourceWorker->moveToThread(m_sourceThread);
-    connect(m_sourceWorker, &egt::plot::PlotSourceWorker::batchReady, this, &PlotPane::onBatches);
-    connect(m_sourceWorker, &egt::plot::PlotSourceWorker::sourceStatus, this,
-            &PlotPane::onSourceStatus);
-    m_sourceThread->start();
-    m_sourceWorker->attach();
-    QMetaObject::invokeMethod(
-        m_sourceWorker, [worker = m_sourceWorker, spec = m_parserSpec]() { worker->setSpec(spec); },
-        Qt::QueuedConnection);
-    QMetaObject::invokeMethod(m_sourceWorker, "start", Qt::QueuedConnection);
-    m_attachButton->setEnabled(false);
-    m_detachButton->setEnabled(true);
-    m_sourceStatus->setText(QStringLiteral("已接入 %1，等待文本数值行…").arg(sessionId));
-}
+    if (hasRuntime(key)) {
+        m_sourceStatus->setText(QStringLiteral("该会话已经接入"));
+        return;
+    }
+    const bool firstSource = m_runtimes.isEmpty();
+    if (firstSource) {
+        m_seriesBySource.clear();
+        m_nextChartSeries = 0;
+        m_timer->stop();
+        m_startButton->setEnabled(true);
+        m_stopButton->setEnabled(false);
+        m_chart->setSeriesCount(2);
+        m_chart->clear();
+        m_samplesGenerated = 0;
+        m_chart->setFollowLatest(true);
+    }
 
-void PlotPane::detachRuntime()
-{
-    if (m_sourceWorker != nullptr) {
-        QMetaObject::invokeMethod(m_sourceWorker, "stop", Qt::BlockingQueuedConnection);
-        m_sourceWorker->detach();
+    const QStringList parts = key.split(QLatin1Char('|'));
+    if (parts.size() != 2) {
+        return;
     }
-    if (m_sourceThread != nullptr) {
-        m_sourceThread->quit();
-        m_sourceThread->wait(3000);
+    egt::IRawSource *source = parts.first() == QStringLiteral("net") ? m_networkSource : m_source;
+    if (source == nullptr) {
+        return;
     }
-    delete m_sourceWorker;
-    m_sourceWorker = nullptr;
-    if (m_sourceThread != nullptr) {
-        delete m_sourceThread;
-        m_sourceThread = nullptr;
-    }
-    m_attachedSession.clear();
-    m_attachButton->setEnabled(m_source != nullptr);
-    m_detachButton->setEnabled(false);
+    SourceRuntime runtime;
+    runtime.key = key;
+    runtime.sessionId = parts.at(1);
+    runtime.source = source;
+    runtime.thread = new QThread(this);
+    runtime.thread->setObjectName(QStringLiteral("plot-source"));
+    runtime.worker = new egt::plot::PlotSourceWorker(source, runtime.sessionId);
+    runtime.worker->moveToThread(runtime.thread);
+    connect(runtime.worker, &egt::plot::PlotSourceWorker::batchReady, this,
+            &PlotPane::onBatches);
+    connect(runtime.worker, &egt::plot::PlotSourceWorker::sourceStatus, this,
+            [this, key = key](quint64 chunks, quint64 points, quint64 droppedBytes,
+                              int queuedBytes) {
+                onSourceStatusFor(key, chunks, points, droppedBytes, queuedBytes);
+            });
+    runtime.thread->start();
+    runtime.worker->attach();
+    QMetaObject::invokeMethod(
+        runtime.worker,
+        [worker = runtime.worker, spec = m_parserSpec]() { worker->setSpec(spec); },
+        Qt::QueuedConnection);
+    QMetaObject::invokeMethod(runtime.worker, "start", Qt::QueuedConnection);
+    m_runtimes.append(runtime);
+    m_attachButton->setEnabled(true);
+    m_detachButton->setEnabled(true);
+    m_detachAllButton->setEnabled(true);
+    m_sourceStatus->setText(QStringLiteral("已接入 %1 个数据源").arg(m_runtimes.size()));
 }
 
 void PlotPane::detachSource()
 {
-    detachRuntime();
-    m_sourceStatus->setText(QStringLiteral("已断开数据源"));
+    detachRuntime(m_sourceCombo->currentData().toString());
 }
-
 void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
 {
+    struct Mapped {
+        int chartSeries = 0;
+        QString name;
+        QList<egt::plot::Sample> samples;
+    };
+    QList<Mapped> mapped;
     int highest = m_chart->seriesCount() - 1;
     for (const egt::plot::SeriesBatch &batch : batches) {
-        highest = std::max(highest, batch.series);
+        QHash<int, int> &mapping = m_seriesBySource[batch.sourceId];
+        int chartSeries = mapping.value(batch.series, -1);
+        if (chartSeries < 0) {
+            if (m_nextChartSeries >= 8) {
+                continue;
+            }
+            chartSeries = m_nextChartSeries++;
+            mapping.insert(batch.series, chartSeries);
+        }
+        QString name = batch.name;
+        if (m_runtimes.size() > 1 && !batch.sourceId.isEmpty() && !name.isEmpty()) {
+            name = batch.sourceId + QLatin1Char('.') + name;
+        }
+        mapped.append({chartSeries, name, batch.samples});
+        highest = std::max(highest, chartSeries);
     }
     if (highest + 1 > m_chart->seriesCount()) {
         m_chart->setSeriesCount(std::min(8, highest + 1));
+        applyStoredTransforms();
     }
-    for (const egt::plot::SeriesBatch &batch : batches) {
-        m_chart->setSeriesName(batch.series, batch.name);
-        SeriesBuffer *buffer = m_chart->series(batch.series);
+    for (const Mapped &batch : mapped) {
+        m_chart->setSeriesName(batch.chartSeries, batch.name);
+        SeriesBuffer *buffer = m_chart->series(batch.chartSeries);
         if (buffer == nullptr) {
             continue;
         }
@@ -506,9 +684,11 @@ void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
     m_chart->update();
 }
 
-void PlotPane::onSourceStatus(quint64 chunks, quint64 points, quint64 droppedBytes, int queuedBytes)
+void PlotPane::onSourceStatusFor(const QString &sessionId, quint64 chunks, quint64 points,
+                                 quint64 droppedBytes, int queuedBytes)
 {
-    if (m_sourceWorker == nullptr) {
+    Q_UNUSED(sessionId);
+    if (!m_runtimes.isEmpty() && m_runtimes.first().worker == nullptr) {
         return;
     }
     m_sourceStatus->setText(
@@ -517,7 +697,7 @@ void PlotPane::onSourceStatus(quint64 chunks, quint64 points, quint64 droppedByt
             .arg(points)
             .arg(queuedBytes)
             .arg(droppedBytes));
-    if (!m_attachedSession.isEmpty()) {
+    if (m_runtimes.size() > 0) {
         m_status->setText(QStringLiteral("数据源运行中 · %1 点").arg(points));
     }
 }
@@ -619,6 +799,9 @@ void PlotPane::onPainted(qint64 elapsedMs, int buckets)
 void PlotPane::shutdown()
 {
     m_timer->stop();
-    detachRuntime();
+    detachAllRuntimes();
     stopFileLoader();
+    if (m_networkSource != nullptr) {
+        m_networkSource->shutdown();
+    }
 }

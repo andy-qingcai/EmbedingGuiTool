@@ -38,6 +38,10 @@ public:
     void append(double x, double y);
     void append(const PlotPoint *points, qsizetype count);
     void clear();
+    /// Display transform y' = y * gain + offset; raw samples stay untouched.
+    void setTransform(double gain, double offset);
+    double gain() const;
+    double offset() const;
 
     qsizetype size() const;
     qsizetype capacity() const;
@@ -69,4 +73,6 @@ private:
     qsizetype m_size = 0;
     std::deque<HistoryBlock> m_history;
     quint64 m_summarized = 0;
+    double m_gain = 1.0;
+    double m_offset = 0.0;
 };

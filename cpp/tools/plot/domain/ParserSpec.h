@@ -7,11 +7,12 @@
 
 namespace egt::plot {
 
-enum class ParseKind { Auto, KeyValue, Delimited, Regex };
+enum class ParseKind { Auto, KeyValue, Delimited, Regex, Printf };
 
 /// How a text line becomes named numbers. `Auto` accepts key=value pairs when
 /// present, otherwise numeric columns; `Delimited` splits explicit columns;
-/// `Regex` uses named capture groups.
+/// `Regex` uses named capture groups; `Printf` converts printf-style formats
+/// into one or more message rules (one per line).
 struct ParserSpec {
     ParseKind kind = ParseKind::Auto;
     QString delimiter; // empty = comma/whitespace detection

@@ -5,11 +5,13 @@
 #include "tools/plot/domain/Sample.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QWidget>
 
 class PlotChart;
 class QComboBox;
 class QLineEdit;
+class QPlainTextEdit;
 class QLabel;
 class QPushButton;
 class QSpinBox;
@@ -28,7 +30,8 @@ class PlotSourceWorker;
 class PlotPane : public QWidget {
     Q_OBJECT
 public:
-    explicit PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent = nullptr);
+    explicit PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource,
+                      Settings *settings, QWidget *parent = nullptr);
     ~PlotPane() override;
     void startDemo();
     void shutdown();
@@ -46,18 +49,24 @@ private slots:
     void attachSource();
     void tryAttachPending();
     void applyParser();
+    void openCurveSettings();
     void detachSource();
     void onBatches(const QList<egt::plot::SeriesBatch> &batches);
-    void onSourceStatus(quint64 chunks, quint64 points, quint64 droppedBytes, int queuedBytes);
     void onFileFinished(bool ok, const QString &message, quint64 lines, quint64 points);
 
 private:
     void startSyntheticDemo();
     void tryAttachDemoSource();
-    void detachRuntime();
+    void detachRuntime(const QString &key);
+    void detachAllRuntimes();
+    bool hasRuntime(const QString &key) const;
+    void onSourceStatusFor(const QString &sessionId, quint64 chunks, quint64 points,
+                           quint64 droppedBytes, int queuedBytes);
     void stopFileLoader();
+    void applyStoredTransforms();
 
     egt::IRawSource *m_source = nullptr;
+    egt::IRawSource *m_networkSource = nullptr;
     Settings *m_settings = nullptr;
     PlotChart *m_chart = nullptr;
     QSpinBox *m_rateSpin = nullptr;
@@ -69,23 +78,32 @@ private:
     QPushButton *m_openSerialButton = nullptr;
     QComboBox *m_parseKindCombo = nullptr;
     QLineEdit *m_delimiterEdit = nullptr;
-    QLineEdit *m_patternEdit = nullptr;
+    QPlainTextEdit *m_patternEdit = nullptr;
     QPushButton *m_parserApplyButton = nullptr;
+    QPushButton *m_curveSettingsButton = nullptr;
     QLabel *m_parserStatus = nullptr;
-    QString m_pendingAttachSession;
+    QString m_pendingAttachKey;
     int m_attachRetries = 0;
     QPushButton *m_attachButton = nullptr;
     QPushButton *m_detachButton = nullptr;
+    QPushButton *m_detachAllButton = nullptr;
     QPushButton *m_refreshButton = nullptr;
     QPushButton *m_fileButton = nullptr;
     QLabel *m_status = nullptr;
     QLabel *m_sourceStatus = nullptr;
     QTimer *m_timer = nullptr;
-    QThread *m_sourceThread = nullptr;
-    egt::plot::PlotSourceWorker *m_sourceWorker = nullptr;
+    struct SourceRuntime {
+        QString key;
+        QString sessionId;
+        egt::IRawSource *source = nullptr;
+        QThread *thread = nullptr;
+        egt::plot::PlotSourceWorker *worker = nullptr;
+    };
+    QList<SourceRuntime> m_runtimes;
+    QHash<QString, QHash<int, int>> m_seriesBySource;
+    int m_nextChartSeries = 0;
     QThread *m_fileThread = nullptr;
     egt::plot::PlotFileWorker *m_fileWorker = nullptr;
-    QString m_attachedSession;
     egt::plot::ParserSpec m_parserSpec;
     QElapsedTimer m_clock;
     qint64 m_lastTickMs = 0;

@@ -103,6 +103,28 @@ void SeriesBuffer::clear()
     m_summarized = 0;
 }
 
+void SeriesBuffer::setTransform(double gain, double offset)
+{
+    QMutexLocker locker(&m_mutex);
+    if (!std::isfinite(gain) || !std::isfinite(offset)) {
+        return;
+    }
+    m_gain = gain;
+    m_offset = offset;
+}
+
+double SeriesBuffer::gain() const
+{
+    QMutexLocker locker(&m_mutex);
+    return m_gain;
+}
+
+double SeriesBuffer::offset() const
+{
+    QMutexLocker locker(&m_mutex);
+    return m_offset;
+}
+
 qsizetype SeriesBuffer::size() const
 {
     QMutexLocker locker(&m_mutex);
@@ -187,7 +209,8 @@ SeriesValueAtX SeriesBuffer::valueAt(double x) const
                 }
             }
             const PlotPoint &point = rawPoint(best);
-            return {true, false, point.x, point.y, point.y, point.y};
+            const double y = point.y * m_gain + m_offset;
+            return {true, false, point.x, y, y, y};
         }
     }
     if (!m_history.empty()) {
@@ -196,7 +219,10 @@ SeriesValueAtX SeriesBuffer::valueAt(double x) const
                                        return block.x1 < value;
                                    });
         if (it != m_history.cend() && x >= it->x0) {
-            return {true, true, x, (it->min + it->max) / 2.0, it->min, it->max};
+            const double low = it->min * m_gain + m_offset;
+            const double high = it->max * m_gain + m_offset;
+            return {true, true, x, (low + high) / 2.0,
+                    m_gain >= 0 ? low : high, m_gain >= 0 ? high : low};
         }
     }
     return {};
@@ -234,9 +260,12 @@ std::vector<PlotBucket> SeriesBuffer::minMaxBuckets(
         }
         // A coarse block may span many pixel columns; note both ends and the
         // centre so the envelope does not disappear at old zoom levels.
-        note(block.x0, block.min, block.max);
-        note(block.x1, block.min, block.max);
-        note((block.x0 + block.x1) / 2, block.min, block.max);
+        const double low = block.min * m_gain + m_offset;
+        const double high = block.max * m_gain + m_offset;
+        note(block.x0, m_gain >= 0 ? low : high, m_gain >= 0 ? high : low);
+        note(block.x1, m_gain >= 0 ? low : high, m_gain >= 0 ? high : low);
+        note((block.x0 + block.x1) / 2, m_gain >= 0 ? low : high,
+             m_gain >= 0 ? high : low);
     }
     const qsizetype cap = static_cast<qsizetype>(m_points.size());
     for (qsizetype i = 0; i < m_size; ++i) {
@@ -244,7 +273,8 @@ std::vector<PlotBucket> SeriesBuffer::minMaxBuckets(
         if (point.x < xMin || point.x > xMax) {
             continue;
         }
-        note(point.x, point.y, point.y);
+        const double y = point.y * m_gain + m_offset;
+        note(point.x, y, y);
     }
     return buckets;
 }

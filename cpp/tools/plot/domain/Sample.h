@@ -15,6 +15,7 @@ struct SeriesBatch {
     int series = 0;
     QList<Sample> samples;
     QString name;
+    QString sourceId;
 };
 
 } // namespace egt::plot

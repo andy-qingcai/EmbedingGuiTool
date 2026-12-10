@@ -1,6 +1,7 @@
 #include "tools/plot/module.h"
 
 #include "core/Settings.h"
+#include "tools/plot/infrastructure/NetworkSource.h"
 #include "platform/ServiceRegistry.h"
 
 #include "tools/plot/PlotPane.h"
@@ -22,10 +23,12 @@ public:
             return;
         }
         m_source = host.services().get<IRawSource>();
+        m_networkSource = std::make_shared<plot::NetworkSource>();
         m_settings = host.services().get<Settings>();
         host.addPane({QStringLiteral("plot.main"), QStringLiteral("绘图（性能）"),
                       [this](QWidget *parent) -> QWidget * {
-                          auto *pane = new PlotPane(m_source.get(), m_settings.get(), parent);
+                          auto *pane = new PlotPane(m_source.get(), m_networkSource.get(),
+                                                    m_settings.get(), parent);
                           m_pane = pane;
                           return pane;
                       }});
@@ -48,6 +51,7 @@ public:
 
 private:
     std::shared_ptr<IRawSource> m_source;
+    std::shared_ptr<plot::NetworkSource> m_networkSource;
     std::shared_ptr<Settings> m_settings;
     QPointer<PlotPane> m_pane;
 };

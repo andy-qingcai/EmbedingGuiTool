@@ -48,6 +48,8 @@ add_library(egt_ui STATIC
     tools/plot/domain/ParserSpec.cpp
     tools/plot/application/PlotSourceWorker.cpp
     tools/plot/application/PlotFileWorker.cpp
+    tools/plot/infrastructure/NetworkSource.cpp
+    tools/plot/infrastructure/NetworkWorker.cpp
     tools/plot/module.cpp
     tools/heatmap/HeatmapWidget.cpp
     tools/heatmap/HeatmapPane.cpp
@@ -60,7 +62,7 @@ add_library(egt_ui STATIC
     tools/crc/module.cpp
     tools/heatmap/module.cpp
 )
-target_link_libraries(egt_ui PUBLIC egt_core egt_tool_serial Qt6::Widgets)
+target_link_libraries(egt_ui PUBLIC egt_core egt_tool_serial Qt6::Widgets Qt6::Network)
 
 add_subdirectory(tools)
 

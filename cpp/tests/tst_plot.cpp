@@ -5,6 +5,9 @@
 #include "tools/plot/PlotPane.h"
 #include "tools/plot/PlotChart.h"
 #include "tools/serial/application/SerialService.h"
+#include "tools/plot/infrastructure/NetworkSource.h"
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QComboBox>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -25,6 +28,8 @@ private slots:
     void capturePrefixStripsDirections();
     void keyValuePairsParse();
     void parserSpecParsesRows();
+    void printfRulesSplitDifferentMessages();
+    void networkSourceReadsLoopbackTcp();
     void paneOpensAndPlotsASimulatedSession();
     void hoverDrawsAReadout();
     void refreshTimerPaintsWhileIdle();
@@ -161,7 +166,7 @@ void TestPlot::paneOpensAndPlotsASimulatedSession()
 {
     QTemporaryDir dir;
     egt::serial::SerialService serial(dir.path());
-    PlotPane pane(&serial, nullptr);
+    PlotPane pane(&serial, nullptr, nullptr);
     pane.show();
     auto *combo = pane.findChild<QComboBox *>(QStringLiteral("plot.source"));
     auto *openButton = pane.findChild<QPushButton *>(QStringLiteral("plot.openSerial"));
@@ -232,6 +237,54 @@ void TestPlot::followLatestTracksTheNewestData()
     QVERIFY(chart.xRange().left() >= 0.0);
     QVERIFY(chart.xRange().right() >= 200.0);
     QVERIFY(chart.xRange().width() <= 10.01);
+}
+
+void TestPlot::printfRulesSplitDifferentMessages()
+{
+    egt::plot::ParserSpec spec;
+    spec.kind = egt::plot::ParseKind::Printf;
+    spec.pattern = QStringLiteral(
+        "TEMP :: T=%f,H=%f | time,temp,hum\n"
+        "ACC :: A=%f,%f,%f | time,ax,ay,az");
+    QString error;
+    QVERIFY2(spec.validate(&error), qPrintable(error));
+    auto row = egt::plot::parseRow(QByteArrayLiteral("T=1.5,H=42.0"), spec, 9);
+    QCOMPARE(row.x, 1.5);
+    QCOMPARE(row.values.size(), 1);
+    QCOMPARE(row.values[0].first, QStringLiteral("temp"));
+    QCOMPARE(row.values[0].second, 42.0);
+    row = egt::plot::parseRow(QByteArrayLiteral("A=2.0,3.0,4.0"), spec, 9);
+    QCOMPARE(row.x, 2.0);
+    QCOMPARE(row.values.size(), 2);
+    QCOMPARE(row.values[0].first, QStringLiteral("ax"));
+    QVERIFY(egt::plot::parseRow(QByteArrayLiteral("noise"), spec, 9).values.isEmpty());
+}
+
+void TestPlot::networkSourceReadsLoopbackTcp()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    egt::plot::NetworkSource source;
+    struct Collector : egt::IRawSourceListener {
+        QByteArray bytes;
+        void onRawChunk(const egt::RawChunk &chunk) override { bytes += chunk.bytes; }
+    } collector;
+    source.subscribe(&collector);
+    QString error;
+    const QString id = source.openSession(
+        egt::SourceOpenRequest{QStringLiteral("tcp://127.0.0.1:%1")
+                                   .arg(server.serverPort()), 115200, false},
+        &error);
+    QVERIFY2(!id.isEmpty(), qPrintable(error));
+    QVERIFY(QTest::qWaitFor([&server]() { return server.hasPendingConnections(); }, 3000));
+    QTcpSocket *socket = server.nextPendingConnection();
+    QVERIFY(socket != nullptr);
+    socket->write("1 2.5\n");
+    socket->flush();
+    QTRY_VERIFY_WITH_TIMEOUT(collector.bytes.contains("2.5"), 3000);
+    QCOMPARE(source.sourceSessions().size(), 1);
+    source.closeSession(id);
+    source.shutdown();
 }
 
 QTEST_MAIN(TestPlot)

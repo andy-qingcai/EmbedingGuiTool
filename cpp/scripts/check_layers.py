@@ -58,7 +58,7 @@ def main() -> int:
                    for token in TRANSPORT_INCLUDES):
                 # Tests may spin up loopback fakes; production transports are
                 # only allowed in an infrastructure layer.
-                allowed = layer in {"infrastructure", "tests"}
+                allowed = layer in {"infrastructure", "tests"} or rel.parts[0] == "tests"
                 if not allowed:
                     problems.append(f"{rel}: transport include outside infrastructure: {include}")
         if rel.parts[0] == "platform" and any(i.startswith("tools/") for i in includes):

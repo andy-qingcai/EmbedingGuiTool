@@ -11,6 +11,7 @@ private slots:
     void seriesWrapsAndKeepsLatest();
     void summarizedHistoryKeepsOldRanges();
     void valueAtPrefersRawAndFallsBackToHistory();
+    void transformScalesRawAndHistoryValues();
     void bucketsPreserveMinMax();
     void bucketsIgnoreOutsideRange();
 };
@@ -113,6 +114,28 @@ void TestCore::valueAtPrefersRawAndFallsBackToHistory()
     QVERIFY(!recent.summarized);
     QCOMPARE(recent.y, 4.0);
     QVERIFY(!series.valueAt(9.0).has);
+}
+
+void TestCore::transformScalesRawAndHistoryValues()
+{
+    SeriesBuffer series(10);
+    const PlotPoint points[] = {{1, 2}, {2, 3}};
+    series.append(points, 2);
+    series.setTransform(3.0, 1.0);
+    QCOMPARE(series.valueAt(1.0).y, 7.0);
+    const auto buckets = series.minMaxBuckets(0, 3, 3);
+    bool found = false;
+    for (const PlotBucket &bucket : buckets) {
+        if (bucket.has) {
+            QCOMPARE(bucket.min, 7.0);
+            QCOMPARE(bucket.max, 10.0);
+            found = true;
+            break;
+        }
+    }
+    QVERIFY(found);
+    series.setTransform(-1.0, 0.0);
+    QCOMPARE(series.valueAt(1.0).y, -2.0);
 }
 
 QTEST_APPLESS_MAIN(TestCore)

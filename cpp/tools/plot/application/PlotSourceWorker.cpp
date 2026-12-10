@@ -160,7 +160,8 @@ void PlotSourceWorker::drain()
         if (!it.value().isEmpty()) {
             batches.append(SeriesBatch{it.key(), it.value(),
                                       m_seriesNames.value(it.key(),
-                                                          QStringLiteral("ch%1").arg(it.key() + 1))});
+                                                          QStringLiteral("ch%1").arg(it.key() + 1)),
+                                      m_sessionId});
         }
     }
     if (!batches.isEmpty()) {
