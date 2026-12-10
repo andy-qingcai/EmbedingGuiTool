@@ -475,11 +475,12 @@ QByteArray SerialWorker::makePerfChunk()
 
 QByteArray SerialWorker::makeSensorLine()
 {
-    if (m_simCounter % 10 != 0 && m_simCounter != 0) {
+    // One sample every 200 ms (the worker ticks at 5 ms).
+    if (m_simCounter % 40 != 0 && m_simCounter != 0) {
         ++m_simCounter;
         return {};
     }
-    const double t = static_cast<double>(m_simCounter) / 10.0;
+    const double t = static_cast<double>(m_simCounter) * 0.2;
     ++m_simCounter;
     return QStringLiteral("t=%1 temp=%2 hum=%3\n")
         .arg(t, 0, 'f', 1)
