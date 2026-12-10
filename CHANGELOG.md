@@ -7,18 +7,21 @@
 
 ### 新增
 
-- **C++/Qt6 性能工程（实验，独立 0.1.0）**：新建 `cpp/` 工程（CMake + Qt 6 Widgets/SerialPort/Test），
-  提供工作台壳、串口调试（独立线程、4 MiB 有界环形缓冲、16 ms 批量抽取、原始 `.bin` 落盘、
-  `sim://perf` 约 6.5 MB/s 模拟源）、绘图（100 万点/曲线环形、每像素 min/max 包络、缩放/平移）
-  与热图（8–256 方阵、60 fps、QImage 最近邻绘制）。macOS arm64 构建、QtTest 与 offscreen
-  冒烟通过；基准 1M 点追加 0.31 ms、折 1200 桶中位 4.11 ms、8×200k 点绘制中位 1.29 ms。
+- **C++/Qt6 工程**：`IToolModule`/`IToolHost`/`ServiceRegistry` 静态契约；串口多会话服务
+  （每会话 worker、完整串口参数、按块/按行分帧、发送、`EGTS` binlog + 可读 `.log`、
+  `sim://perf/echo/sensor/binary/matrix`）；绘图接入真实会话（按行数值解析、多分辨率
+  min/max 历史、包络+中心线、缩放/平移）；热图接入二进制定长帧（帧头/行列/格式/字节序/
+  偏移/帧长、回放/逐帧/跟随最新、火焰/灰度/Viridis）；CRC；浅色/深色/跟随系统主题与设置/
+  窗口状态持久化。修复大绘图缩放后旧区间不渲染：淘汰点折成有界 min/max 历史，不再丢失。
+  macOS arm64 构建、6 个 QtTest 与 offscreen 冒烟通过；基准 1M 点追加 0.47 ms、折 1200 桶
+  中位 2.11 ms、8×200k 点全范围绘制中位 4.04 ms。
 - `.github/workflows/cpp.yml`：C++ 工程的 macOS/Windows/Linux 构建 + 测试 + 基准（仓库无 remote，
   尚未在 Actions 执行）。
 
 ### 说明
 
-- C++ 版不是功能对等版：插件契约、PPK2、网络、固件、RTT、HCI、产测仍在 Python 版。
-- C++ 版只在 macOS arm64 构建过；未接真实串口/硬件，Windows/Linux C++ 构建未验证。
+- C++ 版仍在补齐：PPK2、网络、固件、RTT、HCI、产测在独立 worktree 移植，合并后再登记。
+- C++ 版只在 macOS arm64 构建过；串口只跑过 `sim://` 端点，未接真实硬件。
 
 ## [0.7.0] - 2026-12-10
 
