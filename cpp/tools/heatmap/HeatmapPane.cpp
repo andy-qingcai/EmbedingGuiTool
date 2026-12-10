@@ -562,6 +562,9 @@ void HeatmapPane::onSourceStatus(quint64 frames, quint64 skippedBytes, quint64 b
             .arg(skippedBytes)
             .arg(badFrames)
             .arg(queuedBytes));
+    if (!m_attachedSession.isEmpty()) {
+        m_status->setText(QStringLiteral("数据源运行中 · %1 帧").arg(frames));
+    }
 }
 
 void HeatmapPane::renderCurrent()
