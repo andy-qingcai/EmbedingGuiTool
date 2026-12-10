@@ -10,19 +10,23 @@ EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具�
 
 ## C++/Qt6 性能工程（独立于 Python 规则）
 
-`cpp/` 是性能敏感路径的新 C++/Qt6 工程（独立版本 0.1.0），Python 版继续作为功能参照：
-工作台壳 + 串口（独立线程/有界 ring/批量显示）+ 绘图（每像素 min/max 包络）+ 热图。
-它**不受** Python 的四层 import 规则约束，但保持同样的原则：IO/处理不在 GUI 线程、
-所有增长缓冲有上限、采样原始字节落盘。
+`cpp/` 是性能敏感路径的 C++/Qt6 工程（独立版本 0.1.0），Python 版继续作为功能参照。
+已移植十一个内置工具：串口、PPK2、绘图、热图、CRC、网络、固件、RTT、HCI、产测；
+静态 `IToolModule`/`IToolHost`/`ServiceRegistry` + 每工具静态库，工具间只经 `IRawSource`
+（实现见 `cpp/ARCHITECTURE.md`）。它**不受** Python 的四层 import 规则约束，但保持同样的
+原则：IO/处理不在 GUI 线程、所有增长缓冲有上限、采样原始字节落盘。
 
 ```bash
-./cpp/scripts/build.sh      # Qt6 Widgets/SerialPort/Test + CMake + Ninja
-./cpp/scripts/smoke.sh      # offscreen 演示 + 基准
+./cpp/scripts/build.sh          # Qt6 + CMake + Ninja（含分层检查与 13 个测试）
+./cpp/scripts/smoke.sh          # offscreen 演示 + 基准
+./cpp/scripts/package_macos.sh  # macOS .app + zip（macdeployqt）
 ```
 
-状态：C++ 版未功能对等（插件契约、PPK2、网络、固件、RTT、HCI、产测仍在 Python 版）；
-只在 macOS arm64 构建过，Windows/Linux 由 `.github/workflows/cpp.yml` 准备但未执行。
-改 C++ 侧先读 [cpp/README.md](cpp/README.md)；不要让 Python 的架构测试去扫描 `cpp/`。
+状态：十一个工具均有 QtTest（13 个测试目标，含真实 `sim://`/loopback 集成）；只在
+macOS arm64 构建过，Windows/Linux 由 `.github/workflows/cpp.yml` 准备但未执行；
+真实硬件（串口/PPK2/J-Link）未验证。`cpp/scripts/package_macos.sh` 产出 macOS `.app` + zip。
+改 C++ 侧先读 [cpp/README.md](cpp/README.md) 与 [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md)；
+不要让 Python 的架构测试去扫描 `cpp/`。
 
 ## 铁律（高于一切）
 
