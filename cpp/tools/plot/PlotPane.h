@@ -15,6 +15,7 @@ class QThread;
 class QTimer;
 
 namespace egt::plot {
+class PlotFileWorker;
 class PlotSourceWorker;
 }
 
@@ -37,15 +38,18 @@ private slots:
     void benchmark();
     void onPainted(qint64 elapsedMs, int buckets);
     void refreshSources();
+    void openFile();
     void attachSource();
     void detachSource();
     void onBatches(const QList<egt::plot::SeriesBatch> &batches);
     void onSourceStatus(quint64 chunks, quint64 points, quint64 droppedBytes, int queuedBytes);
+    void onFileFinished(bool ok, const QString &message, quint64 lines, quint64 points);
 
 private:
     void startSyntheticDemo();
     void tryAttachDemoSource();
     void detachRuntime();
+    void stopFileLoader();
 
     egt::IRawSource *m_source = nullptr;
     PlotChart *m_chart = nullptr;
@@ -57,11 +61,14 @@ private:
     QPushButton *m_attachButton = nullptr;
     QPushButton *m_detachButton = nullptr;
     QPushButton *m_refreshButton = nullptr;
+    QPushButton *m_fileButton = nullptr;
     QLabel *m_status = nullptr;
     QLabel *m_sourceStatus = nullptr;
     QTimer *m_timer = nullptr;
     QThread *m_sourceThread = nullptr;
     egt::plot::PlotSourceWorker *m_sourceWorker = nullptr;
+    QThread *m_fileThread = nullptr;
+    egt::plot::PlotFileWorker *m_fileWorker = nullptr;
     QString m_attachedSession;
     QElapsedTimer m_clock;
     qint64 m_lastTickMs = 0;

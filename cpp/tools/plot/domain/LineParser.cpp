@@ -6,6 +6,25 @@
 
 namespace egt::plot {
 
+CaptureLine splitCapturePrefix(const QByteArray &line)
+{
+    static const QRegularExpression prefix(
+        QStringLiteral("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?\\]"
+                       "\\s+(RX|TX|SYS) ?"));
+    const QString text = QString::fromUtf8(line);
+    const auto match = prefix.match(text);
+    if (!match.hasMatch()) {
+        CaptureLine result;
+        result.text = line;
+        return result;
+    }
+    CaptureLine result;
+    result.isCapture = true;
+    result.received = match.captured(1) == QStringLiteral("RX");
+    result.text = text.mid(match.capturedEnd()).toUtf8();
+    return result;
+}
+
 QList<double> parseNumberColumns(const QByteArray &line)
 {
     static const QRegularExpression pattern(

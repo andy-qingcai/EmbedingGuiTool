@@ -10,4 +10,14 @@ namespace egt::plot {
 /// Widgets.
 QList<double> parseNumberColumns(const QByteArray &line);
 
+struct CaptureLine {
+    bool isCapture = false;
+    bool received = true;
+    QByteArray text;
+};
+
+/// Strip the `[YYYY-mm-dd HH:MM:SS.mmm] RX|TX|SYS ` prefix written by the
+/// serial capture log. Non-capture lines pass through unchanged.
+CaptureLine splitCapturePrefix(const QByteArray &line);
+
 } // namespace egt::plot

@@ -114,7 +114,11 @@ void PlotSourceWorker::drain()
             }
             const QByteArray line = m_textBuffer.mid(start, newline - start).trimmed();
             start = newline + 1;
-            const QList<double> columns = parseNumberColumns(line);
+            const CaptureLine capture = splitCapturePrefix(line);
+            if (capture.isCapture && !capture.received) {
+                continue;
+            }
+            const QList<double> columns = parseNumberColumns(capture.text);
             if (columns.size() < 2) {
                 continue;
             }

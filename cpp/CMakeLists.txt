@@ -45,6 +45,7 @@ add_library(egt_ui STATIC
     tools/plot/PlotPane.cpp
     tools/plot/domain/LineParser.cpp
     tools/plot/application/PlotSourceWorker.cpp
+    tools/plot/application/PlotFileWorker.cpp
     tools/plot/module.cpp
     tools/heatmap/HeatmapWidget.cpp
     tools/heatmap/HeatmapPane.cpp

@@ -15,6 +15,7 @@ class TestPlot : public QObject {
 private slots:
     void resetViewShowsEveryRetainedRegion();
     void numberColumnsParseRows();
+    void capturePrefixStripsDirections();
 };
 
 namespace {
@@ -83,6 +84,22 @@ void TestPlot::numberColumnsParseRows()
     values = egt::plot::parseNumberColumns(QByteArrayLiteral("1, -2.5, 3e2"));
     QCOMPARE(values, QList<double>({1.0, -2.5, 300.0}));
     QVERIFY(egt::plot::parseNumberColumns(QByteArrayLiteral("no numbers")).isEmpty());
+}
+
+void TestPlot::capturePrefixStripsDirections()
+{
+    auto line = egt::plot::splitCapturePrefix(
+        QByteArrayLiteral("[2026-12-10 22:00:00.123] RX t=4.0 temp=21.9"));
+    QVERIFY(line.isCapture);
+    QVERIFY(line.received);
+    QCOMPARE(line.text, QByteArrayLiteral("t=4.0 temp=21.9"));
+    line = egt::plot::splitCapturePrefix(
+        QByteArrayLiteral("[2026-12-10 22:00:00.123] TX hello"));
+    QVERIFY(line.isCapture);
+    QVERIFY(!line.received);
+    line = egt::plot::splitCapturePrefix(QByteArrayLiteral("plain 1 2"));
+    QVERIFY(!line.isCapture);
+    QVERIFY(line.received);
 }
 
 QTEST_MAIN(TestPlot)

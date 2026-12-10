@@ -2,9 +2,11 @@
 
 #include "core/SeriesBuffer.h"
 #include "tools/plot/PlotChart.h"
+#include "tools/plot/application/PlotFileWorker.h"
 #include "tools/plot/application/PlotSourceWorker.h"
 
 #include <QComboBox>
+#include <QFileDialog>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -54,6 +56,7 @@ PlotPane::PlotPane(egt::IRawSource *source, QWidget *parent) : QWidget(parent), 
     m_sourceCombo = new QComboBox(this);
     m_sourceCombo->setMinimumWidth(260);
     m_refreshButton = new QPushButton(QStringLiteral("刷新会话"), this);
+    m_fileButton = new QPushButton(QStringLiteral("打开文件…"), this);
     m_attachButton = new QPushButton(QStringLiteral("接入会话"), this);
     m_detachButton = new QPushButton(QStringLiteral("断开"), this);
     m_detachButton->setEnabled(false);
@@ -64,6 +67,7 @@ PlotPane::PlotPane(egt::IRawSource *source, QWidget *parent) : QWidget(parent), 
     sourceRow->addWidget(new QLabel(QStringLiteral("数据源"), this));
     sourceRow->addWidget(m_sourceCombo, 1);
     sourceRow->addWidget(m_refreshButton);
+    sourceRow->addWidget(m_fileButton);
     sourceRow->addWidget(m_attachButton);
     sourceRow->addWidget(m_detachButton);
     sourceRow->addWidget(m_sourceStatus, 1);
@@ -91,6 +95,7 @@ PlotPane::PlotPane(egt::IRawSource *source, QWidget *parent) : QWidget(parent), 
         m_chart->setSeriesCount(count);
     });
     connect(m_refreshButton, &QPushButton::clicked, this, &PlotPane::refreshSources);
+    connect(m_fileButton, &QPushButton::clicked, this, &PlotPane::openFile);
     connect(m_attachButton, &QPushButton::clicked, this, &PlotPane::attachSource);
     connect(m_detachButton, &QPushButton::clicked, this, &PlotPane::detachSource);
     refreshSources();
@@ -176,6 +181,61 @@ void PlotPane::tryAttachDemoSource()
     QTimer::singleShot(200, this, &PlotPane::tryAttachDemoSource);
 }
 
+void PlotPane::openFile()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("打开数据文件"), QString(),
+        QStringLiteral("文本/日志 (*.log *.txt *.csv);;所有文件 (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    detachRuntime();
+    stopFileLoader();
+    m_timer->stop();
+    m_startButton->setEnabled(true);
+    m_stopButton->setEnabled(false);
+    m_chart->setSeriesCount(2);
+    m_chart->clear();
+    m_samplesGenerated = 0;
+    m_fileThread = new QThread(this);
+    m_fileThread->setObjectName(QStringLiteral("plot-file"));
+    m_fileWorker = new egt::plot::PlotFileWorker();
+    m_fileWorker->moveToThread(m_fileThread);
+    connect(m_fileWorker, &egt::plot::PlotFileWorker::batchReady, this, &PlotPane::onBatches);
+    connect(m_fileWorker, &egt::plot::PlotFileWorker::finished, this,
+            &PlotPane::onFileFinished);
+    m_fileThread->start();
+    m_sourceStatus->setText(QStringLiteral("正在载入 %1…").arg(path));
+    QMetaObject::invokeMethod(
+        m_fileWorker, [worker = m_fileWorker, path]() { worker->load(path); },
+        Qt::QueuedConnection);
+}
+
+void PlotPane::onFileFinished(bool ok, const QString &message, quint64 lines, quint64 points)
+{
+    Q_UNUSED(lines);
+    Q_UNUSED(points);
+    m_sourceStatus->setText(message);
+    if (!ok) {
+        m_status->setText(message);
+    }
+    m_chart->resetView();
+}
+
+void PlotPane::stopFileLoader()
+{
+    if (m_fileThread != nullptr) {
+        m_fileThread->quit();
+        m_fileThread->wait(3000);
+    }
+    delete m_fileWorker;
+    m_fileWorker = nullptr;
+    if (m_fileThread != nullptr) {
+        delete m_fileThread;
+        m_fileThread = nullptr;
+    }
+}
+
 void PlotPane::attachSource()
 {
     if (m_source == nullptr) {
@@ -187,6 +247,7 @@ void PlotPane::attachSource()
         return;
     }
     detachRuntime();
+    stopFileLoader();
     m_timer->stop();
     m_startButton->setEnabled(true);
     m_stopButton->setEnabled(false);
@@ -374,4 +435,5 @@ void PlotPane::shutdown()
 {
     m_timer->stop();
     detachRuntime();
+    stopFileLoader();
 }
