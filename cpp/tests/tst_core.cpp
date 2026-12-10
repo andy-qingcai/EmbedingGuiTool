@@ -1,0 +1,80 @@
+#include "core/RingBuffer.h"
+#include "core/SeriesBuffer.h"
+
+#include <QtTest>
+
+class TestCore : public QObject {
+    Q_OBJECT
+private slots:
+    void ringWrapsAndReadsInOrder();
+    void ringDropsOldestWhenFull();
+    void seriesWrapsAndKeepsLatest();
+    void bucketsPreserveMinMax();
+    void bucketsIgnoreOutsideRange();
+};
+
+void TestCore::ringWrapsAndReadsInOrder()
+{
+    RingBuffer ring(8);
+    ring.append("abcdef", 6);
+    QCOMPARE(ring.read(2), QByteArray("ab"));
+    ring.append("ghij", 4); // wraps: cd ef gh ij
+    QCOMPARE(ring.read(8), QByteArray("cdefghij"));
+    QCOMPARE(ring.size(), 0);
+}
+
+void TestCore::ringDropsOldestWhenFull()
+{
+    RingBuffer ring(4);
+    ring.append("abc", 3);
+    ring.append("de", 2);
+    QCOMPARE(ring.droppedBytes(), quint64(1));
+    QCOMPARE(ring.readAll(), QByteArray("bcde"));
+    ring.append("XYZWQ", 5);
+    QCOMPARE(ring.readAll(), QByteArray("YZWQ"));
+    QCOMPARE(ring.droppedBytes(), quint64(2));
+}
+
+void TestCore::seriesWrapsAndKeepsLatest()
+{
+    SeriesBuffer series(4);
+    const PlotPoint points[] = {{1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 5}};
+    series.append(points, 5);
+    QCOMPARE(series.size(), qsizetype(4));
+    QCOMPARE(series.droppedPoints(), quint64(1));
+    PlotPoint latest;
+    QVERIFY(series.latest(&latest));
+    QCOMPARE(latest.x, 5.0);
+    QCOMPARE(series.firstX(), 2.0);
+}
+
+void TestCore::bucketsPreserveMinMax()
+{
+    SeriesBuffer series(100);
+    const PlotPoint points[] = {{0, 10}, {0.4, -5}, {0.6, 20}, {1.0, 1}};
+    series.append(points, 4);
+    const auto buckets = series.minMaxBuckets(0, 1, 3);
+    QCOMPARE(buckets.size(), size_t(3));
+    QVERIFY(buckets[0].has);
+    QCOMPARE(buckets[0].min, 10.0);
+    QCOMPARE(buckets[0].max, 10.0);
+    QVERIFY(buckets[1].has);
+    QCOMPARE(buckets[1].min, -5.0);
+    QCOMPARE(buckets[1].max, 20.0);
+    QVERIFY(buckets[2].has);
+    QCOMPARE(buckets[2].min, 1.0);
+    QCOMPARE(buckets[2].max, 1.0);
+}
+
+void TestCore::bucketsIgnoreOutsideRange()
+{
+    SeriesBuffer series(10);
+    const PlotPoint points[] = {{-1, 5}, {20, 7}, {30, 9}};
+    series.append(points, 3);
+    const auto buckets = series.minMaxBuckets(0, 10, 4);
+    QVERIFY(std::none_of(buckets.begin(), buckets.end(),
+                         [](const PlotBucket &bucket) { return bucket.has; }));
+}
+
+QTEST_APPLESS_MAIN(TestCore)
+#include "tst_core.moc"

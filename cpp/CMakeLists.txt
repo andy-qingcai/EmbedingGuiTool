@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.21)
+project(egt_cpp VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_AUTOUIC ON)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets SerialPort Test)
+
+add_library(egt_core STATIC
+    core/RingBuffer.cpp
+    core/SeriesBuffer.cpp
+    core/LogBus.cpp
+    tools/serial/SerialWorker.cpp
+    tools/serial/SerialSession.cpp
+)
+target_include_directories(egt_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(egt_core PUBLIC Qt6::Core Qt6::SerialPort)
+
+add_library(egt_ui STATIC
+    shell/MainWindow.cpp
+    tools/serial/SerialPane.cpp
+    tools/plot/PlotChart.cpp
+    tools/plot/PlotPane.cpp
+    tools/heatmap/HeatmapWidget.cpp
+    tools/heatmap/HeatmapPane.cpp
+)
+target_link_libraries(egt_ui PUBLIC egt_core Qt6::Widgets)
+
+add_executable(egt_cpp app/main.cpp)
+target_link_libraries(egt_cpp PRIVATE egt_ui)
+
+add_executable(egt_bench app/benchmark.cpp)
+target_link_libraries(egt_bench PRIVATE egt_ui Qt6::Widgets)
+
+enable_testing()
+add_executable(tst_core tests/tst_core.cpp)
+target_link_libraries(tst_core PRIVATE egt_core Qt6::Test)
+add_test(NAME tst_core COMMAND tst_core)
+
+install(TARGETS egt_cpp RUNTIME DESTINATION .)

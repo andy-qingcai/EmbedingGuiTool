@@ -1,0 +1,75 @@
+# Build and test the C++/Qt6 performance project. The repository has no remote
+# yet, so this workflow is prepared but has not run on GitHub Actions.
+name: C++ / Qt6
+
+on:
+  push:
+    paths:
+      - "cpp/**"
+      - ".github/workflows/cpp.yml"
+  pull_request:
+    paths:
+      - "cpp/**"
+      - ".github/workflows/cpp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  build:
+    name: build + test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-14]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.0"
+          modules: qtserialport
+          cache: true
+      - name: Qt system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-x11-0 libxcb-xinerama0 libegl1
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -S cpp -B cpp/build -A x64 -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+          else
+            cmake -S cpp -B cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+          fi
+      - name: Build
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake --build cpp/build --config Release --parallel
+          else
+            cmake --build cpp/build --parallel
+          fi
+      - name: Test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ctest --test-dir cpp/build -C Release --output-on-failure
+          else
+            ctest --test-dir cpp/build --output-on-failure
+          fi
+      - name: Benchmark
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./cpp/build/Release/egt_bench.exe
+          else
+            ./cpp/build/egt_bench
+          fi

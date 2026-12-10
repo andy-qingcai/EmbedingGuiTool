@@ -35,6 +35,23 @@
 
 工作台采用 VS Code 式布局：左侧活动栏选工具、旁边是可折叠的会话侧栏（只在有左侧面板时出现），中间是编辑器：普通工具页签在一组里，**每个串口会话 / 网络连接各占一列并同时可见**，底部是日志面板。点击活动栏图标或从「工具」菜单即可打开；内置工具的固定快捷键是 **Ctrl+0 产测自动化 / Ctrl+1 串口 / Ctrl+2 PPK2 / Ctrl+3 绘图 / Ctrl+4 热图 / Ctrl+5 CRC / Ctrl+6 网络调试 / Ctrl+7 固件分析 / Ctrl+8 RTT / Ctrl+9 HCI**（第三方工具不占固定键位）。「视图 → 主题」可选浅色 / 深色 / 跟随系统。
 
+## C++/Qt6 性能工程（实验，独立 0.1.0）
+
+Python 版继续作为功能参照与快速迭代；性能敏感路径另建了 **`cpp/` C++/Qt6 工程**：
+工作台壳 + 串口（独立线程、4 MiB 有界环形缓冲、16 ms 批量抽取、原始 `.bin` 落盘）+
+绘图（100 万点/曲线、每像素 min/max 包络、缩放/平移）+ 热图（64×64 @60 fps）。
+本机基准：1M 点追加 0.31 ms、折 1200 桶中位 4.11 ms、8×200k 点绘制中位 1.29 ms。
+
+```bash
+./cpp/scripts/build.sh          # 需要 Qt6 Widgets/SerialPort/Test + CMake + Ninja
+./cpp/scripts/smoke.sh          # offscreen：演示源 + 基准
+./cpp/build/egt_cpp --demo      # 打开工作台
+```
+
+目前 C++ 版**不是功能对等版**，其余工具和插件契约仍在 Python 版；详见
+[cpp/README.md](cpp/README.md)。Windows/Linux 的 C++ 构建由
+`.github/workflows/cpp.yml` 准备（仓库无 remote，尚未在 Actions 执行）。
+
 ## 快速开始
 
 ### 环境
@@ -204,6 +221,7 @@ src/egt/
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
 | [docs/adr/](docs/adr/README.md) | 17 篇架构决策记录 |
 | [docs/packaging.md](docs/packaging.md) | 打包：PyInstaller / Nuitka 等方案对比、构建与冒烟、分发限制 |
+| [cpp/README.md](cpp/README.md) | C++/Qt6 性能工程（实验 0.1.0）：串口/绘图/热图竖切、构建与基准、迁移路线 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：使用说明 / 应用层 / 网关与 npz |

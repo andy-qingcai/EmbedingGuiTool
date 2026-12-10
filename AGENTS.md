@@ -8,6 +8,22 @@ EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具�
 一个工具无关的 VS Code 式工作台（左侧活动栏与侧栏、中间编辑器页签与分栏列、底部日志面板）+ N 个工具。当前工具：**串口调试**（多串口同时收发、并排显示）、**功耗分析 PPK2**、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线）、**热图**（二进制定长帧 → 方格热图与回放）、**网络调试**（TCP client/server、UDP，可多开连接；服务端只绑回环）、**固件分析**（ELF / GNU ld map）、**RTT 终端**（经 GDB Server 接入 SEGGER RTT）、**HCI 日志**（Android btsnoop 解码）、**产测自动化**（JSON/可视化流程：收发、变量、范围断言、条件/循环、重试与报告）。外壳另有**浅色 / 深色 / 跟随系统**主题。
 **PPK2、真实串口、绘图/热图的真实数据源、RTT 真实探针、网络真实设备都还没有上过真机**；固件/HCI 解析只用合成样本验证过。涉及它们的"应该能工作"都只是 mock / 合成数据上成立。
 
+## C++/Qt6 性能工程（独立于 Python 规则）
+
+`cpp/` 是性能敏感路径的新 C++/Qt6 工程（独立版本 0.1.0），Python 版继续作为功能参照：
+工作台壳 + 串口（独立线程/有界 ring/批量显示）+ 绘图（每像素 min/max 包络）+ 热图。
+它**不受** Python 的四层 import 规则约束，但保持同样的原则：IO/处理不在 GUI 线程、
+所有增长缓冲有上限、采样原始字节落盘。
+
+```bash
+./cpp/scripts/build.sh      # Qt6 Widgets/SerialPort/Test + CMake + Ninja
+./cpp/scripts/smoke.sh      # offscreen 演示 + 基准
+```
+
+状态：C++ 版未功能对等（插件契约、PPK2、网络、固件、RTT、HCI、产测仍在 Python 版）；
+只在 macOS arm64 构建过，Windows/Linux 由 `.github/workflows/cpp.yml` 准备但未执行。
+改 C++ 侧先读 [cpp/README.md](cpp/README.md)；不要让 Python 的架构测试去扫描 `cpp/`。
+
 ## 铁律（高于一切）
 
 **数据的载入 / 处理 / 显示必须分离解耦。** 数据流单向：串口 `DataChunk → StreamRecord → str`；PPK2 `bytes → SampleBatch → 曲线 / 文本`；绘图 `RawChunk → RowBatch → 曲线`；热图 `RawChunk → FrameNotice / FrameData → 方格热图`；网络 `socket bytes → NetMessage → 文本`；固件 `文件 → ElfReport/MapReport → 表格`；RTT `GDB 内存 → RttDataEvent → 终端`；HCI `btsnoop bytes → HciRecord → 表格`。

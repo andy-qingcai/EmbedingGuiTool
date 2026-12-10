@@ -3,6 +3,23 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。每一条都写清"做了什么"与"为什么"。
 
+## [未发布] - 2026-12-10
+
+### 新增
+
+- **C++/Qt6 性能工程（实验，独立 0.1.0）**：新建 `cpp/` 工程（CMake + Qt 6 Widgets/SerialPort/Test），
+  提供工作台壳、串口调试（独立线程、4 MiB 有界环形缓冲、16 ms 批量抽取、原始 `.bin` 落盘、
+  `sim://perf` 约 6.5 MB/s 模拟源）、绘图（100 万点/曲线环形、每像素 min/max 包络、缩放/平移）
+  与热图（8–256 方阵、60 fps、QImage 最近邻绘制）。macOS arm64 构建、QtTest 与 offscreen
+  冒烟通过；基准 1M 点追加 0.31 ms、折 1200 桶中位 4.11 ms、8×200k 点绘制中位 1.29 ms。
+- `.github/workflows/cpp.yml`：C++ 工程的 macOS/Windows/Linux 构建 + 测试 + 基准（仓库无 remote，
+  尚未在 Actions 执行）。
+
+### 说明
+
+- C++ 版不是功能对等版：插件契约、PPK2、网络、固件、RTT、HCI、产测仍在 Python 版。
+- C++ 版只在 macOS arm64 构建过；未接真实串口/硬件，Windows/Linux C++ 构建未验证。
+
 ## [0.7.0] - 2026-12-10
 
 产测自动化支持**变量、数值断言、条件分支/循环**，并提供**可视化流程编辑器**

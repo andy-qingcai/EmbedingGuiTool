@@ -1,0 +1,49 @@
+#pragma once
+
+#include <QColor>
+#include <QWidget>
+#include <vector>
+
+class SeriesBuffer;
+
+/// A QPainter chart built for large series: it never walks a million points at
+/// paint time; SeriesBuffer folds the visible window into one min/max bucket per
+/// pixel. Wheel zooms, drag pans, double-click resets.
+class PlotChart : public QWidget {
+    Q_OBJECT
+public:
+    explicit PlotChart(QWidget *parent = nullptr);
+
+    int seriesCount() const;
+    void setSeriesCount(int count);
+    SeriesBuffer *series(int index);
+    void clear();
+
+    QRectF xRange() const;
+    void resetView();
+    void setXRange(double min, double max);
+
+signals:
+    void painted(qint64 elapsedMs, int bucketsDrawn);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+
+private:
+    std::vector<SeriesBuffer *> m_series;
+    std::vector<QColor> m_colors;
+    double m_xMin = 0;
+    double m_xMax = 10;
+    double m_yMin = -1.5;
+    double m_yMax = 1.5;
+    bool m_dragging = false;
+    bool m_follow = true;
+    QPointF m_dragStart;
+    double m_dragXMin = 0;
+    double m_dragXMax = 10;
+};

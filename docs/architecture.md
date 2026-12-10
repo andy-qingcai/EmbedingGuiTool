@@ -1,6 +1,8 @@
 # EGT 架构总览
 
 > 本文是架构的**唯一权威入口**。细节文档都从这里链出去；本文与代码不一致时以代码为准，并应立即修正本文。
+> C++/Qt6 性能工程见 [cpp/README.md](../cpp/README.md)（独立 0.1.0；不适用本文的 Python 分层规则）。
+>
 > 相关：[限界上下文地图](ddd/01-context-map.md) · [串口工具领域模型](ddd/02-serial-tool-model.md) · [架构决策记录](adr/) · [串口工具核心](serial-core.md) · [串口基础设施](serial-infrastructure.md) · [串口工具使用说明](serial-tool.md) · [PPK2 核心](ppk2-core.md) · [PPK2 基础设施](ppk2-infrastructure.md) · [PPK2 使用说明](ppk2-tool.md) · [绘图核心](plot-core.md) · [绘图基础设施](plot-infrastructure.md) · [绘图使用说明](plot-tool.md) · [热图核心](heatmap-core.md) · [热图基础设施](heatmap-infrastructure.md) · [热图使用说明](heatmap-tool.md) · [产测自动化](autotest-tool.md) · [共享字节源内核](sources.md) · [平台](platform.md) · [插件开发指南](plugins.md)
 
 ## 1. 目标与铁律
