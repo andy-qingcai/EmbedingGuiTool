@@ -9,12 +9,13 @@
 
 - **C++/Qt6 工程**：`IToolModule`/`IToolHost`/`ServiceRegistry` 静态契约；串口多会话服务
   （每会话 worker、完整串口参数、按块/按行分帧、发送、`EGTS` binlog + 可读 `.log`、
-  `sim://perf/echo/sensor/binary/matrix`）；绘图接入真实会话（按行数值解析、多分辨率
-  min/max 历史、包络+中心线、缩放/平移）；热图接入二进制定长帧（帧头/行列/格式/字节序/
-  偏移/帧长、回放/逐帧/跟随最新、火焰/灰度/Viridis）；CRC；浅色/深色/跟随系统主题与设置/
-  窗口状态持久化。修复大绘图缩放后旧区间不渲染：淘汰点折成有界 min/max 历史，不再丢失。
-  macOS arm64 构建、6 个 QtTest 与 offscreen 冒烟通过；基准 1M 点追加 0.47 ms、折 1200 桶
-  中位 2.11 ms、8×200k 点全范围绘制中位 4.04 ms。
+  `sim://perf/echo/sensor/binary/matrix`）；绘图接入真实会话/日志（key=value 与数值列、
+  min/max 历史、包络+中心线、缩放/捏合/平移）；热图接入二进制定长帧（帧头/行列/格式/
+  字节序/偏移/帧长、回放/逐帧/跟随最新、火焰/灰度/Viridis）；CRC；PPK2（协议/统计/上电
+  确认/NPZ）；网络调试（TCP 客户端/服务端、UDP 回环）；固件 ELF/map；HCI btsnoop；RTT；
+  浅色/深色/跟随系统主题与设置持久化；macOS `.app` 打包。修复大绘图缩放后旧区间不渲染：
+  淘汰点折成有界 min/max 历史，不再丢失。macOS arm64 构建、12 个 QtTest 与 offscreen 冒烟
+  通过；基准 1M 点追加 0.29 ms、折 1200 桶中位 1.92 ms、8×200k 点全范围绘制中位 3.96 ms。
 - `.github/workflows/cpp.yml`：C++ 工程的 macOS/Windows/Linux 构建 + 测试 + 基准（仓库无 remote，
   尚未在 Actions 执行）。
 
