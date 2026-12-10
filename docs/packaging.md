@@ -61,7 +61,7 @@ Python 3.14.7 上 `--version` 冷启动更快（0.16–0.18 s vs 0.24–0.35 s�
 | 项 | PyInstaller | Nuitka（A/B） |
 |---|---|---|
 | 产物 | `dist/EGT.app` / `dist/EGT` 约 **83 MB** | `dist-nuitka/egt_entry.app` 约 **92 MB**（脚本按去重 inode 统计；`du` 88 MB），整个 `dist-nuitka/` 约 295 MB（其中构建目录约 203 MB） |
-| `--version` | `egt 0.4.1`，冷启动约 **0.26–0.35 s** | `egt 0.3.3`（A/B 时），冷启动约 **0.16–0.18 s** |
+| `--version` | `egt 0.5.0`，冷启动约 **0.26 s** | `egt 0.3.3`（A/B 时），冷启动约 **0.16–0.18 s** |
 | `--open crc` | 退出码 0；日志文件含 `已激活工具 crc` | 退出码 0；同一日志证据 |
 | `--demo` | 退出码 0；4 组串口日志 + 1 个 npz + 非空日志文件 | 退出码 0；同样 4 + 1 + 日志 |
 | 架构 / 签名 | arm64；ad-hoc 签名、未公证；最低 macOS 12.0 | arm64；ad-hoc 签名、未公证；最低 macOS 由构建 SDK 决定（本机 26.0） |
@@ -69,7 +69,7 @@ Python 3.14.7 上 `--version` 冷启动更快（0.16–0.18 s vs 0.24–0.35 s�
 
 Nuitka 的 `--version` 冷启动更快，但产物与 PyInstaller 同一量级、构建慢一个数量级且需要 C 工具链，
 产物的最低 macOS 被钉在构建机 SDK，bundle 名（`egt_entry.app`）与图标也未打磨；因此默认仍是
-PyInstaller。0.4.1 只重建并冒烟了 PyInstaller 产物；Nuitka 一列是 0.3.3 的 A/B 记录。
+PyInstaller。0.5.0 只重建并冒烟了 PyInstaller 产物；Nuitka 一列是 0.3.3 的 A/B 记录。
 
 ## 4. 文件日志（Finder 启动也能回溯）
 

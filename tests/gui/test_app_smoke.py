@@ -39,6 +39,7 @@ from egt.tools.serial.domain.session import SessionState
 from egt.tools.serial.infrastructure.binlog import read_binlog
 from egt.tools.serial.presentation.formatters import DisplayMode
 from egt.tools.serial.presentation.session_view import SessionView
+from egt.tools.socket.presentation.view import SocketPane
 
 pytestmark = pytest.mark.gui
 
@@ -76,17 +77,21 @@ def workbench(qtbot, tmp_path: Path):
     services.shutdown()
 
 
-def test_demo_opens_three_sessions_as_editor_tabs(workbench) -> None:
+def test_demo_opens_three_sessions_in_separate_editor_columns(workbench) -> None:
     _services, window, ids, _tmp = workbench
     assert len(ids) == 3
     assert window.active_tools() == ("serial",)
-    # workbench sidebar tab + one editor tab per session
+    # workbench sidebar tab + one editor column per session
     assert window.pane_count() == 4
     assert window._panes["serial.workbench"].tabs is window._sidebar
+    columns = []
     for sid in ids:
         record = window._panes[f"serial.session.{sid}"]
-        assert record.tabs is window._secondary_tabs
+        assert record.tabs.count() == 1  # nothing hides behind a tab
         assert record.tabs.indexOf(record.widget) >= 0
+        assert record.tabs.isVisible()
+        columns.append(record.tabs)
+    assert len({id(column) for column in columns}) == 3
     assert len(window.findChildren(SessionView)) == 3
 
 
@@ -331,6 +336,31 @@ def test_heatmap_demo_shows_the_simulated_matrix_as_frames(qtbot, tmp_path: Path
         window.shutdown_tools()  # deactivation detaches and closes the tool's session
         services.shutdown()
     assert services.heatmap_api.snapshot().total > 0  # the frames stay readable
+
+
+def test_socket_tool_shows_every_connection_in_its_own_visible_column(
+    qtbot, tmp_path: Path
+) -> None:
+    """新建连接 -> one more independent service/pane, side by side on screen."""
+    services = build_services(mock=True, workspace_dir=tmp_path, config_dir=tmp_path / "config")
+    window = services.create_main_window()
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        window.activate_tool("socket")
+        first = window._panes["socket.main"].widget
+        first.new_button.click()
+        first.new_button.click()
+        assert window.active_tools() == ("socket",)
+        assert window.pane_count() == 3
+        ids = ("socket.main", "socket.session.2", "socket.session.3")
+        columns = [window._panes[pane_id].tabs for pane_id in ids]
+        assert len({id(column) for column in columns}) == 3
+        assert all(column.count() == 1 and column.isVisible() for column in columns)
+        assert len(window.findChildren(SocketPane)) == 3  # each pane has its own controls
+    finally:
+        window.shutdown_tools()  # closes all three connections and their workers
+        services.shutdown()
 
 
 def test_heatmap_demo_opens_no_port_when_the_tool_fails_to_show(

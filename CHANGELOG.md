@@ -3,6 +3,29 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。每一条都写清"做了什么"与"为什么"。
 
+## [0.5.0] - 2026-12-10
+
+串口会话与网络连接真正**同时可见**（[ADR-0015](docs/adr/0015-editor-columns-and-multi-connection-socket.md)）。
+
+### 新增
+
+- **编辑器分栏：每个 `SPLIT` 面板一列**。`PanePlacement.SPLIT` 不再挤进同一个次组
+  做页签，而是在横向 splitter 里新开一列，所以 3 个、4 个串口会话都能并排看到；
+  主编辑器组没有页签时隐藏，把整幅宽度让给分栏；列宽可拖动，关掉一列后空列隐藏并
+  留给下一个面板复用。布局持久化多存 `secondary_split`（尺寸项与当前列数一致才应用）。
+- **网络调试可多开**：每个连接有独立的 `NetApi` 服务、`socket-worker` 线程、
+  `SocketBridge` 与 `SocketPane`，面板用 `SPLIT` 并排显示；面板上的「新建连接」
+  再开一条空连接。关一个面板只断开那一条，其他连接继续收发；最后一个面板关闭才停用
+  工具。模块构造新增 `api_factory`（测试注入多套假服务）；单数注入的 `api` 只能承载
+  第一个连接，再开会在界面上如实报错，避免两个面板悄悄共用一个 socket。
+
+### 验证
+
+- 全量 3949 条测试通过（pytest 退出码 0），ruff 0；新增分栏列复用/关闭、多连接
+  独立路由/独立关闭/停用兜底、「新建连接」按钮等用例。
+- 真实 `--demo` 截图核对：3 个串口会话在 3 个可见列里同时滚动；3 个网络连接并排。
+- 未上真机（网络仍只用 loopback 与假 transport 验证）。
+
 ## [0.4.1] - 2026-12-10
 
 工作台布局按 VS Code 重做（[ADR-0014](docs/adr/0014-vscode-shell-activity-bar-editor-tabs.md)）。

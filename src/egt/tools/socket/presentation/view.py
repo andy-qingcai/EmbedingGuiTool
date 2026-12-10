@@ -8,6 +8,8 @@ click and renders the events the module forwards.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFontDatabase, QTextCursor
 from PyQt6.QtWidgets import (
@@ -50,11 +52,18 @@ _ENDING_BYTES = {"none": b"", "lf": b"\n", "crlf": b"\r\n"}
 
 
 class SocketPane(QWidget):
-    """The tool's only pane: everything the user needs for a quick session."""
+    """One connection's pane: everything the user needs for a quick socket session."""
 
-    def __init__(self, api: NetApi, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        api: NetApi,
+        parent: QWidget | None = None,
+        *,
+        on_new_connection: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__(parent)
         self._api = api
+        self._on_new_connection = on_new_connection
         self._buffer = MessageBuffer()
         self._display = DisplayFormat.TEXT
         self._snapshot = NetSnapshot()
@@ -110,6 +119,11 @@ class SocketPane(QWidget):
         self.auto_scroll_checkbox.setChecked(True)
         self.auto_scroll_checkbox.toggled.connect(self._on_auto_scroll_toggled)
 
+        self.new_button = QPushButton("新建连接")
+        self.new_button.setToolTip("再开一个独立的 TCP/UDP 会话（新面板，同时可见）")
+        self.new_button.setEnabled(on_new_connection is not None)
+        self.new_button.clicked.connect(self._on_new_connection_clicked)
+
         self.clear_button = QPushButton("清屏")
         self.clear_button.clicked.connect(self._on_clear)
 
@@ -119,6 +133,7 @@ class SocketPane(QWidget):
         log_row.addWidget(self.timestamp_checkbox)
         log_row.addWidget(self.auto_scroll_checkbox)
         log_row.addStretch(1)
+        log_row.addWidget(self.new_button)
         log_row.addWidget(self.clear_button)
 
         self.receive_view = QPlainTextEdit()
@@ -276,6 +291,15 @@ class SocketPane(QWidget):
             self._api.disconnect()
         except Exception as exc:  # noqa: BLE001 - a slot must not let it escape
             self._show_error(str(exc))
+
+    def _on_new_connection_clicked(self) -> None:
+        callback = self._on_new_connection
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception as exc:  # noqa: BLE001 - a slot must not let it escape
+            self._show_error(f"新建连接失败：{exc}")
 
     # ---- slots: send ------------------------------------------------------------
 

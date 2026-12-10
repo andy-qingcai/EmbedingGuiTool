@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QLabel, QTabBar, QTabWidget
 
 from egt.platform.application.registry import ToolRegistry
 from egt.platform.application.settings import SettingsService
-from egt.platform.presentation.api import PaneArea, PanePlacement
+from egt.platform.presentation.api import PaneArea, PanePlacement, PaneSpec
 from egt.platform.presentation.main_window import (
     KEY_GEOMETRY,
     KEY_STATE,
@@ -197,20 +197,51 @@ class TestActivationAndPanes:
         assert window._editor_stack.currentWidget() is not window._editor_splitter
         assert window._welcome.isVisibleTo(window)
 
-    def test_split_placement_fills_the_secondary_editor_group(self, make_window) -> None:
-        """Serial sessions ask for SPLIT: they share the second editor group as tabs."""
+    def test_split_placement_gives_every_pane_its_own_visible_column(
+        self, make_window, qtbot
+    ) -> None:
+        """Serial sessions ask for SPLIT: every port stays on screen side by side."""
         window = make_window(
             FakeTool("ports", pane_count=3, area=PaneArea.RIGHT, placement=PanePlacement.SPLIT)
         )
         window.activate_tool("ports")
         assert window.pane_count() == 3
-        assert all(
-            window._panes[f"ports.pane{index}"].tabs is window._secondary_tabs
-            for index in range(3)
+        records = [window._panes[f"ports.pane{index}"] for index in range(3)]
+        assert len({id(record.tabs) for record in records}) == 3  # one column each
+        assert all(record.tabs.count() == 1 for record in records)
+        assert all(record.tabs.isVisible() for record in records)
+        assert window._secondary_splitter.isVisible()
+        assert not window._primary_tabs.isVisible()  # only the split columns have tabs
+        # The columns share the editor width instead of collapsing to zero.
+        qtbot.waitUntil(lambda: all(column.width() > 100 for column in window._split_columns))
+        middle = window._panes["ports.pane1"].tabs
+        window._panes["ports.pane1"].handle.close()
+        assert window.pane_count() == 2
+        assert middle.count() == 0 and not middle.isVisible()  # emptied column hides
+        assert window._panes["ports.pane0"].tabs.isVisible()
+        assert window._panes["ports.pane2"].tabs.isVisible()
+
+    def test_a_split_column_is_reused_after_its_pane_closes(self, make_window, qtbot) -> None:
+        window = make_window(
+            FakeTool("ports", pane_count=2, area=PaneArea.RIGHT, placement=PanePlacement.SPLIT)
         )
-        assert window._secondary_tabs.count() == 3
-        assert window._secondary_tabs.isVisible()
-        assert not window._primary_tabs.isVisible()  # only the second group has tabs
+        window.activate_tool("ports")
+        first = window._panes["ports.pane0"].tabs
+        window._panes["ports.pane0"].handle.close()
+        assert first.count() == 0
+        host = window._hosts["ports"]
+        host.add_pane(
+            PaneSpec(
+                widget=QLabel("again"),
+                title="again",
+                pane_id="ports.again",
+                area=PaneArea.RIGHT,
+                placement=PanePlacement.SPLIT,
+            )
+        )
+        assert window._panes["ports.again"].tabs is first  # the empty column came back
+        assert len(window._split_columns) == 2
+        qtbot.waitUntil(lambda: first.isVisible() and first.width() > 100)
 
     def test_bottom_area_panes_share_the_panel_tabs(self, make_window) -> None:
         window = make_window(

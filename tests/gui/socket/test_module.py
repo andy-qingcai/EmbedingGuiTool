@@ -30,17 +30,18 @@ class TestActivation:
         assert descriptor.name == "网络调试"
         assert "TCP" in descriptor.description
 
-    def test_activate_docks_one_top_pane_as_a_tab(self) -> None:
+    def test_activate_docks_one_split_pane(self) -> None:
         host = FakeToolHost()
         module = activate(FakeNetApi(), host)
         assert host.has_pane(PANE_ID)
         spec = host.added[0]
         assert spec.pane_id == PANE_ID
         assert spec.title == PANE_TITLE
-        assert spec.area is PaneArea.TOP
-        assert spec.placement is PanePlacement.TAB
+        assert spec.area is PaneArea.RIGHT
+        assert spec.placement is PanePlacement.SPLIT
         assert isinstance(spec.widget, SocketPane)
         assert module.pane is spec.widget
+        assert module.connection_count == 1
 
     def test_activate_subscribes_the_bridge_and_starts_it(self) -> None:
         api = FakeNetApi()
@@ -101,7 +102,7 @@ class TestDispatch:
     def test_an_overflow_notice_reaches_the_pane(self, qtbot) -> None:
         api = FakeNetApi()
         module = activate(api, FakeToolHost())
-        module._on_overflow(3)
+        module._on_overflow(PANE_ID, 3)
         assert "丢失 3 条显示事件" in module.pane.receive_view.toPlainText()
 
 
@@ -126,12 +127,73 @@ class TestTeardown:
         module.deactivate()
         assert host.errors == [("断开网络连接失败：cannot close", "")]
 
-    def test_a_pane_closed_callback_only_drops_the_reference(self) -> None:
+    def test_a_pane_closed_callback_closes_only_that_connection(self) -> None:
+        first, second = FakeNetApi(), FakeNetApi()
+        pool = [first, second]
         host = FakeToolHost()
-        module = activate(FakeNetApi(), host)
+        module = SocketToolModule(api_factory=lambda: pool.pop(0))
+        module.activate(host)
+        keep(module)
+        module.pane.new_button.click()  # type: ignore[union-attr]
+        assert module.connection_count == 2
+
         host.fire_pane_closed(PANE_ID)
-        assert module.pane is None
+        assert module.connection_count == 1
+        assert module.pane is host.added[1].widget  # the second connection survives
+        assert "disconnect" in first.requests
+        assert "disconnect" not in second.requests
+        assert second.listener_count() == 1
         module.deactivate()
+        assert "disconnect" in second.requests
+
+
+class TestMultipleConnections:
+    def test_new_button_adds_an_independent_connection(self, qtbot) -> None:
+        first, second = FakeNetApi(), FakeNetApi()
+        pool = [first, second]
+        host = FakeToolHost()
+        module = SocketToolModule(api_factory=lambda: pool.pop(0))
+        module.activate(host)
+        keep(module)
+
+        module.pane.new_button.click()  # type: ignore[union-attr]
+        assert module.connection_count == 2
+        assert host.added[1].pane_id == "socket.session.2"
+        assert host.added[1].title == "网络调试 2"
+        assert host.added[1].placement is PanePlacement.SPLIT
+        assert first.listener_count() == 1 and second.listener_count() == 1
+        assert first is not second
+
+        # Events are routed to the pane that owns the service, not to the first one.
+        second.emit(Direction.RX, b"only the second pane")
+        qtbot.waitUntil(
+            lambda: "only the second pane" in host.added[1].widget.receive_view.toPlainText()
+        )
+        assert "only the second pane" not in host.added[0].widget.receive_view.toPlainText()
+
+    def test_one_injected_service_cannot_be_opened_twice(self) -> None:
+        api = FakeNetApi()
+        host = FakeToolHost()
+        module = activate(api, host)
+        module.pane.new_button.click()  # type: ignore[union-attr]
+        assert module.connection_count == 1
+        assert len(host.added) == 1
+        assert host.errors and host.errors[0][0] == "新建网络连接失败"
+        assert "api_factory" in host.errors[0][1]
+
+    def test_deactivate_shuts_down_every_owned_connection(self, monkeypatch) -> None:
+        import egt.tools.socket.presentation.module as module_module
+
+        apis = [FakeNetApi(), FakeNetApi()]
+        created = list(apis)
+        monkeypatch.setattr(module_module, "build_default_api", lambda: created.pop(0))
+        host = FakeToolHost()
+        module = SocketToolModule()
+        module.activate(host)
+        module.pane.new_button.click()  # type: ignore[union-attr]
+        module.deactivate()
+        assert module.connection_count == 0
+        assert [api.shutdown_calls for api in apis] == [1, 1]
 
 
 class TestNoArgumentConstruction:

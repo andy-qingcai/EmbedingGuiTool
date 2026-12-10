@@ -7,12 +7,12 @@ keyed by a stable ``pane_id`` (``<tool_id>.<name>``).
 Layout:
 
 * activity bar (fixed, left) - one button per registered tool;
-* sidebar (resizable, collapsible) - the tool list plus the active tool's
-  ``PaneArea.LEFT`` panes;
-* editor area - two tab groups. ``PanePlacement.TAB`` panes share the primary
-  group; ``PanePlacement.SPLIT`` panes (one per serial session) share the
-  secondary group, so at least two stay visible side by side. With no editor
-  tabs the welcome page is shown;
+* sidebar (resizable, collapsible) - only ``PaneArea.LEFT`` panes; hidden when
+  there is none (the activity bar is the single tool launcher);
+* editor area - one primary tab group plus one column per
+  ``PanePlacement.SPLIT`` pane. Every SPLIT pane therefore stays on screen
+  beside the others (serial sessions side by side); ``PanePlacement.TAB``
+  panes share the primary group. With no editor tabs the welcome page is shown;
 * bottom panel (resizable, collapsible) - the log plus ``PaneArea.BOTTOM``
   panes;
 * status bar - workspace and transient errors.
@@ -358,20 +358,48 @@ class MainWindow(QMainWindow):
         self._welcome = text
 
         self._primary_tabs = self._new_editor_tabs("shell.editor_tabs")
-        self._secondary_tabs = self._new_editor_tabs("shell.editor_tabs_secondary")
+        # SPLIT panes each get their own column of the secondary splitter, so
+        # every one of them stays on screen (the contract of PanePlacement.SPLIT).
+        self._split_columns: list[QTabWidget] = []
+        self._secondary_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._secondary_splitter.setObjectName("shell.editor_splitter_secondary")
+        self._secondary_splitter.setChildrenCollapsible(False)
+        self._secondary_splitter.hide()
+        self._secondary_tabs = self._new_split_column()  # first column, reused first
+
         self._editor_splitter = QSplitter(Qt.Orientation.Horizontal)
         self._editor_splitter.setObjectName("shell.editor_splitter")
         self._editor_splitter.setChildrenCollapsible(False)
         self._editor_splitter.addWidget(self._primary_tabs)
-        self._editor_splitter.addWidget(self._secondary_tabs)
+        self._editor_splitter.addWidget(self._secondary_splitter)
         self._editor_splitter.setStretchFactor(0, 1)
         self._editor_splitter.setStretchFactor(1, 1)
-        self._secondary_tabs.hide()
 
         stack.addWidget(welcome)
         stack.addWidget(self._editor_splitter)
         stack.setCurrentWidget(welcome)
         return stack
+
+    def _new_split_column(self) -> QTabWidget:
+        tabs = self._new_editor_tabs("shell.editor_tabs_secondary")
+        tabs.hide()
+        self._secondary_splitter.addWidget(tabs)
+        self._split_columns.append(tabs)
+        return tabs
+
+    def _allocate_split_column(self) -> tuple[QTabWidget, bool]:
+        """An empty column if one exists, else a new one; ``created`` is for sizing."""
+        for column in self._split_columns:
+            if column.count() == 0:
+                return column, False
+        return self._new_split_column(), True
+
+    def _equalize_split_columns(self) -> None:
+        # One entry per splitter child: empty (hidden) columns must not steal a
+        # share from the active ones, and the list length must match them all.
+        self._secondary_splitter.setSizes(
+            [1 if column.count() > 0 else 0 for column in self._split_columns]
+        )
 
     def _new_editor_tabs(self, object_name: str) -> QTabWidget:
         tabs = _EditorTabs()
@@ -582,12 +610,14 @@ class MainWindow(QMainWindow):
         if spec.pane_id in self._panes:
             raise ValueError(f"pane_id {spec.pane_id!r} already exists")
 
+        created_column = False
         if spec.area is PaneArea.LEFT:
             tabs, location = self._sidebar, _SIDEBAR
         elif spec.area is PaneArea.BOTTOM:
             tabs, location = self._bottom_tabs, _BOTTOM
         elif spec.placement is PanePlacement.SPLIT:
-            tabs, location = self._secondary_tabs, _SECONDARY
+            tabs, created_column = self._allocate_split_column()
+            location = _SECONDARY
         else:
             tabs, location = self._primary_tabs, _PRIMARY
 
@@ -605,6 +635,8 @@ class MainWindow(QMainWindow):
         tabs.setCurrentWidget(widget)
         if location == _SIDEBAR:
             self._set_sidebar_visible(True)
+        if created_column:
+            self._equalize_split_columns()
         self._activator.note_pane_added(tool_id, spec.pane_id)
         self._refresh_toolbox()
         return handle
@@ -649,6 +681,8 @@ class MainWindow(QMainWindow):
         if index >= 0:
             record.tabs.removeTab(index)
         record.widget.deleteLater()
+        if record.location == _SECONDARY and record.tabs.count() == 0:
+            record.tabs.hide()  # kept as a reusable column, never shown empty
         if record.location == _SIDEBAR and self._sidebar.currentIndex() < 0:
             self._sidebar.setCurrentIndex(0)
         self._sync_pane_visibility()
@@ -663,13 +697,20 @@ class MainWindow(QMainWindow):
 
     def _sync_pane_visibility(self) -> None:
         primary = self._primary_tabs.count()
-        secondary = self._secondary_tabs.count()
-        self._secondary_tabs.setVisible(secondary > 0)
+        for column in self._split_columns:
+            column.setVisible(column.count() > 0)
+        secondary = sum(column.count() for column in self._split_columns)
+        self._secondary_splitter.setVisible(secondary > 0)
         self._primary_tabs.setVisible(primary > 0 or secondary == 0)
         active_editor = primary > 0 or secondary > 0
         self._editor_stack.setCurrentWidget(
             self._editor_splitter if active_editor else self._editor_stack.widget(0)
         )
+        if primary > 0 and secondary > 0:
+            sizes = self._editor_splitter.sizes()
+            if sizes[0] <= 0 or sizes[1] <= 0:  # a group just became visible
+                half = max(300, self._editor_splitter.width() // 2)
+                self._editor_splitter.setSizes([half, half])
         self._welcome.setVisible(not active_editor)
         self._sidebar.setVisible(self._sidebar_visible and self._sidebar.count() > 0)
         self._bottom_panel.setVisible(self._panel_visible)
@@ -765,7 +806,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ layout IO
 
     def _current_editor_pane(self) -> str | None:
-        for tabs in (self._primary_tabs, self._secondary_tabs):
+        for tabs in (self._primary_tabs, *self._split_columns):
             widget = tabs.currentWidget()
             pane_id = widget.property("egtPaneId") if widget is not None else None
             if isinstance(pane_id, str):
@@ -781,6 +822,7 @@ class MainWindow(QMainWindow):
             "panel_visible": self._panel_visible,
             "workspace_split": list(self._workspace_splitter.sizes()),
             "editor_split": list(self._editor_splitter.sizes()),
+            "secondary_split": list(self._secondary_splitter.sizes()),
             "right_split": list(self._right_splitter.sizes()),
             "active_pane": self._current_editor_pane(),
             "sidebar_current": (
@@ -810,6 +852,7 @@ class MainWindow(QMainWindow):
             self._set_panel_visible(bool(state.get("panel_visible", True)))
             self._restore_sizes(self._workspace_splitter, state.get("workspace_split"))
             self._restore_sizes(self._editor_splitter, state.get("editor_split"))
+            self._restore_sizes(self._secondary_splitter, state.get("secondary_split"))
             self._restore_sizes(self._right_splitter, state.get("right_split"))
             pane_id = state.get("active_pane")
             if isinstance(pane_id, str):
@@ -825,10 +868,12 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _restore_sizes(splitter: QSplitter, sizes: object) -> None:
-        if isinstance(sizes, list) and len(sizes) == 2:
-            values = [value for value in sizes if isinstance(value, int) and value > 0]
-            if len(values) == 2:
-                splitter.setSizes(values)
+        """Apply saved sizes only when they still describe every current child."""
+        if not isinstance(sizes, list) or len(sizes) != splitter.count():
+            return
+        values = [value for value in sizes if isinstance(value, int) and value > 0]
+        if len(values) == len(sizes):
+            splitter.setSizes(values)
 
     def reset_layout(self) -> None:
         """Forget persisted layout; restore default visibility and splitter sizes."""
@@ -847,6 +892,7 @@ class MainWindow(QMainWindow):
             [max(300, self.height() - DEFAULT_PANEL_HEIGHT), DEFAULT_PANEL_HEIGHT]
         )
         self._editor_splitter.setSizes([max(300, self.width() // 2)] * 2)
+        self._equalize_split_columns()
         if self._panes:
             self.focus_pane(next(iter(self._panes)))
         self.resize(DEFAULT_SIZE)

@@ -59,6 +59,24 @@ class TestDefaults:
         assert pane.action_button.text() == "连接"
         assert pane.badge.text() == "未连接"
         assert pane.send_button.isEnabled() is False
+        assert pane.new_button.isEnabled() is False  # no callback: nowhere to open
+
+    def test_new_connection_button_invokes_the_callback(self, qtbot) -> None:
+        opened: list[bool] = []
+        pane = SocketPane(FakeNetApi(), on_new_connection=lambda: opened.append(True))
+        qtbot.addWidget(pane)
+        assert pane.new_button.isEnabled() is True
+        pane.new_button.click()
+        assert opened == [True]
+
+    def test_a_failing_new_connection_callback_is_reported_in_the_pane(self, qtbot) -> None:
+        def explode() -> None:
+            raise RuntimeError("no room")
+
+        pane = SocketPane(FakeNetApi(), on_new_connection=explode)
+        qtbot.addWidget(pane)
+        pane.new_button.click()  # must not escape the slot
+        assert "新建连接失败" in pane.error_label.text()
 
     def test_mode_switch_updates_the_action_label(self, qtbot) -> None:
         pane, _api = make_pane(qtbot)

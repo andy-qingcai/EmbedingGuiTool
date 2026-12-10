@@ -187,7 +187,7 @@ PPK2 工具服从同一条铁律，只是三个类型不同（详见 [PPK2 核�
 | **PPK2 探针线程** `ppk2-probe` | 全应用 1（`Ppk2Service` 构造即启动） | 网关、流水线、换算器、统计、npz sink | 独占访问以上对象；调用 `ProbeListener` |
 | **绘图工作线程** `plot-worker` | 全应用 1（`PlotService` 构造即启动） | 行流水线（解析器、解码器）、入口队列、权威行存储 | 独占访问以上对象；调用 `PlotListener` |
 | **热图工作线程** `heatmap-worker` | 全应用 1（`HeatmapService` 构造即启动） | 帧流水线（解码器）、帧历史、入口队列、文件读取 | 独占访问以上对象；调用 `HeatmapListener` |
-| **网络工作线程** `socket-worker` | 全应用 1（首次激活时创建） | transport、状态机、有界命令队列、计数器 | 独占访问；监听器在锁外调用；`SocketBridge` 回 GUI |
+| **网络工作线程** `socket-worker` | 每连接 1（激活时建第一个，新建连接再建） | transport、状态机、有界命令队列、计数器 | 独占访问；监听器在锁外调用；每个连接一个 `SocketBridge` 回 GUI |
 | **固件分析线程** `firmware-worker` | 全应用 1 | ELF/map 解析、文件读取、对比 | 解析不在 GUI 线程；`FirmwareBridge` 回 GUI |
 | **HCI 分析线程** `hci-worker` | 全应用 1 | btsnoop 解析、过滤、文件读取 | 解析/过滤不在 GUI 线程；`HciBridge` 回 GUI |
 | **RTT 工作线程** `rtt-worker` | 全应用 1 | GDB socket、RTT 控制块/环形缓冲、轮询 | 独占访问；`RttBridge` 回 GUI；连接/扫描只由用户动作启动 |
@@ -383,7 +383,7 @@ scripts/probe_device.py 真机自检（PASS / SKIP / FAIL / WARN）
   慢盘或网络盘上的写出时间未测。
 - 测量进行中直接关闭窗口是安全的（先停测量、写完 npz），但窗口一消失进程可能还会停留几秒
   ——界面在这几秒里没有任何"正在保存"的提示。
-- 布局持久化覆盖窗口几何、侧栏/日志面板可见性与尺寸、编辑器 splitter 和当前页签；
-  串口会话页签本身是动态创建的，不记忆。
+- 布局持久化覆盖窗口几何、侧栏/日志面板可见性与尺寸、编辑器/分栏 splitter 和当前页签；
+  串口会话面板本身是动态创建的，不记忆（列数变化时列宽按均分恢复）。
 - 没有 DTR/RTS 手动控制、没有文件回放（`FileReplayTransport`）、没有协议解码器。
 - 用户可见文案是硬编码简体中文，尚未做 i18n（文案已集中在 `messages.py`）。

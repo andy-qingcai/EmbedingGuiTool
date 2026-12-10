@@ -16,9 +16,9 @@
 | 激活 | **Activation** | 用户打开工具：壳层调用 `module.activate(host)` |
 | 停用 | **Deactivation** | 工具的最后一个面板关闭，或应用退出：壳层调用 `module.deactivate()` |
 | 主机 | **ToolHost** | 每次激活注入给工具的服务句柄；停用后失效 |
-| 面板 | **Pane** / `PaneSpec` | 工具添加到工作台的一个页签/侧栏视图；`pane_id` 全局唯一；`area` 决定侧栏/编辑器/底部，`placement`（`TAB`/`SPLIT`）决定主/次编辑器组 |
-| 工作台 | **Workbench** / `MainWindow` | 壳层主窗口：活动栏 + 侧栏 + 编辑器页签 + 底部日志面板 + 状态栏 |
-| 工具箱 | **Tool palette** | 左侧活动栏图标 + 「工具」列表 |
+| 面板 | **Pane** / `PaneSpec` | 工具添加到工作台的一个页签/侧栏视图；`pane_id` 全局唯一；`area` 决定侧栏/编辑器/底部，`placement`（`TAB`/`SPLIT`）决定主页签组/独立编辑器列 |
+| 工作台 | **Workbench** / `MainWindow` | 壳层主窗口：活动栏 + 侧栏 + 编辑器页签与分栏列 + 底部日志面板 + 状态栏 |
+| 工具箱 | **Tool palette** | 左侧活动栏图标 + 「工具」菜单 |
 
 ## 2. 领域层
 

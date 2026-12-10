@@ -66,8 +66,8 @@ sequenceDiagram
 `title` 是页签标题（可以中文）；`closable=False` 的页签不显示 ×；
 `area` 决定落点——`LEFT` 进活动栏旁的侧栏，`BOTTOM` 进底部面板，
 `TOP`/`RIGHT` 进中间编辑器；`placement` 决定编辑器里的位置——`TAB`（默认）
-进主编辑器组，`SPLIT` 进次编辑器组（串口会话用它，至少两个可并排）。
-工具不需要知道 QDockWidget / 具体布局控件。
+进主页签组，`SPLIT` 在次区域**新开一列**（串口会话与网络连接用它，每个面板都
+保持可见、可并排）。工具不需要知道 QDockWidget / 具体布局控件。
 
 ## 4. 面板 id 约定
 
@@ -79,8 +79,9 @@ pane_id = "<tool_id>.<name>"
   `serial.session2`。
 * `pane_id` 是页签的稳定身份（保存在 widget 属性里，用于关闭/聚焦/布局恢复）；
   **激活后不要改它**。
-* 需要多个同类面板（多个串口会话）就在 `<name>` 上编号；`PaneSpec.placement`
-  决定进主编辑器组（`TAB`）还是次组（`SPLIT`），用户可以拖拽页签调整顺序。
+* 需要多个同类面板（多个串口会话、多个网络连接）就在 `<name>` 上编号；
+  `PaneSpec.placement` 决定进主页签组（`TAB`）还是各占一个编辑器列（`SPLIT`），
+  用户可以拖拽页签调整同一组内的顺序。
 
 ## 5. 两种注册方式
 

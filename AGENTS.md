@@ -5,7 +5,7 @@
 ## 这是什么
 
 EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）。
-一个工具无关的 VS Code 式工作台（左侧活动栏与侧栏、中间编辑器页签、底部日志面板）+ N 个工具。当前工具：**串口调试**（多串口同时收发）、**功耗分析 PPK2**、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线）、**热图**（二进制定长帧 → 方格热图与回放）、**网络调试**（TCP client/server、UDP；服务端只绑回环）、**固件分析**（ELF / GNU ld map）、**RTT 终端**（经 GDB Server 接入 SEGGER RTT）、**HCI 日志**（Android btsnoop 解码）。外壳另有**浅色 / 深色 / 跟随系统**主题。
+一个工具无关的 VS Code 式工作台（左侧活动栏与侧栏、中间编辑器页签与分栏列、底部日志面板）+ N 个工具。当前工具：**串口调试**（多串口同时收发、并排显示）、**功耗分析 PPK2**、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线）、**热图**（二进制定长帧 → 方格热图与回放）、**网络调试**（TCP client/server、UDP，可多开连接；服务端只绑回环）、**固件分析**（ELF / GNU ld map）、**RTT 终端**（经 GDB Server 接入 SEGGER RTT）、**HCI 日志**（Android btsnoop 解码）。外壳另有**浅色 / 深色 / 跟随系统**主题。
 **PPK2、真实串口、绘图/热图的真实数据源、RTT 真实探针、网络真实设备都还没有上过真机**；固件/HCI 解析只用合成样本验证过。涉及它们的"应该能工作"都只是 mock / 合成数据上成立。
 
 ## 铁律（高于一切）
@@ -108,7 +108,7 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 
 **绘图**：全应用一个绘图服务、一条 `plot-worker` 线程，独占行流水线、入口队列与权威行存储。字节在**串口工具的**会话工作线程上到达：适配器回调只入有界队列（256 块）就返回。一把**不可重入**的锁守着队列、状态与快照，锁内绝不调监听器、绝不进串口源。GUI 线程经 `PlotBridge`（512 事件 + 40 ms 定时器）收事件。详见 [plot-core.md](docs/plot-core.md) §7。
 
-**网络调试**：一条 `socket-worker` 线程独占 transport、状态机与有界命令队列（32 条）；监听器在锁外调用，GUI 经 `SocketBridge`（256 事件 + 40 ms）收事件。关闭面板/停用先断连接再停线程。详见 [docs/socket-tool.md](docs/socket-tool.md)。
+**网络调试**：**每个连接**一条 `socket-worker` 线程、一个服务、一个 `SocketBridge`（256 事件 + 40 ms）与一个 `SocketPane`；监听器在锁外调用。面板用 `SPLIT` 各占一个编辑器列，所以多个连接同时可见；关一个面板只断该连接，全部关闭才停用工具。详见 [docs/socket-tool.md](docs/socket-tool.md)。
 
 **固件分析 / HCI 日志**：各一条 `firmware-worker` / `hci-worker` 线程负责文件读取与解析，GUI 经各自的有界桥接收快照；文件上限 64 MiB，解析不在 GUI 线程。
 
@@ -153,7 +153,7 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 | [README.md](README.md) | 项目入口：工具表（含破坏性标记）、经冒烟验证的启动命令、硬件安全、已验证 / 未验证 |
 | [docs/architecture.md](docs/architecture.md) | 架构总览（权威入口） |
 | [docs/ddd/](docs/ddd/) | 上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 14 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 15 篇架构决策记录 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：用户指南 / 领域与应用层 / 适配器、binlog 格式、虚拟端点 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：用户指南 / 应用层 / 网关、候选口规则、npz |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
