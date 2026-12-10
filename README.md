@@ -53,7 +53,7 @@ Python 版继续作为功能参照与快速迭代；性能敏感路径另建了 
 ./cpp/build/egt_cpp --demo      # 打开工作台
 ```
 
-C++ 版已完成十一个内置工具的首轮移植，但真实硬件（串口/PPK2/J-Link）尚未验证；
+C++ 版已完成十个内置工具的首轮移植，但真实硬件（串口/PPK2/J-Link）尚未验证；
 详见 [cpp/README.md](cpp/README.md) 与 [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md)。
 Windows/Linux 的 C++ 构建由 `.github/workflows/cpp.yml` 准备（仓库无 remote，尚未在
 Actions 执行）。
@@ -227,7 +227,7 @@ src/egt/
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
 | [docs/adr/](docs/adr/README.md) | 17 篇架构决策记录 |
 | [docs/packaging.md](docs/packaging.md) | 打包：PyInstaller / Nuitka 等方案对比、构建与冒烟、分发限制 |
-| [cpp/README.md](cpp/README.md) | C++/Qt6 性能工程（0.1.0）：十一个内置工具、构建与基准、验证边界 |
+| [cpp/README.md](cpp/README.md) | C++/Qt6 性能工程（0.1.0）：十个内置工具、构建与基准、验证边界 |
 | [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md) | C++ 平台契约、依赖方向、线程模型与迁移状态 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |
