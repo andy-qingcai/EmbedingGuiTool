@@ -3,6 +3,7 @@
 #include "core/SeriesBuffer.h"
 
 #include <QElapsedTimer>
+#include <QFontMetrics>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
@@ -36,12 +37,44 @@ void PlotChart::setSeriesCount(int count)
     while (static_cast<int>(m_series.size()) < count) {
         m_series.push_back(new SeriesBuffer(1024 * 1024));
     }
+    while (m_names.size() > count) {
+        m_names.removeLast();
+    }
+    while (m_names.size() < count) {
+        m_names.append(QStringLiteral("曲线 %1").arg(m_names.size() + 1));
+    }
     update();
 }
 
 SeriesBuffer *PlotChart::series(int index)
 {
     return index >= 0 && index < static_cast<int>(m_series.size()) ? m_series[index] : nullptr;
+}
+
+void PlotChart::setSeriesName(int index, const QString &name)
+{
+    if (index < 0 || index >= static_cast<int>(m_series.size())) {
+        return;
+    }
+    while (m_names.size() <= index) {
+        m_names.append(QStringLiteral("曲线 %1").arg(m_names.size() + 1));
+    }
+    if (!name.trimmed().isEmpty()) {
+        m_names[index] = name.trimmed();
+        update();
+    }
+}
+
+QString PlotChart::seriesName(int index) const
+{
+    return index >= 0 && index < m_names.size() ? m_names[index]
+                                                 : QStringLiteral("曲线 %1").arg(index + 1);
+}
+
+QRect PlotChart::plotRect() const
+{
+    const int plotWidth = std::max(1, width() - 48);
+    return QRect(40, 12, plotWidth, std::max(1, height() - 38));
 }
 
 void PlotChart::clear()
@@ -120,7 +153,8 @@ void PlotChart::paintEvent(QPaintEvent *)
         }
     }
     const int width = std::max(1, this->width());
-    const int plotWidth = std::max(1, width - 48);
+    const QRect plot = plotRect();
+    const int plotWidth = plot.width();
     std::vector<std::vector<PlotBucket>> buckets;
     buckets.reserve(m_series.size());
     double yMin = 1e300;
@@ -152,7 +186,6 @@ void PlotChart::paintEvent(QPaintEvent *)
     painter.fillRect(rect(), dark ? QColor("#0d1117") : QColor("#ffffff"));
     painter.setRenderHint(QPainter::Antialiasing, false);
     painter.setPen(dark ? QColor("#30363d") : QColor("#d0d7de"));
-    const QRect plot(40, 12, plotWidth, std::max(1, height() - 38));
     painter.drawRect(plot);
     painter.setPen(dark ? QColor("#21262d") : QColor("#eaeef2"));
     for (int i = 1; i < 5; ++i) {
@@ -196,7 +229,92 @@ void PlotChart::paintEvent(QPaintEvent *)
     painter.drawText(QRectF(0, 0, 38, 16), Qt::AlignRight, QString::number(m_yMax, 'f', 2));
     painter.drawText(QRectF(0, plot.bottom() - 16, 38, 16), Qt::AlignRight,
                      QString::number(m_yMin, 'f', 2));
+    drawHover(painter, plot, dark);
     emit painted(timer.elapsed(), drawn);
+}
+
+void PlotChart::enterEvent(QEnterEvent *event)
+{
+    m_mouseInside = plotRect().contains(event->position().toPoint());
+    setCursor(m_mouseInside ? Qt::CrossCursor : Qt::ArrowCursor);
+    update();
+    QWidget::enterEvent(event);
+}
+
+void PlotChart::leaveEvent(QEvent *event)
+{
+    m_mouseInside = false;
+    setCursor(Qt::ArrowCursor);
+    update();
+    QWidget::leaveEvent(event);
+}
+
+void PlotChart::drawHover(QPainter &painter, const QRect &plot, bool dark)
+{
+    if (!m_mouseInside || !plot.contains(m_mousePos.toPoint())) {
+        return;
+    }
+    const double mouseX = m_mousePos.x();
+    const double mouseY = m_mousePos.y();
+    const double dataX = m_xMin + (mouseX - plot.left()) / plot.width() * (m_xMax - m_xMin);
+    const double dataY = m_yMax - (mouseY - plot.top()) / plot.height() * (m_yMax - m_yMin);
+    const QColor textColor = dark ? QColor("#c9d1d9") : QColor("#24292f");
+    QPen crosshair(dark ? QColor("#6e7681") : QColor("#8c959f"));
+    crosshair.setStyle(Qt::DashLine);
+    painter.setPen(crosshair);
+    painter.drawLine(QPointF(mouseX, plot.top()), QPointF(mouseX, plot.bottom()));
+    painter.drawLine(QPointF(plot.left(), mouseY), QPointF(plot.right(), mouseY));
+
+    struct Line {
+        QString text;
+        QColor color;
+    };
+    QVector<Line> lines;
+    lines.append({QStringLiteral("x = %1").arg(dataX, 0, 'f', 4), textColor});
+    lines.append({QStringLiteral("y = %1").arg(dataY, 0, 'f', 4), textColor});
+    for (int index = 0; index < seriesCount(); ++index) {
+        const SeriesValueAtX value = m_series[index]->valueAt(dataX);
+        QString text;
+        if (!value.has) {
+            text = QStringLiteral("—");
+        } else if (value.summarized) {
+            text = QStringLiteral("%1 … %2（汇总）")
+                       .arg(value.min, 0, 'f', 4)
+                       .arg(value.max, 0, 'f', 4);
+        } else {
+            text = QString::number(value.y, 'f', 4);
+        }
+        lines.append({QStringLiteral("%1: %2").arg(seriesName(index), text),
+                      m_colors[static_cast<size_t>(index) % m_colors.size()]});
+    }
+    const QFontMetrics metrics(painter.font());
+    int textWidth = 0;
+    for (const Line &line : lines) {
+        textWidth = std::max(textWidth, metrics.horizontalAdvance(line.text));
+    }
+    const int lineHeight = metrics.lineSpacing();
+    const int boxWidth = textWidth + 16;
+    const int boxHeight = lines.size() * lineHeight + 12;
+    int boxLeft = static_cast<int>(mouseX) + 14;
+    if (boxLeft + boxWidth > width() - 4) {
+        boxLeft = static_cast<int>(mouseX) - boxWidth - 14;
+    }
+    boxLeft = std::clamp(boxLeft, 4, std::max(4, width() - boxWidth - 4));
+    int boxTop = static_cast<int>(mouseY) + 14;
+    if (boxTop + boxHeight > height() - 4) {
+        boxTop = static_cast<int>(mouseY) - boxHeight - 14;
+    }
+    boxTop = std::clamp(boxTop, 4, std::max(4, height() - boxHeight - 4));
+    const QRect box(boxLeft, boxTop, boxWidth, boxHeight);
+    painter.setPen(dark ? QColor("#30363d") : QColor("#d0d7de"));
+    painter.setBrush(dark ? QColor(13, 17, 23, 238) : QColor(255, 255, 255, 245));
+    painter.drawRoundedRect(box, 4, 4);
+    int baseline = box.top() + 6 + metrics.ascent();
+    for (const Line &line : lines) {
+        painter.setPen(line.color);
+        painter.drawText(box.left() + 8, baseline, line.text);
+        baseline += lineHeight;
+    }
 }
 
 void PlotChart::wheelEvent(QWheelEvent *event)
@@ -256,11 +374,21 @@ void PlotChart::mousePressEvent(QMouseEvent *event)
 
 void PlotChart::mouseMoveEvent(QMouseEvent *event)
 {
+    m_mousePos = event->position();
+    const bool inside = plotRect().contains(m_mousePos.toPoint());
+    if (inside != m_mouseInside) {
+        m_mouseInside = inside;
+        if (!m_dragging) {
+            setCursor(inside ? Qt::CrossCursor : Qt::ArrowCursor);
+        }
+        update();
+    }
     if (!m_dragging) {
         return;
     }
     const double span = m_dragXMax - m_dragXMin;
-    const double shift = (m_dragStart.x() - event->position().x()) / std::max(1, width() - 48) * span;
+    const double shift = (m_dragStart.x() - event->position().x())
+        / std::max(1, plotRect().width()) * span;
     m_xMin = m_dragXMin + shift;
     m_xMax = m_dragXMax + shift;
     update();
@@ -270,7 +398,7 @@ void PlotChart::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
         m_dragging = false;
-        unsetCursor();
+        setCursor(m_mouseInside ? Qt::CrossCursor : Qt::ArrowCursor);
     }
 }
 

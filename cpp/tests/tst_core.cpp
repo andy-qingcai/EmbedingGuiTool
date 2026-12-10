@@ -10,6 +10,7 @@ private slots:
     void ringDropsOldestWhenFull();
     void seriesWrapsAndKeepsLatest();
     void summarizedHistoryKeepsOldRanges();
+    void valueAtPrefersRawAndFallsBackToHistory();
     void bucketsPreserveMinMax();
     void bucketsIgnoreOutsideRange();
 };
@@ -95,6 +96,23 @@ void TestCore::bucketsIgnoreOutsideRange()
     const auto buckets = series.minMaxBuckets(0, 10, 4);
     QVERIFY(std::none_of(buckets.begin(), buckets.end(),
                          [](const PlotBucket &bucket) { return bucket.has; }));
+}
+
+void TestCore::valueAtPrefersRawAndFallsBackToHistory()
+{
+    SeriesBuffer series(4);
+    const PlotPoint points[] = {{1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 5}};
+    series.append(points, 5);
+    const SeriesValueAtX old = series.valueAt(1.0);
+    QVERIFY(old.has);
+    QVERIFY(old.summarized);
+    QCOMPARE(old.min, 1.0);
+    QCOMPARE(old.max, 1.0);
+    const SeriesValueAtX recent = series.valueAt(4.2);
+    QVERIFY(recent.has);
+    QVERIFY(!recent.summarized);
+    QCOMPARE(recent.y, 4.0);
+    QVERIFY(!series.valueAt(9.0).has);
 }
 
 QTEST_APPLESS_MAIN(TestCore)

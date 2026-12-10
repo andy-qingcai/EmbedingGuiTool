@@ -471,6 +471,7 @@ void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
         m_chart->setSeriesCount(std::min(8, highest + 1));
     }
     for (const egt::plot::SeriesBatch &batch : batches) {
+        m_chart->setSeriesName(batch.series, batch.name);
         SeriesBuffer *buffer = m_chart->series(batch.series);
         if (buffer == nullptr) {
             continue;

@@ -66,6 +66,7 @@ void PlotSourceWorker::setSpec(const ParserSpec &spec)
 {
     m_spec = spec;
     m_seriesByName.clear();
+    m_seriesNames.clear();
     m_nextSeries = 0;
     m_rowIndex = 0;
     m_textBuffer.clear();
@@ -135,6 +136,7 @@ void PlotSourceWorker::drain()
                     if (index < 0 && m_nextSeries < 8) {
                         index = m_nextSeries++;
                         m_seriesByName.insert(entry.first, index);
+                        m_seriesNames.insert(index, entry.first);
                     }
                     if (index >= 0) {
                         series[index].append(Sample{row.x, entry.second});
@@ -155,7 +157,9 @@ void PlotSourceWorker::drain()
     QList<SeriesBatch> batches;
     for (auto it = series.cbegin(); it != series.cend(); ++it) {
         if (!it.value().isEmpty()) {
-            batches.append(SeriesBatch{it.key(), it.value()});
+            batches.append(SeriesBatch{it.key(), it.value(),
+                                      m_seriesNames.value(it.key(),
+                                                          QStringLiteral("ch%1").arg(it.key() + 1))});
         }
     }
     if (!batches.isEmpty()) {

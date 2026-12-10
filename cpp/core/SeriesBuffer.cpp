@@ -1,6 +1,7 @@
 #include "core/SeriesBuffer.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 constexpr qsizetype kBlockPoints = 256;
@@ -154,6 +155,51 @@ double SeriesBuffer::lastX() const
         return 0;
     }
     return m_points[(m_head + m_size - 1) % m_points.size()].x;
+}
+
+SeriesValueAtX SeriesBuffer::valueAt(double x) const
+{
+    QMutexLocker locker(&m_mutex);
+    const qsizetype cap = static_cast<qsizetype>(m_points.size());
+    auto rawPoint = [this, cap](qsizetype index) -> const PlotPoint & {
+        return m_points[(m_head + index) % cap];
+    };
+    if (m_size > 0) {
+        const double first = rawPoint(0).x;
+        const double last = rawPoint(m_size - 1).x;
+        if (x >= first && x <= last) {
+            qsizetype low = 0;
+            qsizetype high = m_size - 1;
+            while (low < high) {
+                const qsizetype mid = low + (high - low) / 2;
+                if (rawPoint(mid).x < x) {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            qsizetype best = low;
+            if (low > 0) {
+                const double before = std::abs(rawPoint(low - 1).x - x);
+                const double after = std::abs(rawPoint(low).x - x);
+                if (before <= after) {
+                    best = low - 1;
+                }
+            }
+            const PlotPoint &point = rawPoint(best);
+            return {true, false, point.x, point.y, point.y, point.y};
+        }
+    }
+    if (!m_history.empty()) {
+        auto it = std::lower_bound(m_history.cbegin(), m_history.cend(), x,
+                                   [](const HistoryBlock &block, double value) {
+                                       return block.x1 < value;
+                                   });
+        if (it != m_history.cend() && x >= it->x0) {
+            return {true, true, x, (it->min + it->max) / 2.0, it->min, it->max};
+        }
+    }
+    return {};
 }
 
 std::vector<PlotBucket> SeriesBuffer::minMaxBuckets(

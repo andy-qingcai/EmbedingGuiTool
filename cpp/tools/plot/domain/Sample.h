@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QMetaType>
+#include <QString>
 
 namespace egt::plot {
 
@@ -13,6 +14,7 @@ struct Sample {
 struct SeriesBatch {
     int series = 0;
     QList<Sample> samples;
+    QString name;
 };
 
 } // namespace egt::plot

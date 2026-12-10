@@ -37,6 +37,7 @@ void PlotFileWorker::load(const QString &path, const ParserSpec &spec)
     QByteArray buffer;
     QMap<int, QList<Sample>> series;
     QMap<QString, int> seriesByName;
+    m_seriesNames.clear();
     int nextSeries = 0;
     double rowIndex = 0;
     quint64 lines = 0;
@@ -65,6 +66,7 @@ void PlotFileWorker::load(const QString &path, const ParserSpec &spec)
                     if (index < 0 && nextSeries < 8) {
                         index = nextSeries++;
                         seriesByName.insert(entry.first, index);
+                        m_seriesNames.insert(index, entry.first);
                     }
                     if (index >= 0) {
                         series[index].append(Sample{row.x, entry.second});
@@ -91,7 +93,9 @@ void PlotFileWorker::flushSeries(const QMap<int, QList<Sample>> &series)
     QList<SeriesBatch> batches;
     for (auto it = series.cbegin(); it != series.cend(); ++it) {
         if (!it.value().isEmpty()) {
-            batches.append(SeriesBatch{it.key(), it.value()});
+            batches.append(SeriesBatch{it.key(), it.value(),
+                                      m_seriesNames.value(it.key(),
+                                                        QStringLiteral("ch%1").arg(it.key() + 1))});
         }
     }
     if (!batches.isEmpty()) {

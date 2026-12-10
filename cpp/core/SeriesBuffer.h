@@ -15,6 +15,18 @@ struct PlotBucket {
     bool has = false;
 };
 
+/// A value readout for the hover crosshair. Recent raw points return the
+/// nearest sample; points that only survive in summarized history return the
+/// block's min/max and centre instead of pretending to be exact.
+struct SeriesValueAtX {
+    bool has = false;
+    bool summarized = false;
+    double x = 0;
+    double y = 0;
+    double min = 0;
+    double max = 0;
+};
+
 /// A fixed raw ring plus a bounded multi-resolution history. When the raw ring
 /// wraps, the oldest points are not lost: they are folded into min/max blocks.
 /// Past the block cap adjacent blocks merge, so the full x range stays visible
@@ -33,6 +45,7 @@ public:
     bool latest(PlotPoint *out) const;
     double firstX() const;
     double lastX() const;
+    SeriesValueAtX valueAt(double x) const;
 
     /// Fold the raw points and summarized history in [xMin, xMax] into `pixels`
     /// buckets, preserving the min and max of every bucket (an envelope).

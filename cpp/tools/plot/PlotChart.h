@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QColor>
+#include <QPointF>
+#include <QStringList>
 #include <QWidget>
 #include <vector>
 
@@ -17,6 +19,8 @@ public:
     int seriesCount() const;
     void setSeriesCount(int count);
     SeriesBuffer *series(int index);
+    void setSeriesName(int index, const QString &name);
+    QString seriesName(int index) const;
     void clear();
 
     QRectF xRange() const;
@@ -35,10 +39,18 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
 
 private:
+    QRect plotRect() const;
+    void drawHover(QPainter &painter, const QRect &plot, bool dark);
+
     std::vector<SeriesBuffer *> m_series;
     std::vector<QColor> m_colors;
+    QStringList m_names;
+    QPointF m_mousePos;
+    bool m_mouseInside = false;
     double m_xMin = 0;
     double m_xMax = 10;
     double m_yMin = -1.5;

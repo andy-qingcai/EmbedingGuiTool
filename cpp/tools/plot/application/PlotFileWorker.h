@@ -3,6 +3,7 @@
 #include "tools/plot/domain/ParserSpec.h"
 #include "tools/plot/domain/Sample.h"
 
+#include <QMap>
 #include <QObject>
 #include <QString>
 
@@ -25,6 +26,8 @@ signals:
 
 private:
     void flushSeries(const QMap<int, QList<Sample>> &series);
+
+    QMap<int, QString> m_seriesNames;
 };
 
 } // namespace egt::plot

@@ -26,6 +26,7 @@ private slots:
     void keyValuePairsParse();
     void parserSpecParsesRows();
     void paneOpensAndPlotsASimulatedSession();
+    void hoverDrawsAReadout();
 };
 
 namespace {
@@ -171,6 +172,27 @@ void TestPlot::paneOpensAndPlotsASimulatedSession()
     QTRY_VERIFY_WITH_TIMEOUT(pane.findChild<PlotChart *>()->series(0)->size() > 0, 4000);
     pane.shutdown();
     serial.shutdown();
+}
+
+void TestPlot::hoverDrawsAReadout()
+{
+    PlotChart chart;
+    chart.resize(800, 400);
+    chart.setSeriesCount(2);
+    chart.setSeriesName(0, QStringLiteral("temp"));
+    std::vector<PlotPoint> points(1000);
+    for (int i = 0; i < 1000; ++i) {
+        points[static_cast<size_t>(i)] = {i / 10.0, std::sin(i / 20.0)};
+    }
+    chart.series(0)->append(points.data(), static_cast<qsizetype>(points.size()));
+    chart.resetView();
+    chart.show();
+    QCoreApplication::processEvents();
+    const QImage before = chart.grab().toImage();
+    QTest::mouseMove(&chart, QPoint(400, 200));
+    QCoreApplication::processEvents();
+    const QImage after = chart.grab().toImage();
+    QVERIFY(before != after);
 }
 
 QTEST_MAIN(TestPlot)

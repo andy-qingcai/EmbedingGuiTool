@@ -5,6 +5,7 @@
 #include "tools/plot/domain/Sample.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QMap>
 #include <QMutex>
 #include <QObject>
@@ -52,6 +53,7 @@ private:
     QByteArray m_textBuffer;
     ParserSpec m_spec;
     QMap<QString, int> m_seriesByName;
+    QHash<int, QString> m_seriesNames;
     int m_nextSeries = 0;
     double m_rowIndex = 0;
     QTimer *m_timer = nullptr;
