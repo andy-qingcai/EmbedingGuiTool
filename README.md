@@ -43,12 +43,13 @@ Python 版继续作为功能参照与快速迭代；性能敏感路径另建了 
 热图接入二进制定长帧（帧头/格式/回放/配色）；CRC；PPK2 功耗分析（NPZ 兼容）；网络
 调试（TCP/UDP、多连接）；固件 ELF/map 分析；HCI btsnoop 解码；RTT 终端；产测自动化（变量/条件/循环/可视化
 流程/报告）；浅色/深色主题与设置持久化；macOS `.app` 打包脚本。
-本机基准：1M 点追加 0.47 ms、折 1200 桶中位 2.11 ms、8×200k 点全范围绘制中位 4.04 ms，
-1.2M 点（100 万原始 + 20 万汇总）全范围折叠中位 1.95 ms。
+本机基准：1M 点追加 0.26 ms、折 1200 桶中位 1.98 ms、8×200k 点全范围绘制中位 4.19 ms，
+1.2M 点（100 万原始 + 20 万汇总）全范围折叠中位 1.93 ms。
 
 ```bash
-./cpp/scripts/build.sh          # 需要 Qt6 Widgets/SerialPort/Test + CMake + Ninja
+./cpp/scripts/build.sh          # 构建 + 分层检查 + 13 个测试
 ./cpp/scripts/smoke.sh          # offscreen：演示源 + 基准
+./cpp/scripts/package_macos.sh  # macOS .app + zip（macdeployqt）
 ./cpp/build/egt_cpp --demo      # 打开工作台
 ```
 
@@ -225,7 +226,8 @@ src/egt/
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
 | [docs/adr/](docs/adr/README.md) | 17 篇架构决策记录 |
 | [docs/packaging.md](docs/packaging.md) | 打包：PyInstaller / Nuitka 等方案对比、构建与冒烟、分发限制 |
-| [cpp/README.md](cpp/README.md) | C++/Qt6 性能工程（实验 0.1.0）：串口/绘图/热图竖切、构建与基准、迁移路线 |
+| [cpp/README.md](cpp/README.md) | C++/Qt6 性能工程（0.1.0）：十一个内置工具、构建与基准、验证边界 |
+| [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md) | C++ 平台契约、依赖方向、线程模型与迁移状态 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：使用说明 / 应用层 / 网关与 npz |
