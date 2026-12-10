@@ -35,6 +35,8 @@ add_library(egt_ui STATIC
 )
 target_link_libraries(egt_ui PUBLIC egt_core Qt6::Widgets)
 
+add_subdirectory(tools)
+
 add_executable(egt_cpp app/main.cpp)
 target_link_libraries(egt_cpp PRIVATE egt_ui)
 
