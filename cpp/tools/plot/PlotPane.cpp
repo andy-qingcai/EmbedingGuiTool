@@ -36,8 +36,9 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     m_seriesSpin = new QSpinBox(this);
     m_seriesSpin->setRange(1, 8);
     m_seriesSpin->setValue(3);
-    m_startButton = new QPushButton(QStringLiteral("开始"), this);
-    m_stopButton = new QPushButton(QStringLiteral("停止"), this);
+    m_startButton = new QPushButton(QStringLiteral("合成数据"), this);
+    m_startButton->setToolTip(QStringLiteral("生成用于性能测试的合成正弦曲线；真实数据请用上方数据源接入"));
+    m_stopButton = new QPushButton(QStringLiteral("停止合成"), this);
     m_stopButton->setEnabled(false);
     auto *clearButton = new QPushButton(QStringLiteral("清空"), this);
     auto *resetButton = new QPushButton(QStringLiteral("复位视图"), this);
