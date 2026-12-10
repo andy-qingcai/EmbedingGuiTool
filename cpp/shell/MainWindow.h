@@ -68,6 +68,7 @@ private:
     QDockWidget *m_logDock = nullptr;
     QHash<QString, QDockWidget *> m_panes;
     QString m_primaryPane;
+    QString m_currentPane;
     QDockWidget *m_splitAnchor = nullptr;
     QMenu *m_panesMenu = nullptr;
     QToolBar *m_activity = nullptr;

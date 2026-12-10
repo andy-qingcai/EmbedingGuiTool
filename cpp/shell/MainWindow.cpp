@@ -208,6 +208,25 @@ void MainWindow::buildMenus()
         logAction->setChecked(visible);
     });
     m_viewMenu->addSeparator();
+    QAction *floatAction = m_viewMenu->addAction(QStringLiteral("浮动当前工具"));
+    connect(floatAction, &QAction::triggered, this, [this]() {
+        if (QDockWidget *dock = m_panes.value(m_currentPane, nullptr)) {
+            dock->setFloating(true);
+            dock->resize(900, 600);
+            dock->show();
+            dock->raise();
+        }
+    });
+    QAction *dockAction = m_viewMenu->addAction(QStringLiteral("停靠当前工具"));
+    connect(dockAction, &QAction::triggered, this, [this]() {
+        if (QDockWidget *dock = m_panes.value(m_currentPane, nullptr)) {
+            dock->setFloating(false);
+            addDockWidget(Qt::TopDockWidgetArea, dock);
+            dock->show();
+            dock->raise();
+        }
+    });
+    m_viewMenu->addSeparator();
     QAction *resetAction = m_viewMenu->addAction(QStringLiteral("重置工具布局"));
     connect(resetAction, &QAction::triggered, this, &MainWindow::resetLayout);
 }
@@ -318,6 +337,7 @@ void MainWindow::addPane(const egt::PaneSpec &pane)
     }
     dock->show();
     dock->raise();
+    m_currentPane = pane.id;
 
     if (m_panesMenu != nullptr) {
         // QDockWidget's own toggle action tracks tabified/closed state
@@ -365,6 +385,7 @@ void MainWindow::focusPane(const QString &paneId)
     }
     dock->show();
     dock->raise();
+    m_currentPane = paneId;
     const QString moduleId = paneId.section(QLatin1Char('.'), 0, 0);
     if (QAction *action = m_activityByModule.value(moduleId, nullptr)) {
         for (QAction *other : m_activity->actions()) {

@@ -61,7 +61,8 @@ SerialPane::SerialPane(SerialService *service, Settings *settings, const QString
     m_captureCheck = new QCheckBox(QStringLiteral("落盘"), this);
     m_captureCheck->setChecked(true);
     m_captureCheck->setToolTip(QStringLiteral("把原始字节与收发日志写入 sessions/serial_<时间戳>/"));
-    m_openButton = new QPushButton(QStringLiteral("打开"), this);
+    m_openButton = new QPushButton(QStringLiteral("新建会话"), this);
+    m_openButton->setToolTip(QStringLiteral("每次点击打开一个独立会话面板，可同时打开多个"));
     m_closeAllButton = new QPushButton(QStringLiteral("关闭全部"), this);
     m_status = new QLabel(QStringLiteral("未打开"), this);
 
@@ -275,8 +276,9 @@ void SerialPane::onSessionChanged(const SessionSnapshot &snapshot)
     emit sessionPaneRequested(snapshot.id, snapshot);
     if (snapshot.state == SessionState::Error) {
         m_status->setText(snapshot.error);
-    } else if (!snapshot.capturePath.isEmpty()) {
-        m_status->setText(QStringLiteral("落盘：%1").arg(snapshot.capturePath));
+    } else if (snapshot.state == SessionState::Open) {
+        m_status->setText(QStringLiteral("已打开 %1 个会话；每个会话是一个独立面板")
+                              .arg(m_service->sessions().size()));
     }
 }
 
