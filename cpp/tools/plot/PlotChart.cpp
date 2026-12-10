@@ -101,6 +101,7 @@ QRectF PlotChart::xRange() const
 
 void PlotChart::setXRange(double min, double max)
 {
+    min = std::max(0.0, min);
     if (max > min) {
         m_xMin = min;
         m_xMax = max;
@@ -124,6 +125,19 @@ int PlotChart::refreshIntervalMs() const
     return m_refreshTimer->interval();
 }
 
+namespace {
+void clampViewToZero(double *xMin, double *xMax)
+{
+    if (*xMin < 0) {
+        *xMax -= *xMin;
+        *xMin = 0;
+    }
+    if (*xMax <= *xMin) {
+        *xMax = *xMin + 1.0;
+    }
+}
+} // namespace
+
 void PlotChart::resetView()
 {
     double first = 0;
@@ -141,6 +155,7 @@ void PlotChart::resetView()
             }
         }
     }
+    first = std::max(0.0, first);
     if (!any || !(last > first)) {
         first = 0;
         last = 10;
@@ -153,8 +168,31 @@ void PlotChart::resetView()
     update();
 }
 
+void PlotChart::followLatest()
+{
+    m_follow = true;
+    double last = 0;
+    bool any = false;
+    for (SeriesBuffer *buffer : m_series) {
+        if (buffer->size() > 0) {
+            last = any ? std::max(last, buffer->lastX()) : buffer->lastX();
+            any = true;
+        }
+    }
+    if (any) {
+        m_xMax = std::max(1.0, last + 0.2);
+        m_xMin = std::max(0.0, m_xMax - 10.0);
+    } else {
+        m_xMin = 0.0;
+        m_xMax = 10.0;
+    }
+    clampViewToZero(&m_xMin, &m_xMax);
+    update();
+}
+
 void PlotChart::paintEvent(QPaintEvent *)
 {
+    clampViewToZero(&m_xMin, &m_xMax);
     QElapsedTimer timer;
     timer.start();
     if (m_follow) {
@@ -353,13 +391,25 @@ void PlotChart::drawHover(QPainter &painter, const QRect &plot, bool dark)
 void PlotChart::wheelEvent(QWheelEvent *event)
 {
     m_follow = false;
-    const double factor = event->angleDelta().y() > 0 ? 0.8 : 1.25;
+    const int horizontal = event->angleDelta().x();
+    const int vertical = event->angleDelta().y();
+    const int delta = horizontal != 0 ? horizontal : vertical;
+    if (delta == 0) {
+        event->accept();
+        return;
+    }
+    // Trackpad left swipe = zoom out, right swipe = zoom in. A vertical
+    // wheel keeps the same convention (up = in, down = out).
+    const double factor = delta > 0 ? 0.8 : 1.25;
     const double mouseX = std::clamp(event->position().x(), 40.0, width() - 8.0);
-    const double ratio = (mouseX - 40.0) / std::max(1, width() - 48);
+    const double ratio = (mouseX - 40.0) / std::max(1, plotRect().width());
     const double anchor = m_xMin + ratio * (m_xMax - m_xMin);
-    const double newSpan = (m_xMax - m_xMin) * factor;
-    m_xMin = anchor - ratio * newSpan;
-    m_xMax = m_xMin + newSpan;
+    const double newSpan = std::max(0.001, (m_xMax - m_xMin) * factor);
+    double xMin = anchor - ratio * newSpan;
+    double xMax = xMin + newSpan;
+    clampViewToZero(&xMin, &xMax);
+    m_xMin = xMin;
+    m_xMax = xMax;
     update();
     event->accept();
 }
@@ -374,9 +424,12 @@ bool PlotChart::event(QEvent *event)
             const double ratio = (mouseX - 40.0) / std::max(1, width() - 48);
             const double anchor = m_xMin + ratio * (m_xMax - m_xMin);
             const double factor = std::clamp(1.0 / (1.0 + gesture->value()), 0.2, 5.0);
-            const double newSpan = (m_xMax - m_xMin) * factor;
-            m_xMin = anchor - ratio * newSpan;
-            m_xMax = m_xMin + newSpan;
+            const double newSpan = std::max(0.001, (m_xMax - m_xMin) * factor);
+            double xMin = anchor - ratio * newSpan;
+            double xMax = xMin + newSpan;
+            clampViewToZero(&xMin, &xMax);
+            m_xMin = xMin;
+            m_xMax = xMax;
             update();
             return true;
         }
@@ -386,6 +439,7 @@ bool PlotChart::event(QEvent *event)
             const double shift = -gesture->delta().x() / std::max(1, width() - 48) * span;
             m_xMin += shift;
             m_xMax += shift;
+            clampViewToZero(&m_xMin, &m_xMax);
             update();
             return true;
         }
@@ -426,6 +480,7 @@ void PlotChart::mouseMoveEvent(QMouseEvent *event)
         / std::max(1, plotRect().width()) * span;
     m_xMin = m_dragXMin + shift;
     m_xMax = m_dragXMax + shift;
+    clampViewToZero(&m_xMin, &m_xMax);
     update();
 }
 
@@ -437,7 +492,9 @@ void PlotChart::mouseReleaseEvent(QMouseEvent *event)
     }
 }
 
-void PlotChart::mouseDoubleClickEvent(QMouseEvent *)
+void PlotChart::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    resetView();
+    if (plotRect().contains(event->position().toPoint())) {
+        followLatest();
+    }
 }

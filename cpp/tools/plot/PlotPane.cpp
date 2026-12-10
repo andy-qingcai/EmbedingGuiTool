@@ -433,6 +433,7 @@ void PlotPane::attachSource()
     m_stopButton->setEnabled(false);
     m_chart->setSeriesCount(2);
     m_chart->clear();
+    m_chart->setFollowLatest(true);
     m_attachedSession = sessionId;
     m_sourceThread = new QThread(this);
     m_sourceThread->setObjectName(QStringLiteral("plot-source"));

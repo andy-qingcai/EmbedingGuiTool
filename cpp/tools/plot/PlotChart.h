@@ -26,6 +26,7 @@ public:
 
     QRectF xRange() const;
     void resetView();
+    void followLatest();
     void setXRange(double min, double max);
     void setFollowLatest(bool follow);
     void setRefreshIntervalMs(int intervalMs);

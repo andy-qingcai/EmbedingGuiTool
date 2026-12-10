@@ -28,6 +28,8 @@ private slots:
     void paneOpensAndPlotsASimulatedSession();
     void hoverDrawsAReadout();
     void refreshTimerPaintsWhileIdle();
+    void xRangeNeverStartsBeforeZero();
+    void followLatestTracksTheNewestData();
 };
 
 namespace {
@@ -206,6 +208,30 @@ void TestPlot::refreshTimerPaintsWhileIdle()
     QSignalSpy spy(&chart, &PlotChart::painted);
     chart.show();
     QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 3, 1000);
+}
+
+void TestPlot::xRangeNeverStartsBeforeZero()
+{
+    PlotChart chart;
+    chart.setXRange(-5, 5);
+    QCOMPARE(chart.xRange().left(), 0.0);
+    chart.resetView();
+    QVERIFY(chart.xRange().left() >= 0.0);
+}
+
+void TestPlot::followLatestTracksTheNewestData()
+{
+    PlotChart chart;
+    chart.setSeriesCount(1);
+    std::vector<PlotPoint> points;
+    for (int i = 0; i <= 200; ++i) {
+        points.push_back({static_cast<double>(i), std::sin(i / 10.0)});
+    }
+    chart.series(0)->append(points.data(), static_cast<qsizetype>(points.size()));
+    chart.followLatest();
+    QVERIFY(chart.xRange().left() >= 0.0);
+    QVERIFY(chart.xRange().right() >= 200.0);
+    QVERIFY(chart.xRange().width() <= 10.01);
 }
 
 QTEST_MAIN(TestPlot)
