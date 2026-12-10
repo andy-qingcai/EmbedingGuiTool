@@ -9,12 +9,10 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPushButton;
-class QSplitter;
 class Settings;
 
 namespace egt::serial {
 
-class SerialSessionView;
 
 /// The serial tool page: endpoint configuration plus one visible column per
 /// open session. It owns no port and does no I/O; every request goes through
@@ -29,19 +27,20 @@ public:
     void startDemo();
     void shutdown();
 
+signals:
+    void sessionPaneRequested(const QString &sessionId, const egt::serial::SessionSnapshot &snapshot);
+    void sessionPaneClosed(const QString &sessionId);
+
 private slots:
     void refreshPorts();
     void openPort();
     void closeAllSessions();
-    void onRecords(const QString &sessionId, const QList<egt::serial::StreamRecord> &records);
     void onSessionChanged(const egt::serial::SessionSnapshot &snapshot);
     void onSessionFailed(const QString &sessionId, const QString &message);
 
 private:
     SerialConfig configFromFields(QString *error) const;
     void openEndpoint(const QString &endpoint, bool capture, bool demo);
-    SerialSessionView *ensureView(const SessionSnapshot &snapshot);
-    void removeView(const QString &sessionId);
 
     SerialService *m_service = nullptr;
     Settings *m_settings = nullptr;
@@ -58,8 +57,7 @@ private:
     QPushButton *m_refreshButton = nullptr;
     QPushButton *m_closeAllButton = nullptr;
     QLabel *m_status = nullptr;
-    QSplitter *m_split = nullptr;
-    QHash<QString, SerialSessionView *> m_views;
+    QLabel *m_sessionHint = nullptr;
     QList<QString> m_ownedSessions;
 };
 

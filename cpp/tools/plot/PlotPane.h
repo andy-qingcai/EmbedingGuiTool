@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/RawSource.h"
+#include "tools/plot/domain/ParserSpec.h"
 #include "tools/plot/domain/Sample.h"
 
 #include <QElapsedTimer>
@@ -8,6 +9,7 @@
 
 class PlotChart;
 class QComboBox;
+class QLineEdit;
 class QLabel;
 class QPushButton;
 class QSpinBox;
@@ -40,7 +42,10 @@ private slots:
     void onPainted(qint64 elapsedMs, int buckets);
     void refreshSources();
     void openFile();
+    void openSerialSource();
     void attachSource();
+    void tryAttachPending();
+    void applyParser();
     void detachSource();
     void onBatches(const QList<egt::plot::SeriesBatch> &batches);
     void onSourceStatus(quint64 chunks, quint64 points, quint64 droppedBytes, int queuedBytes);
@@ -60,6 +65,14 @@ private:
     QPushButton *m_startButton = nullptr;
     QPushButton *m_stopButton = nullptr;
     QComboBox *m_sourceCombo = nullptr;
+    QPushButton *m_openSerialButton = nullptr;
+    QComboBox *m_parseKindCombo = nullptr;
+    QLineEdit *m_delimiterEdit = nullptr;
+    QLineEdit *m_patternEdit = nullptr;
+    QPushButton *m_parserApplyButton = nullptr;
+    QLabel *m_parserStatus = nullptr;
+    QString m_pendingAttachSession;
+    int m_attachRetries = 0;
     QPushButton *m_attachButton = nullptr;
     QPushButton *m_detachButton = nullptr;
     QPushButton *m_refreshButton = nullptr;
@@ -72,6 +85,7 @@ private:
     QThread *m_fileThread = nullptr;
     egt::plot::PlotFileWorker *m_fileWorker = nullptr;
     QString m_attachedSession;
+    egt::plot::ParserSpec m_parserSpec;
     QElapsedTimer m_clock;
     qint64 m_lastTickMs = 0;
     quint64 m_samplesGenerated = 0;

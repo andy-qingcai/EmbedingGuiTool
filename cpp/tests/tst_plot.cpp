@@ -1,6 +1,13 @@
 #include "core/SeriesBuffer.h"
 #include "tools/plot/PlotChart.h"
 #include "tools/plot/domain/LineParser.h"
+#include "tools/plot/domain/ParserSpec.h"
+#include "tools/plot/PlotPane.h"
+#include "tools/plot/PlotChart.h"
+#include "tools/serial/application/SerialService.h"
+#include <QComboBox>
+#include <QPushButton>
+#include <QTemporaryDir>
 
 #include <QApplication>
 #include <QImage>
@@ -17,6 +24,8 @@ private slots:
     void numberColumnsParseRows();
     void capturePrefixStripsDirections();
     void keyValuePairsParse();
+    void parserSpecParsesRows();
+    void paneOpensAndPlotsASimulatedSession();
 };
 
 namespace {
@@ -110,6 +119,58 @@ void TestPlot::keyValuePairsParse()
     QCOMPARE(pairs.value(QStringLiteral("temp")), 21.9);
     QCOMPARE(pairs.size(), 3);
     QVERIFY(egt::plot::parseKeyValues(QByteArrayLiteral("1,2,3")).isEmpty());
+}
+
+void TestPlot::parserSpecParsesRows()
+{
+    egt::plot::ParserSpec autoSpec;
+    auto row = egt::plot::parseRow(QByteArrayLiteral("t=4.0 temp=21.9 hum=53.5"),
+                                  autoSpec, 0);
+    QCOMPARE(row.x, 4.0);
+    QCOMPARE(row.values.size(), 2);
+    QCOMPARE(row.values[0].first, QStringLiteral("temp"));
+    QCOMPARE(row.values[0].second, 21.9);
+
+    egt::plot::ParserSpec delimited;
+    delimited.kind = egt::plot::ParseKind::Delimited;
+    delimited.delimiter = QStringLiteral(",");
+    row = egt::plot::parseRow(QByteArrayLiteral("1,2.5,3.5"), delimited, 0);
+    QCOMPARE(row.x, 1.0);
+    QCOMPARE(row.values.size(), 2);
+    QCOMPARE(row.values[1].second, 3.5);
+
+    egt::plot::ParserSpec regex;
+    regex.kind = egt::plot::ParseKind::Regex;
+    regex.pattern = QStringLiteral("t=(?<t>[\\d.]+) temp=(?<temp>[\\d.]+)");
+    QString error;
+    QVERIFY(regex.validate(&error));
+    row = egt::plot::parseRow(QByteArrayLiteral("t=7 temp=42"), regex, 0);
+    QCOMPARE(row.x, 7.0);
+    QCOMPARE(row.values.size(), 1);
+    QCOMPARE(row.values[0].first, QStringLiteral("temp"));
+    QCOMPARE(row.values[0].second, 42.0);
+    regex.pattern = QStringLiteral("no groups");
+    QVERIFY(!regex.validate(&error));
+}
+
+void TestPlot::paneOpensAndPlotsASimulatedSession()
+{
+    QTemporaryDir dir;
+    egt::serial::SerialService serial(dir.path());
+    PlotPane pane(&serial, nullptr);
+    pane.show();
+    auto *combo = pane.findChild<QComboBox *>(QStringLiteral("plot.source"));
+    auto *openButton = pane.findChild<QPushButton *>(QStringLiteral("plot.openSerial"));
+    QVERIFY(combo != nullptr);
+    QVERIFY(openButton != nullptr);
+    combo->setEditText(QStringLiteral("sim://sensor"));
+    openButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!serial.sessions().isEmpty(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        serial.sessions().first().state == egt::serial::SessionState::Open, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(pane.findChild<PlotChart *>()->series(0)->size() > 0, 4000);
+    pane.shutdown();
+    serial.shutdown();
 }
 
 QTEST_MAIN(TestPlot)

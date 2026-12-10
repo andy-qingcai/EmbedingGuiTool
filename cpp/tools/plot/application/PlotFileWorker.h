@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tools/plot/domain/ParserSpec.h"
 #include "tools/plot/domain/Sample.h"
 
 #include <QObject>
@@ -16,7 +17,7 @@ public:
     explicit PlotFileWorker(QObject *parent = nullptr);
 
 public slots:
-    void load(const QString &path);
+    void load(const QString &path, const egt::plot::ParserSpec &spec);
 
 signals:
     void batchReady(const QList<egt::plot::SeriesBatch> &batches);

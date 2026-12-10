@@ -7,6 +7,8 @@
 #include "tools/plot/application/PlotSourceWorker.h"
 
 #include <QComboBox>
+#include <QFormLayout>
+#include <QLineEdit>
 #include <QFileDialog>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
@@ -56,8 +58,14 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     row->addWidget(m_status);
 
     m_sourceCombo = new QComboBox(this);
+    m_sourceCombo->setEditable(true);
+    m_sourceCombo->setInsertPolicy(QComboBox::NoInsert);
+    m_sourceCombo->setObjectName(QStringLiteral("plot.source"));
     m_sourceCombo->setMinimumWidth(260);
+    m_sourceCombo->setToolTip(QStringLiteral("选择已打开的会话，或输入 /dev/...、COM3、sim://sensor 后点“打开串口”"));
     m_refreshButton = new QPushButton(QStringLiteral("刷新会话"), this);
+    m_openSerialButton = new QPushButton(QStringLiteral("打开串口"), this);
+    m_openSerialButton->setObjectName(QStringLiteral("plot.openSerial"));
     m_fileButton = new QPushButton(QStringLiteral("打开文件…"), this);
     m_attachButton = new QPushButton(QStringLiteral("接入会话"), this);
     m_detachButton = new QPushButton(QStringLiteral("断开"), this);
@@ -69,6 +77,7 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     sourceRow->addWidget(new QLabel(QStringLiteral("数据源"), this));
     sourceRow->addWidget(m_sourceCombo, 1);
     sourceRow->addWidget(m_refreshButton);
+    sourceRow->addWidget(m_openSerialButton);
     sourceRow->addWidget(m_fileButton);
     sourceRow->addWidget(m_attachButton);
     sourceRow->addWidget(m_detachButton);
@@ -79,9 +88,38 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
         m_sourceStatus->setText(QStringLiteral("数据源：串口服务不可用"));
     }
 
+    m_parseKindCombo = new QComboBox(this);
+    m_parseKindCombo->setObjectName(QStringLiteral("plot.parserKind"));
+    m_parseKindCombo->addItem(QStringLiteral("自动（key=value / 数值列）"),
+                              static_cast<int>(egt::plot::ParseKind::Auto));
+    m_parseKindCombo->addItem(QStringLiteral("key=value"),
+                              static_cast<int>(egt::plot::ParseKind::KeyValue));
+    m_parseKindCombo->addItem(QStringLiteral("分隔符"),
+                              static_cast<int>(egt::plot::ParseKind::Delimited));
+    m_parseKindCombo->addItem(QStringLiteral("正则命名分组"),
+                              static_cast<int>(egt::plot::ParseKind::Regex));
+    m_delimiterEdit = new QLineEdit(this);
+    m_delimiterEdit->setPlaceholderText(QStringLiteral("留空 = 逗号/空白；或 , ; \\t"));
+    m_delimiterEdit->setMaximumWidth(180);
+    m_patternEdit = new QLineEdit(this);
+    m_patternEdit->setPlaceholderText(QStringLiteral("例如 t=(?<t>[\\d.]+) temp=(?<temp>[\\d.]+)"));
+    m_parserApplyButton = new QPushButton(QStringLiteral("应用解析"), this);
+    m_parserApplyButton->setObjectName(QStringLiteral("plot.parserApply"));
+    m_parserStatus = new QLabel(QStringLiteral("自动解析"), this);
+    auto *parserRow = new QHBoxLayout();
+    parserRow->addWidget(new QLabel(QStringLiteral("解析方式"), this));
+    parserRow->addWidget(m_parseKindCombo);
+    parserRow->addWidget(new QLabel(QStringLiteral("分隔符"), this));
+    parserRow->addWidget(m_delimiterEdit);
+    parserRow->addWidget(new QLabel(QStringLiteral("正则"), this));
+    parserRow->addWidget(m_patternEdit, 1);
+    parserRow->addWidget(m_parserApplyButton);
+    parserRow->addWidget(m_parserStatus);
+
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(row);
     layout->addLayout(sourceRow);
+    layout->addLayout(parserRow);
     layout->addWidget(m_chart, 1);
 
     m_timer = new QTimer(this);
@@ -98,6 +136,8 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     });
     connect(m_refreshButton, &QPushButton::clicked, this, &PlotPane::refreshSources);
     connect(m_fileButton, &QPushButton::clicked, this, &PlotPane::openFile);
+    connect(m_openSerialButton, &QPushButton::clicked, this, &PlotPane::openSerialSource);
+    connect(m_parserApplyButton, &QPushButton::clicked, this, &PlotPane::applyParser);
     connect(m_attachButton, &QPushButton::clicked, this, &PlotPane::attachSource);
     connect(m_detachButton, &QPushButton::clicked, this, &PlotPane::detachSource);
     if (m_settings != nullptr) {
@@ -128,7 +168,9 @@ void PlotPane::refreshSources()
                                session.id);
     }
     if (m_sourceCombo->count() == 0) {
-        m_sourceCombo->addItem(QStringLiteral("（没有已打开的串口会话）"), QString());
+        m_sourceCombo->addItem(QStringLiteral("sim://sensor"), QString());
+        m_sourceCombo->addItem(QStringLiteral("sim://binary"), QString());
+        m_sourceCombo->addItem(QStringLiteral("sim://matrix"), QString());
     }
     const int index = m_sourceCombo->findData(current);
     if (index >= 0) {
@@ -217,7 +259,7 @@ void PlotPane::openFile()
     m_fileThread->start();
     m_sourceStatus->setText(QStringLiteral("正在载入 %1…").arg(path));
     QMetaObject::invokeMethod(
-        m_fileWorker, [worker = m_fileWorker, path]() { worker->load(path); },
+        m_fileWorker, [worker = m_fileWorker, path, spec = m_parserSpec]() { worker->load(path, spec); },
         Qt::QueuedConnection);
 }
 
@@ -244,6 +286,98 @@ void PlotPane::stopFileLoader()
         delete m_fileThread;
         m_fileThread = nullptr;
     }
+}
+
+void PlotPane::openSerialSource()
+{
+    if (m_source == nullptr) {
+        return;
+    }
+    const int index = m_sourceCombo->currentIndex();
+    const QString data = m_sourceCombo->currentData().toString();
+    const QString text = m_sourceCombo->currentText().trimmed();
+    const bool existing = !data.isEmpty() && index >= 0
+        && text == m_sourceCombo->itemText(index);
+    if (existing) {
+        attachSource();
+        return;
+    }
+    if (text.isEmpty()) {
+        m_sourceStatus->setText(QStringLiteral("请输入端点或选择会话"));
+        return;
+    }
+    QString error;
+    const QString sessionId = m_source->openSession(
+        egt::SourceOpenRequest{text, 115200, true}, &error);
+    if (sessionId.isEmpty()) {
+        m_sourceStatus->setText(error);
+        return;
+    }
+    m_pendingAttachSession = sessionId;
+    m_attachRetries = 30;
+    m_sourceStatus->setText(QStringLiteral("正在打开 %1…").arg(text));
+    tryAttachPending();
+}
+
+void PlotPane::tryAttachPending()
+{
+    if (m_source == nullptr || m_pendingAttachSession.isEmpty()) {
+        return;
+    }
+    const QList<egt::SourceSessionInfo> sessions = m_source->sourceSessions();
+    for (const egt::SourceSessionInfo &session : sessions) {
+        if (session.id != m_pendingAttachSession) {
+            continue;
+        }
+        if (session.state == egt::SourceState::Open) {
+            refreshSources();
+            const int index = m_sourceCombo->findData(m_pendingAttachSession);
+            if (index >= 0) {
+                m_sourceCombo->setCurrentIndex(index);
+            }
+            m_pendingAttachSession.clear();
+            attachSource();
+            return;
+        }
+        if (session.state == egt::SourceState::Error) {
+            m_sourceStatus->setText(session.error);
+            m_pendingAttachSession.clear();
+            return;
+        }
+    }
+    if (m_attachRetries-- <= 0) {
+        m_sourceStatus->setText(QStringLiteral("等待会话打开超时"));
+        m_pendingAttachSession.clear();
+        return;
+    }
+    QTimer::singleShot(100, this, &PlotPane::tryAttachPending);
+}
+
+void PlotPane::applyParser()
+{
+    egt::plot::ParserSpec spec;
+    spec.kind = static_cast<egt::plot::ParseKind>(m_parseKindCombo->currentData().toInt());
+    spec.delimiter = m_delimiterEdit->text();
+    if (spec.delimiter == QStringLiteral("\\t")) {
+        spec.delimiter = QStringLiteral("\t");
+    }
+    spec.pattern = m_patternEdit->text();
+    QString error;
+    if (!spec.validate(&error)) {
+        m_parserStatus->setText(error);
+        return;
+    }
+    m_parserSpec = spec;
+    m_parserStatus->setText(QStringLiteral("解析：%1").arg(spec.describe()));
+    m_chart->clear();
+    m_samplesGenerated = 0;
+    if (m_sourceWorker != nullptr) {
+        QMetaObject::invokeMethod(
+            m_sourceWorker, [worker = m_sourceWorker, spec]() { worker->setSpec(spec); },
+            Qt::QueuedConnection);
+    }
+    m_sourceStatus->setText(QStringLiteral("解析方式已切换为 %1；已有曲线已清空")
+                                .arg(spec.describe()));
 }
 
 void PlotPane::attachSource()
@@ -273,6 +407,9 @@ void PlotPane::attachSource()
             &PlotPane::onSourceStatus);
     m_sourceThread->start();
     m_sourceWorker->attach();
+    QMetaObject::invokeMethod(
+        m_sourceWorker, [worker = m_sourceWorker, spec = m_parserSpec]() { worker->setSpec(spec); },
+        Qt::QueuedConnection);
     QMetaObject::invokeMethod(m_sourceWorker, "start", Qt::QueuedConnection);
     m_attachButton->setEnabled(false);
     m_detachButton->setEnabled(true);

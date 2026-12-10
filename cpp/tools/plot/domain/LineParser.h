@@ -23,5 +23,6 @@ CaptureLine splitCapturePrefix(const QByteArray &line);
 
 /// All `name=value` / `name:value` finite pairs of a line, in appearance order.
 QMap<QString, double> parseKeyValues(const QByteArray &line);
+QList<QPair<QString, double>> parseKeyValuePairs(const QByteArray &line);
 
 } // namespace egt::plot

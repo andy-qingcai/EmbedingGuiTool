@@ -1,0 +1,62 @@
+#include "tools/serial/presentation/SerialSessionPane.h"
+
+#include "core/Settings.h"
+#include "tools/serial/application/SerialService.h"
+#include "tools/serial/presentation/SerialSessionView.h"
+
+#include <QVBoxLayout>
+
+namespace egt::serial {
+
+SerialSessionPane::SerialSessionPane(SerialService *service, const SessionSnapshot &snapshot,
+                                     Settings *settings, QWidget *parent)
+    : QWidget(parent), m_service(service), m_sessionId(snapshot.id)
+{
+    const FramingMode initialFraming = settings != nullptr
+        ? static_cast<FramingMode>(settings->intValue(QStringLiteral("serial/framing"), 0))
+        : FramingMode::Chunk;
+    if (initialFraming != snapshot.framing) {
+        m_service->setFraming(m_sessionId, initialFraming);
+    }
+    m_view = new SerialSessionView(
+        m_sessionId, snapshot.config, initialFraming,
+        [this, settings](FramingMode mode) {
+            m_service->setFraming(m_sessionId, mode);
+            if (settings != nullptr) {
+                settings->setValue(QStringLiteral("serial/framing"), static_cast<int>(mode));
+            }
+        },
+        [this](const QByteArray &payload) {
+            QString error;
+            const qint64 accepted = m_service->send(m_sessionId, payload, &error);
+            if (accepted < 0) {
+                m_view->appendNotice(error);
+            }
+        },
+        [this]() { m_service->closeSession(m_sessionId); }, this);
+    m_view->applySnapshot(snapshot);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(m_view);
+
+    connect(m_service, &SerialService::recordsReady, this,
+            [this](const QString &sessionId, const QList<StreamRecord> &records) {
+                if (sessionId == m_sessionId) {
+                    m_view->appendRecords(records);
+                }
+            });
+    connect(m_service, &SerialService::sessionChanged, this,
+            [this](const SessionSnapshot &changed) {
+                if (changed.id == m_sessionId) {
+                    m_view->applySnapshot(changed);
+                }
+            });
+    connect(m_service, &SerialService::sessionFailed, this,
+            [this](const QString &sessionId, const QString &message) {
+                if (sessionId == m_sessionId) {
+                    m_view->appendNotice(message);
+                }
+            });
+}
+
+} // namespace egt::serial

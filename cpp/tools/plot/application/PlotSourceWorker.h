@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/RawSource.h"
+#include "tools/plot/domain/ParserSpec.h"
 #include "tools/plot/domain/Sample.h"
 
 #include <QByteArray>
@@ -29,6 +30,7 @@ public:
 public slots:
     void start();
     void stop();
+    void setSpec(const egt::plot::ParserSpec &spec);
     void drain();
 
 signals:
@@ -48,6 +50,7 @@ private:
     quint64 m_chunks = 0;
     quint64 m_points = 0;
     QByteArray m_textBuffer;
+    ParserSpec m_spec;
     QMap<QString, int> m_seriesByName;
     int m_nextSeries = 0;
     double m_rowIndex = 0;

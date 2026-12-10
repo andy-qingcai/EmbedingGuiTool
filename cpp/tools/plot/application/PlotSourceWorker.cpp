@@ -1,6 +1,7 @@
 #include "tools/plot/application/PlotSourceWorker.h"
 
 #include "tools/plot/domain/LineParser.h"
+#include "tools/plot/domain/ParserSpec.h"
 
 #include <QMap>
 #include <QMetaType>
@@ -61,6 +62,15 @@ void PlotSourceWorker::stop()
     }
 }
 
+void PlotSourceWorker::setSpec(const ParserSpec &spec)
+{
+    m_spec = spec;
+    m_seriesByName.clear();
+    m_nextSeries = 0;
+    m_rowIndex = 0;
+    m_textBuffer.clear();
+}
+
 void PlotSourceWorker::onRawChunk(const egt::RawChunk &chunk)
 {
     if (chunk.sessionId != m_sessionId || chunk.bytes.isEmpty()) {
@@ -118,39 +128,21 @@ void PlotSourceWorker::drain()
             if (capture.isCapture && !capture.received) {
                 continue;
             }
-            const QMap<QString, double> pairs = parseKeyValues(capture.text);
-            if (!pairs.isEmpty()) {
-                const double x = pairs.value(QStringLiteral("t"),
-                                             pairs.value(QStringLiteral("time"),
-                                                         pairs.value(QStringLiteral("x"),
-                                                                     m_rowIndex)));
-                for (auto pair = pairs.cbegin(); pair != pairs.cend(); ++pair) {
-                    if (pair.key() == QStringLiteral("t") || pair.key() == QStringLiteral("time")
-                        || pair.key() == QStringLiteral("x")) {
-                        continue;
-                    }
-                    int index = m_seriesByName.value(pair.key(), -1);
+            const ParsedRow row = parseRow(capture.text, m_spec, m_rowIndex);
+            if (!row.values.isEmpty()) {
+                for (const auto &entry : row.values) {
+                    int index = m_seriesByName.value(entry.first, -1);
                     if (index < 0 && m_nextSeries < 8) {
                         index = m_nextSeries++;
-                        m_seriesByName.insert(pair.key(), index);
+                        m_seriesByName.insert(entry.first, index);
                     }
                     if (index >= 0) {
-                        series[index].append(Sample{x, pair.value()});
+                        series[index].append(Sample{row.x, entry.second});
                         ++m_points;
                     }
                 }
-                ++m_rowIndex;
-                continue;
             }
-            const QList<double> columns = parseNumberColumns(capture.text);
-            if (columns.size() < 2) {
-                continue;
-            }
-            const double x = columns.first();
-            for (int index = 1; index < columns.size() && index <= 8; ++index) {
-                series[index - 1].append(Sample{x, columns[index]});
-                ++m_points;
-            }
+            ++m_rowIndex;
         }
         m_textBuffer.remove(0, start);
     }

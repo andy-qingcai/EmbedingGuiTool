@@ -14,8 +14,7 @@ class QAction;
 class QLabel;
 class QMenu;
 class QPlainTextEdit;
-class QSplitter;
-class QTabWidget;
+class QDockWidget;
 class QToolBar;
 class QCloseEvent;
 class Settings;
@@ -33,6 +32,7 @@ public:
     void showTool(int index);
     void shutdown();
     void setTheme(const QString &theme);
+    void resetLayout();
 
     // IToolHost
     void addPane(const egt::PaneSpec &pane) override;
@@ -64,13 +64,14 @@ private:
     QMenu *m_viewMenu = nullptr;
     egt::ToolRegistry &m_tools;
     egt::ServiceRegistry m_services;
-    QTabWidget *m_tabs = nullptr;
     QPlainTextEdit *m_log = nullptr;
+    QDockWidget *m_logDock = nullptr;
+    QHash<QString, QDockWidget *> m_panes;
+    QString m_primaryPane;
+    QDockWidget *m_splitAnchor = nullptr;
+    QMenu *m_panesMenu = nullptr;
     QToolBar *m_activity = nullptr;
     QLabel *m_status = nullptr;
-    QHash<QString, int> m_paneIndex;
-    QHash<QString, QTabWidget *> m_paneColumn;
-    QSplitter *m_editorSplit = nullptr;
     QHash<QString, QString> m_moduleFirstPane;
     QHash<QString, QAction *> m_activityByModule;
     QList<egt::IToolModule *> m_activated;

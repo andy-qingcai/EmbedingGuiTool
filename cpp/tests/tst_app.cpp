@@ -1,7 +1,7 @@
 #include "app/BuiltinTools.h"
 #include "shell/MainWindow.h"
 
-#include <QTabWidget>
+#include <QDockWidget>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -18,7 +18,20 @@ void TestApp::builtinModulesActivateWithoutHardware()
     QVERIFY(tools.size() >= 6);
     MainWindow window(dir.path(), tools);
     window.show();
-    QVERIFY(!window.findChildren<QTabWidget *>().isEmpty());
+    QVERIFY(!window.findChildren<QDockWidget *>().isEmpty());
+    window.startDemo();
+    QTest::qWait(400);
+    QList<QDockWidget *> sessionDocks;
+    for (QDockWidget *dock : window.findChildren<QDockWidget *>()) {
+        if (dock->objectName().startsWith(QStringLiteral("serial.session."))) {
+            sessionDocks.append(dock);
+        }
+    }
+    QVERIFY(!sessionDocks.isEmpty());
+    QVERIFY(window.tabifiedDockWidgets(sessionDocks.first()).isEmpty());
+    auto *plotDock = window.findChild<QDockWidget *>(QStringLiteral("plot.main"));
+    QVERIFY(plotDock != nullptr);
+    QVERIFY(!window.tabifiedDockWidgets(plotDock).isEmpty());
     for (int index = 0; index < tools.size(); ++index) {
         window.showTool(index);
         QCoreApplication::processEvents();

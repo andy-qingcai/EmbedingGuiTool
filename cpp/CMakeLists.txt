@@ -39,11 +39,13 @@ add_library(egt_ui STATIC
     shell/MainWindow.cpp
     app/BuiltinTools.cpp
     tools/serial/presentation/SerialPane.cpp
+    tools/serial/presentation/SerialSessionPane.cpp
     tools/serial/presentation/SerialSessionView.cpp
     tools/serial/module.cpp
     tools/plot/PlotChart.cpp
     tools/plot/PlotPane.cpp
     tools/plot/domain/LineParser.cpp
+    tools/plot/domain/ParserSpec.cpp
     tools/plot/application/PlotSourceWorker.cpp
     tools/plot/application/PlotFileWorker.cpp
     tools/plot/module.cpp

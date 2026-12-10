@@ -1,6 +1,7 @@
 #include "tools/plot/application/PlotFileWorker.h"
 
 #include "tools/plot/domain/LineParser.h"
+#include "tools/plot/domain/ParserSpec.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -16,7 +17,7 @@ constexpr int kMaxLines = 2000000;
 
 PlotFileWorker::PlotFileWorker(QObject *parent) : QObject(parent) {}
 
-void PlotFileWorker::load(const QString &path)
+void PlotFileWorker::load(const QString &path, const ParserSpec &spec)
 {
     qRegisterMetaType<QList<egt::plot::SeriesBatch>>("QList<egt::plot::SeriesBatch>");
     const QFileInfo info(path);
@@ -57,46 +58,21 @@ void PlotFileWorker::load(const QString &path)
             if (capture.isCapture && !capture.received) {
                 continue;
             }
-            const QMap<QString, double> pairs = parseKeyValues(capture.text);
-            if (!pairs.isEmpty()) {
-                const double x = pairs.value(QStringLiteral("t"),
-                                             pairs.value(QStringLiteral("time"),
-                                                         pairs.value(QStringLiteral("x"),
-                                                                     rowIndex)));
-                for (auto pair = pairs.cbegin(); pair != pairs.cend(); ++pair) {
-                    if (pair.key() == QStringLiteral("t") || pair.key() == QStringLiteral("time")
-                        || pair.key() == QStringLiteral("x")) {
-                        continue;
-                    }
-                    int index = seriesByName.value(pair.key(), -1);
+            const ParsedRow row = parseRow(capture.text, spec, rowIndex);
+            if (!row.values.isEmpty()) {
+                for (const auto &entry : row.values) {
+                    int index = seriesByName.value(entry.first, -1);
                     if (index < 0 && nextSeries < 8) {
                         index = nextSeries++;
-                        seriesByName.insert(pair.key(), index);
+                        seriesByName.insert(entry.first, index);
                     }
                     if (index >= 0) {
-                        series[index].append(Sample{x, pair.value()});
+                        series[index].append(Sample{row.x, entry.second});
                         ++points;
                     }
                 }
-                ++rowIndex;
-                continue;
             }
-            const QList<double> columns = parseNumberColumns(capture.text);
-            if (columns.size() < 2) {
-                continue;
-            }
-            const double x = columns.first();
-            for (int index = 1; index < columns.size() && index <= 8; ++index) {
-                series[index - 1].append(Sample{x, columns[index]});
-                ++points;
-            }
-            if (series.size() > 0 && series.first().size() >= 20000) {
-                flushSeries(series);
-                series.clear();
-            }
-            if (lineBudget <= 0) {
-                break;
-            }
+            ++rowIndex;
         }
         buffer.remove(0, start);
     }

@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QDockWidget>
 #include <QLabel>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -51,9 +52,14 @@ void TestShell::modulesBecomePanesAndSettingsAreInjected()
     MainWindow window(dir.path(), registry);
     window.show();
     QCOMPARE(window.findChildren<QLabel *>().isEmpty(), false);
-    QCOMPARE(window.findChildren<QTabWidget *>().size(), 2);
+    QCOMPARE(window.findChildren<QDockWidget *>().size(), 3); // two panes + log
+    auto *splitDock = window.findChild<QDockWidget *>(QStringLiteral("fake.split"));
+    QVERIFY(splitDock != nullptr);
+    QVERIFY(window.tabifiedDockWidgets(splitDock).isEmpty());
     window.removePane(QStringLiteral("fake.split"));
     QCoreApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCOMPARE(window.findChildren<QDockWidget *>().size(), 2);
     QVERIFY(window.services().get<Settings>() != nullptr);
     window.startDemo();
     QCOMPARE(rawModule->demoCount, 1);

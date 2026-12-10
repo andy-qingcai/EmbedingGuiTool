@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDateTime>
+#include <QDockWidget>
 #include <QFontDatabase>
 #include <QLabel>
 #include <QMenu>
@@ -15,12 +16,11 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPlainTextEdit>
-#include <QSplitter>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QStyleFactory>
+#include <QTimer>
 #include <QToolBar>
-#include <QVBoxLayout>
 
 MainWindow::MainWindow(const QString &workspace, egt::ToolRegistry &tools, QWidget *parent)
     : QMainWindow(parent), m_workspace(workspace), m_tools(tools)
@@ -31,25 +31,29 @@ MainWindow::MainWindow(const QString &workspace, egt::ToolRegistry &tools, QWidg
     m_settings = openSettings(workspace);
     m_services.add<Settings>(m_settings);
 
-    m_tabs = new QTabWidget(this);
-    m_tabs->setDocumentMode(true);
-
     m_log = new QPlainTextEdit(this);
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(5000);
     m_log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_log->setPlaceholderText(QStringLiteral("日志 / 状态"));
+    m_logDock = new QDockWidget(QStringLiteral("日志"), this);
+    m_logDock->setObjectName(QStringLiteral("logDock"));
+    m_logDock->setWidget(m_log);
+    m_logDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable
+                           | QDockWidget::DockWidgetClosable);
+    m_logDock->setMinimumHeight(120);
+    addDockWidget(Qt::BottomDockWidgetArea, m_logDock);
+    setTabPosition(Qt::TopDockWidgetArea, QTabWidget::North);
+    setTabPosition(Qt::BottomDockWidgetArea, QTabWidget::South);
 
-    m_editorSplit = new QSplitter(Qt::Horizontal, this);
-    m_editorSplit->setChildrenCollapsible(false);
-    m_editorSplit->addWidget(m_tabs);
-
-    auto *split = new QSplitter(Qt::Vertical, this);
-    split->addWidget(m_editorSplit);
-    split->addWidget(m_log);
-    split->setStretchFactor(0, 1);
-    split->setStretchFactor(1, 0);
-    setCentralWidget(split);
+    // A zero-size central widget gives QMainWindow a well-defined center;
+    // the dock areas then tile around it instead of overlapping.
+    auto *center = new QWidget(this);
+    center->setMaximumSize(0, 0);
+    setCentralWidget(center);
+    setDockNestingEnabled(true);
+    setDockOptions(QMainWindow::AllowNestedDocks | QMainWindow::AllowTabbedDocks
+                   | QMainWindow::AnimatedDocks);
 
     m_activity = new QToolBar(QStringLiteral("工具"), this);
     m_activity->setObjectName(QStringLiteral("activityToolbar"));
@@ -116,6 +120,10 @@ MainWindow::MainWindow(const QString &workspace, egt::ToolRegistry &tools, QWidg
     }
 
     applyTheme(m_settings->stringValue(QStringLiteral("ui/theme"), QStringLiteral("system")));
+    QTimer::singleShot(0, this, [this]() {
+        resizeDocks({m_logDock}, {180}, Qt::Vertical);
+    });
+    logMessage(QtInfoMsg, QStringLiteral("面板可拖动页签：拆分/浮动后可同时查看多个工具；视图菜单可重置布局"));
     logMessage(QtInfoMsg, QStringLiteral("EGT-CPP 启动（Qt %1）").arg(qVersion()));
 }
 
@@ -189,12 +197,19 @@ void MainWindow::buildMenus()
         connect(action, &QAction::triggered, this, [this, id]() { applyTheme(id); });
     }
     m_viewMenu->addSeparator();
+    m_panesMenu = m_viewMenu->addMenu(QStringLiteral("工具面板"));
     QAction *logAction = m_viewMenu->addAction(QStringLiteral("显示日志面板"));
     logAction->setCheckable(true);
     logAction->setChecked(true);
     connect(logAction, &QAction::toggled, this, [this](bool visible) {
-        m_log->setVisible(visible);
+        m_logDock->setVisible(visible);
     });
+    connect(m_logDock, &QDockWidget::visibilityChanged, logAction, [logAction](bool visible) {
+        logAction->setChecked(visible);
+    });
+    m_viewMenu->addSeparator();
+    QAction *resetAction = m_viewMenu->addAction(QStringLiteral("重置工具布局"));
+    connect(resetAction, &QAction::triggered, this, &MainWindow::resetLayout);
 }
 
 void MainWindow::applyTheme(const QString &theme)
@@ -209,6 +224,34 @@ void MainWindow::applyTheme(const QString &theme)
     } else {
         QApplication::setPalette(m_systemPalette);
     }
+}
+
+void MainWindow::resetLayout()
+{
+    if (m_primaryPane.isEmpty()) {
+        return;
+    }
+    QDockWidget *primary = m_panes.value(m_primaryPane, nullptr);
+    if (primary == nullptr) {
+        return;
+    }
+    for (auto it = m_panes.cbegin(); it != m_panes.cend(); ++it) {
+        if (it.key().startsWith(QStringLiteral("serial.session."))) {
+            continue;
+        }
+        it.value()->setFloating(false);
+        addDockWidget(Qt::TopDockWidgetArea, it.value());
+        it.value()->show();
+    }
+    for (auto it = m_panes.cbegin(); it != m_panes.cend(); ++it) {
+        if (it.key() == m_primaryPane || it.key().startsWith(QStringLiteral("serial.session."))) {
+            continue;
+        }
+        tabifyDockWidget(primary, it.value());
+    }
+    primary->raise();
+    m_logDock->show();
+    resizeDocks({m_logDock}, {180}, Qt::Vertical);
 }
 
 void MainWindow::setTheme(const QString &theme)
@@ -243,86 +286,85 @@ void MainWindow::activateModule(egt::IToolModule *module)
 
 void MainWindow::addPane(const egt::PaneSpec &pane)
 {
-    if (pane.id.isEmpty() || pane.create == nullptr || m_paneIndex.contains(pane.id)) {
+    if (pane.id.isEmpty() || pane.create == nullptr || m_panes.contains(pane.id)) {
         return;
     }
-    QTabWidget *column = m_tabs;
-    if (pane.placement == egt::PaneSpec::Placement::Split) {
-        column = new QTabWidget(m_editorSplit);
-        column->setDocumentMode(true);
-        m_editorSplit->addWidget(column);
-        m_editorSplit->setStretchFactor(m_editorSplit->count() - 1, 1);
-    }
-    QWidget *widget = pane.create(column);
-    if (widget == nullptr) {
+    QWidget *content = pane.create(this);
+    if (content == nullptr) {
         reportError(QStringLiteral("工具页 %1 创建失败").arg(pane.id));
         return;
     }
-    const int index = column->addTab(widget, pane.title);
-    m_paneIndex.insert(pane.id, index);
-    m_paneColumn.insert(pane.id, column);
-    if (column == m_tabs) {
-        m_tabs->setVisible(true);
-    } else if (m_tabs->count() == 0) {
-        m_tabs->setVisible(false);
+    auto *dock = new QDockWidget(pane.title, this);
+    dock->setObjectName(pane.id);
+    dock->setWidget(content);
+    dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable
+                      | QDockWidget::DockWidgetClosable);
+    m_panes.insert(pane.id, dock);
+
+    if (m_primaryPane.isEmpty()) {
+        addDockWidget(Qt::TopDockWidgetArea, dock);
+        m_primaryPane = pane.id;
+    } else if (pane.placement == egt::PaneSpec::Placement::Split) {
+        // A separate dock area is the reliable way to get real side-by-side
+        // columns; splitting a tab group can put the new dock back into a tab.
+        if (m_splitAnchor == nullptr) {
+            addDockWidget(Qt::RightDockWidgetArea, dock);
+            m_splitAnchor = dock;
+        } else if (m_splitAnchor != dock) {
+            splitDockWidget(m_splitAnchor, dock, Qt::Horizontal);
+        }
+    } else {
+        tabifyDockWidget(m_panes.value(m_primaryPane), dock);
     }
+    dock->show();
+    dock->raise();
+
+    if (m_panesMenu != nullptr) {
+        // QDockWidget's own toggle action tracks tabified/closed state
+        // correctly; a hand-rolled visibilityChanged connection would treat
+        // inactive tabs as "hidden" and remove them from the tab bar.
+        QAction *showAction = dock->toggleViewAction();
+        showAction->setText(pane.title);
+        m_panesMenu->addAction(showAction);
+    }
+
     const QString moduleId = pane.id.section(QLatin1Char('.'), 0, 0);
     if (!m_moduleFirstPane.contains(moduleId)) {
         m_moduleFirstPane.insert(moduleId, pane.id);
     }
-    column->setCurrentIndex(index);
 }
 
 void MainWindow::removePane(const QString &id)
 {
-    const auto it = m_paneIndex.find(id);
-    if (it == m_paneIndex.end()) {
+    QDockWidget *dock = m_panes.take(id);
+    if (dock == nullptr) {
         return;
     }
-    QTabWidget *column = m_paneColumn.take(id);
-    if (column == nullptr) {
-        m_paneIndex.erase(it);
-        return;
+    if (m_splitAnchor == dock) {
+        m_splitAnchor = nullptr;
     }
-    QWidget *widget = column->widget(it.value());
-    column->removeTab(it.value());
-    const int removedIndex = it.value();
-    m_paneIndex.erase(it);
-    for (auto entry = m_paneIndex.begin(); entry != m_paneIndex.end(); ++entry) {
-        if (m_paneColumn.value(entry.key()) == column && entry.value() > removedIndex) {
-            --entry.value();
-        }
-    }
-    if (widget != nullptr) {
-        widget->deleteLater();
-    }
-    if (column != m_tabs && column->count() == 0) {
-        column->setParent(nullptr);
-        column->deleteLater();
-    } else if (column == m_tabs && m_tabs->count() == 0 && m_editorSplit->count() > 1) {
-        m_tabs->setVisible(false);
+    removeDockWidget(dock);
+    dock->deleteLater();
+    if (m_primaryPane == id) {
+        m_primaryPane = m_panes.isEmpty() ? QString() : m_panes.constBegin().key();
     }
 }
 
 void MainWindow::setPaneTitle(const QString &id, const QString &title)
 {
-    const auto it = m_paneIndex.find(id);
-    if (it != m_paneIndex.end()) {
-        if (QTabWidget *column = m_paneColumn.value(id, nullptr)) {
-            column->setTabText(it.value(), title);
-        }
+    if (QDockWidget *dock = m_panes.value(id, nullptr)) {
+        dock->setWindowTitle(title);
     }
 }
 
 void MainWindow::focusPane(const QString &paneId)
 {
-    const auto it = m_paneIndex.find(paneId);
-    if (it == m_paneIndex.end()) {
+    QDockWidget *dock = m_panes.value(paneId, nullptr);
+    if (dock == nullptr) {
         return;
     }
-    if (QTabWidget *column = m_paneColumn.value(paneId, nullptr)) {
-        column->setCurrentIndex(it.value());
-    }
+    dock->show();
+    dock->raise();
     const QString moduleId = paneId.section(QLatin1Char('.'), 0, 0);
     if (QAction *action = m_activityByModule.value(moduleId, nullptr)) {
         for (QAction *other : m_activity->actions()) {

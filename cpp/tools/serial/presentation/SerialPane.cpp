@@ -1,7 +1,6 @@
 #include "tools/serial/presentation/SerialPane.h"
 
 #include "core/Settings.h"
-#include "tools/serial/presentation/SerialSessionView.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -9,7 +8,6 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSplitter>
 #include <QVBoxLayout>
 
 namespace egt::serial {
@@ -90,18 +88,20 @@ SerialPane::SerialPane(SerialService *service, Settings *settings, const QString
     row2->addWidget(m_closeAllButton);
     row2->addWidget(m_status, 1);
 
-    m_split = new QSplitter(Qt::Horizontal, this);
-    m_split->setChildrenCollapsible(false);
+    m_sessionHint = new QLabel(
+        QStringLiteral("打开的会话会各占一个独立面板；拖动页签可并排、拆分或浮出窗口。"),
+        this);
+    m_sessionHint->setWordWrap(true);
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(row1);
     layout->addLayout(row2);
-    layout->addWidget(m_split, 1);
+    layout->addWidget(m_sessionHint, 0, Qt::AlignTop);
+    layout->addStretch(0);
 
     connect(m_refreshButton, &QPushButton::clicked, this, &SerialPane::refreshPorts);
     connect(m_openButton, &QPushButton::clicked, this, &SerialPane::openPort);
     connect(m_closeAllButton, &QPushButton::clicked, this, &SerialPane::closeAllSessions);
-    connect(m_service, &SerialService::recordsReady, this, &SerialPane::onRecords);
     connect(m_service, &SerialService::sessionChanged, this, &SerialPane::onSessionChanged);
     connect(m_service, &SerialService::sessionFailed, this, &SerialPane::onSessionFailed);
 
@@ -264,62 +264,15 @@ void SerialPane::closeAllSessions()
     m_status->setText(QStringLiteral("已请求关闭所有本工具打开的会话"));
 }
 
-SerialSessionView *SerialPane::ensureView(const SessionSnapshot &snapshot)
-{
-    if (SerialSessionView *existing = m_views.value(snapshot.id, nullptr)) {
-        existing->applySnapshot(snapshot);
-        return existing;
-    }
-    const QString id = snapshot.id;
-    const FramingMode initialFraming = m_settings != nullptr
-        ? static_cast<FramingMode>(m_settings->intValue(QStringLiteral("serial/framing"), 0))
-        : FramingMode::Chunk;
-    if (initialFraming != snapshot.framing) {
-        m_service->setFraming(id, initialFraming);
-    }
-    auto *view = new SerialSessionView(
-        id, snapshot.config, initialFraming,
-        [this, id](FramingMode mode) {
-            m_service->setFraming(id, mode);
-            if (m_settings != nullptr) {
-                m_settings->setValue(QStringLiteral("serial/framing"), static_cast<int>(mode));
-            }
-        },
-        [this, id](const QByteArray &payload) {
-            QString error;
-            const qint64 accepted = m_service->send(id, payload, &error);
-            if (accepted < 0) {
-                if (SerialSessionView *target = m_views.value(id, nullptr)) {
-                    target->appendNotice(error);
-                }
-            }
-        },
-        [this, id]() { m_service->closeSession(id); }, m_split);
-    m_views.insert(id, view);
-    m_split->addWidget(view);
-    m_split->setStretchFactor(m_split->count() - 1, 1);
-    view->applySnapshot(snapshot);
-    return view;
-}
-
-void SerialPane::removeView(const QString &sessionId)
-{
-    SerialSessionView *view = m_views.take(sessionId);
-    if (view != nullptr) {
-        view->setParent(nullptr);
-        view->deleteLater();
-    }
-    m_ownedSessions.removeAll(sessionId);
-}
-
 void SerialPane::onSessionChanged(const SessionSnapshot &snapshot)
 {
     if (snapshot.state == SessionState::Closed) {
-        removeView(snapshot.id);
+        emit sessionPaneClosed(snapshot.id);
+        m_ownedSessions.removeAll(snapshot.id);
         m_status->setText(QStringLiteral("会话已关闭"));
         return;
     }
-    ensureView(snapshot);
+    emit sessionPaneRequested(snapshot.id, snapshot);
     if (snapshot.state == SessionState::Error) {
         m_status->setText(snapshot.error);
     } else if (!snapshot.capturePath.isEmpty()) {
@@ -327,18 +280,9 @@ void SerialPane::onSessionChanged(const SessionSnapshot &snapshot)
     }
 }
 
-void SerialPane::onRecords(const QString &sessionId, const QList<StreamRecord> &records)
-{
-    if (SerialSessionView *view = m_views.value(sessionId, nullptr)) {
-        view->appendRecords(records);
-    }
-}
-
 void SerialPane::onSessionFailed(const QString &sessionId, const QString &message)
 {
-    if (SerialSessionView *view = m_views.value(sessionId, nullptr)) {
-        view->appendNotice(message);
-    }
+    Q_UNUSED(sessionId);
     m_status->setText(message);
 }
 
