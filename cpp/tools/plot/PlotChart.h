@@ -28,6 +28,7 @@ signals:
     void painted(qint64 elapsedMs, int bucketsDrawn);
 
 protected:
+    bool event(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;

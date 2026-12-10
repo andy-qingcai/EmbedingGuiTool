@@ -4,6 +4,7 @@
 
 #include <QElapsedTimer>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
 #include <QPainter>
 #include <QWheelEvent>
 
@@ -209,6 +210,35 @@ void PlotChart::wheelEvent(QWheelEvent *event)
     m_xMax = m_xMin + newSpan;
     update();
     event->accept();
+}
+
+bool PlotChart::event(QEvent *event)
+{
+    if (event->type() == QEvent::NativeGesture) {
+        auto *gesture = static_cast<QNativeGestureEvent *>(event);
+        if (gesture->gestureType() == Qt::ZoomNativeGesture) {
+            m_follow = false;
+            const double mouseX = std::clamp(gesture->position().x(), 40.0, width() - 8.0);
+            const double ratio = (mouseX - 40.0) / std::max(1, width() - 48);
+            const double anchor = m_xMin + ratio * (m_xMax - m_xMin);
+            const double factor = std::clamp(1.0 / (1.0 + gesture->value()), 0.2, 5.0);
+            const double newSpan = (m_xMax - m_xMin) * factor;
+            m_xMin = anchor - ratio * newSpan;
+            m_xMax = m_xMin + newSpan;
+            update();
+            return true;
+        }
+        if (gesture->gestureType() == Qt::PanNativeGesture) {
+            m_follow = false;
+            const double span = m_xMax - m_xMin;
+            const double shift = -gesture->delta().x() / std::max(1, width() - 48) * span;
+            m_xMin += shift;
+            m_xMax += shift;
+            update();
+            return true;
+        }
+    }
+    return QWidget::event(event);
 }
 
 void PlotChart::mousePressEvent(QMouseEvent *event)
