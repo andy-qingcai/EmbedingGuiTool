@@ -31,9 +31,10 @@ void HeatmapWidget::paintEvent(QPaintEvent *)
     QElapsedTimer timer;
     timer.start();
     QPainter painter(this);
-    painter.fillRect(rect(), QColor("#0d1117"));
+    const bool dark = palette().color(QPalette::Window).lightness() < 128;
+    painter.fillRect(rect(), dark ? QColor("#0d1117") : QColor("#ffffff"));
     if (m_frame.isNull()) {
-        painter.setPen(QColor("#8b949e"));
+        painter.setPen(dark ? QColor("#8b949e") : QColor("#57606a"));
         painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("等待帧…"));
         return;
     }

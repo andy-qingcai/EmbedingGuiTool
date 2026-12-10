@@ -148,12 +148,13 @@ void PlotChart::paintEvent(QPaintEvent *)
     }
 
     QPainter painter(this);
-    painter.fillRect(rect(), QColor("#0d1117"));
+    const bool dark = palette().color(QPalette::Window).lightness() < 128;
+    painter.fillRect(rect(), dark ? QColor("#0d1117") : QColor("#ffffff"));
     painter.setRenderHint(QPainter::Antialiasing, false);
-    painter.setPen(QColor("#30363d"));
+    painter.setPen(dark ? QColor("#30363d") : QColor("#d0d7de"));
     const QRect plot(40, 12, plotWidth, std::max(1, height() - 38));
     painter.drawRect(plot);
-    painter.setPen(QColor("#21262d"));
+    painter.setPen(dark ? QColor("#21262d") : QColor("#eaeef2"));
     for (int i = 1; i < 5; ++i) {
         const int x = plot.left() + plot.width() * i / 5;
         painter.drawLine(x, plot.top(), x, plot.bottom());
@@ -187,7 +188,7 @@ void PlotChart::paintEvent(QPaintEvent *)
             painter.drawPolyline(centers);
         }
     }
-    painter.setPen(QColor("#8b949e"));
+    painter.setPen(dark ? QColor("#8b949e") : QColor("#57606a"));
     painter.drawText(QRectF(plot.left(), plot.bottom() + 2, plot.width(), 16),
                      Qt::AlignLeft, QStringLiteral("%1 s").arg(m_xMin, 0, 'f', 2));
     painter.drawText(QRectF(plot.left(), plot.bottom() + 2, plot.width(), 16),
