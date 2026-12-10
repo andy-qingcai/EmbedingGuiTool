@@ -16,6 +16,7 @@
 #include "tools/autotest/presentation/FlowEditor.h"
 #include "tools/autotest/presentation/OpenSerialDialog.h"
 #include "tools/autotest/presentation/Pane.h"
+#include "tools/serial/application/SerialService.h"
 
 #include <QtTest>
 #include <QCheckBox>
@@ -452,6 +453,7 @@ private slots:
     void serviceRunPasses();
     void serviceDetachRefusedWhileRunningThenForce();
     void serviceShutdownIsIdempotent();
+    void realSerialSourceRunsEchoPlan();
 
     // GUI.
     void paneDefaultsAndValidation();
@@ -1346,6 +1348,40 @@ void TestAutotest::serviceShutdownIsIdempotent()
     harness.service->shutdown();
     QCOMPARE(harness.source.closeCount, 1);
     QVERIFY(harness.source.listeners.isEmpty());
+}
+
+void TestAutotest::realSerialSourceRunsEchoPlan()
+{
+    QTemporaryDir dir;
+    egt::serial::SerialService serial(dir.path());
+    SerialSourceAdapter adapter(&serial);
+    const QString sessionsRoot = QDir(dir.path()).filePath(QStringLiteral("sessions"));
+    AutotestService service(&adapter, [sessionsRoot]() {
+        return std::make_unique<ReportWriter>(sessionsRoot);
+    });
+    const QString sessionId = service.openSerial(QStringLiteral("sim://echo"), 115200);
+    QVERIFY(!sessionId.isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(
+        serial.session(sessionId).has_value()
+            && serial.session(sessionId)->state == egt::serial::SessionState::Open,
+        3000);
+    service.start(
+        QStringLiteral(R"JSON({"name":"echo","steps":[{"send":"ping\r\n","expect":"ping","timeout_ms":1500}]})JSON"),
+        1, true);
+    QTRY_VERIFY_WITH_TIMEOUT(service.snapshot().state == RunState::Finished
+                                 || service.snapshot().state == RunState::Error
+                                 || service.snapshot().state == RunState::Stopped,
+                             6000);
+    const RunSnapshot snapshot = service.snapshot();
+    QVERIFY2(snapshot.state == RunState::Finished,
+             qPrintable(QStringLiteral("state=%1 error=%2")
+                            .arg(static_cast<int>(snapshot.state))
+                            .arg(snapshot.error.value_or(QStringLiteral("none")))));
+    QCOMPARE(snapshot.passed, 1);
+    QCOMPARE(snapshot.failed, 0);
+    service.shutdown();
+    adapter.shutdown();
+    serial.shutdown();
 }
 
 // ----------------------------------------------------------------- GUI tests

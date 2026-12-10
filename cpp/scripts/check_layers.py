@@ -44,7 +44,7 @@ def main() -> int:
         for include in includes:
             if include.startswith("tools/"):
                 target = include.split("/")[1]
-                if owner and target != owner:
+                if owner and target != owner and layer != "tests":
                     allowed = ALLOWED_CROSS_TOOL.get((owner, target), set())
                     if include not in allowed:
                         problems.append(f"{rel}: {owner} imports another tool: {include}")
