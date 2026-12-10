@@ -44,8 +44,6 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QSplitter,
@@ -84,7 +82,6 @@ KEY_STATE = "shell.state"
 
 #: Object names kept for tests/tools that address the shell's parts.
 TOOLBOX_DOCK_ID = "shell.toolbox"
-TOOLBOX_LIST_NAME = "shell.toolbox_list"
 STATUS_TIMEOUT_MS = 5000
 
 #: Stable switch shortcuts for the built-in tools (Ctrl+1..9).
@@ -220,7 +217,6 @@ class MainWindow(QMainWindow):
 
         self._panes: dict[str, _PaneRecord] = {}
         self._hosts: dict[str, ToolHostAdapter] = {}
-        self._toolbox_items: dict[str, QListWidgetItem] = {}
         self._activity_buttons: dict[str, QToolButton] = {}
         self._sidebar_visible = True
         self._panel_visible = True
@@ -314,6 +310,7 @@ class MainWindow(QMainWindow):
         return bar
 
     def _build_sidebar(self) -> QTabWidget:
+        """The primary sidebar: only PaneArea.LEFT panes, not a second tool list."""
         tabs = QTabWidget()
         tabs.setObjectName(TOOLBOX_DOCK_ID)
         tabs.setDocumentMode(True)
@@ -321,27 +318,7 @@ class MainWindow(QMainWindow):
         tabs.setMovable(False)
         tabs.setElideMode(Qt.TextElideMode.ElideRight)
         tabs.setMinimumWidth(180)
-
-        self._tool_list = QListWidget()
-        self._tool_list.setObjectName(TOOLBOX_LIST_NAME)
-        for module in self._registry.all():
-            descriptor = module.descriptor
-            item = QListWidgetItem(descriptor.name)
-            glyph = _ACTIVITY_GLYPHS.get(descriptor.id, descriptor.name[:2])
-            item.setIcon(_activity_icon(descriptor.id, glyph))
-            item.setData(Qt.ItemDataRole.UserRole, descriptor.id)
-            hint = TOOL_SHORTCUTS.get(descriptor.id)
-            item.setToolTip(
-                f"{descriptor.name}（{descriptor.id} {descriptor.version}）"
-                + (f" · {hint}" if hint else "")
-            )
-            self._tool_list.addItem(item)
-            self._toolbox_items[descriptor.id] = item
-        self._tool_list.itemClicked.connect(self._on_toolbox_clicked)
-        self._tool_list.itemDoubleClicked.connect(self._on_toolbox_clicked)
-
-        tabs.addTab(self._tool_list, "工具")
-        tabs.setCurrentIndex(0)
+        tabs.hide()  # no LEFT pane yet
         return tabs
 
     @staticmethod
@@ -556,11 +533,6 @@ class MainWindow(QMainWindow):
     def _on_tool_error(self, tool_id: str, message: str) -> None:
         self.report_error(f"工具 {tool_id} 出错", message)
 
-    def _on_toolbox_clicked(self, item: QListWidgetItem) -> None:
-        tool_id = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(tool_id, str):
-            self._on_activity_clicked(tool_id)
-
     def _on_activity_clicked(self, tool_id: str) -> None:
         """Activate/focus a tool; reveal its sidebar pane or its first editor tab."""
         if tool_id not in self._registry:
@@ -588,18 +560,11 @@ class MainWindow(QMainWindow):
                 self._set_sidebar_visible(True)
                 self._sidebar.setCurrentWidget(record.widget)
                 return
-        if self._sidebar_visible and self._sidebar.currentIndex() != 0:
-            self._sidebar.setCurrentIndex(0)
-        item = self._toolbox_items.get(tool_id)
-        if item is not None:
-            self._tool_list.setCurrentItem(item)
+        # No LEFT pane for this tool: the editor tabs are the only content.
+        return
 
     def _refresh_toolbox(self) -> None:
         active = set(self._activator.active_tools())
-        for tool_id, item in self._toolbox_items.items():
-            font = QFont(item.font())
-            font.setBold(tool_id in active)
-            item.setFont(font)
         for tool_id, button in self._activity_buttons.items():
             button.setChecked(tool_id in active)
         self._sync_pane_visibility()
@@ -706,7 +671,7 @@ class MainWindow(QMainWindow):
             self._editor_splitter if active_editor else self._editor_stack.widget(0)
         )
         self._welcome.setVisible(not active_editor)
-        self._sidebar.setVisible(self._sidebar_visible)
+        self._sidebar.setVisible(self._sidebar_visible and self._sidebar.count() > 0)
         self._bottom_panel.setVisible(self._panel_visible)
         self._sidebar_action.blockSignals(True)
         self._sidebar_action.setChecked(self._sidebar_visible)
@@ -777,7 +742,7 @@ class MainWindow(QMainWindow):
 
     def _set_sidebar_visible(self, visible: bool) -> None:
         self._sidebar_visible = bool(visible)
-        self._sidebar.setVisible(self._sidebar_visible)
+        self._sidebar.setVisible(self._sidebar_visible and self._sidebar.count() > 0)
         self._sidebar_action.blockSignals(True)
         self._sidebar_action.setChecked(self._sidebar_visible)
         self._sidebar_action.blockSignals(False)

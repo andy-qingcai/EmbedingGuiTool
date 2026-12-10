@@ -100,7 +100,8 @@ class TestShellBasics:
         assert window.centralWidget().objectName() == "shell.root"
         assert window.findChild(QLabel, "shell.welcome.text") is not None
         assert window._activity_bar.width() == 52
-        assert window._sidebar.isVisible()
+        # No PaneArea.LEFT pane yet: the sidebar would only duplicate the bar.
+        assert not window._sidebar.isVisible()
         label = window.findChild(type(window._workspace_label), "shell.workspace_label")
         assert label is not None
         assert label.text() == str(tmp_path)
@@ -113,39 +114,47 @@ class TestShellBasics:
             window.deactivate_tool("ghost")
 
 
-class TestToolbox:
+class TestActivityBar:
+    """The activity bar is the only tool list; the sidebar holds LEFT panes only."""
+
     def test_lists_registered_tools_sorted_by_name(self, make_window) -> None:
         beta = FakeTool("beta")
         alpha = FakeTool("alpha")
         window = make_window(beta, alpha)
-        listing = window._tool_list
-        assert listing.count() == 2
-        assert [listing.item(i).text() for i in range(2)] == ["Alpha", "Beta"]
-        assert listing.item(0).data(0x0100) == "alpha"  # Qt.ItemDataRole.UserRole
+        assert list(window._activity_buttons) == ["alpha", "beta"]
+        assert window._activity_buttons["alpha"].toolTip().startswith("Alpha")
+        assert window._activity_buttons["beta"].toolTip().startswith("Beta")
 
-    def test_clicking_item_activates_tool(self, make_window) -> None:
+    def test_clicking_a_button_activates_the_tool(self, make_window) -> None:
         tool = FakeTool("alpha")
         window = make_window(tool)
-        item = window._toolbox_items["alpha"]
-        window._tool_list.itemClicked.emit(item)
+        window._activity_buttons["alpha"].click()
         assert window.active_tools() == ("alpha",)
         assert window.pane_count() == 1
 
     def test_active_tool_is_highlighted(self, make_window) -> None:
         tool = FakeTool("alpha")
         window = make_window(tool)
-        item = window._toolbox_items["alpha"]
-        assert item.font().bold() is False
+        button = window._activity_buttons["alpha"]
+        assert button.isChecked() is False
         window.activate_tool("alpha")
-        assert item.font().bold() is True
+        assert button.isChecked() is True
         window.deactivate_tool("alpha")
-        assert item.font().bold() is False
+        assert button.isChecked() is False
 
-    def test_the_tool_list_tab_is_permanent(self, make_window) -> None:
-        window = make_window()
+    def test_the_sidebar_appears_only_with_a_left_pane(self, make_window) -> None:
+        window = make_window(FakeTool("side", area=PaneArea.LEFT))
         assert window._sidebar.objectName() == TOOLBOX_DOCK_ID
-        assert window._sidebar.tabText(0) == "工具"
-        assert not tab_has_close_button(window._sidebar, 0)
+        assert window._sidebar.count() == 0
+        assert not window._sidebar.isVisible()
+
+        window.activate_tool("side")
+        assert window._sidebar.count() == 1
+        assert window._sidebar.isVisible()
+
+        window.deactivate_tool("side")
+        assert window._sidebar.count() == 0
+        assert not window._sidebar.isVisible()
 
 
 class TestActivationAndPanes:
@@ -173,7 +182,7 @@ class TestActivationAndPanes:
         assert window.pane_count() == 2
         assert window._panes["alpha.pane0"].tabs is window._sidebar
         assert window._panes["beta.pane0"].tabs is window._sidebar
-        assert window._sidebar.count() == 3  # tool list + two panes
+        assert window._sidebar.count() == 2  # two panes, no tool-list tab
 
     def test_welcome_page_yields_to_editor_tabs(self, make_window) -> None:
         window = make_window(FakeTool("alpha", pane_count=1, area=PaneArea.TOP))
@@ -232,7 +241,11 @@ class TestActivationAndPanes:
         assert abs(window._bottom_panel.height() - panel_height) <= 2
 
     def test_the_sidebar_and_editor_share_the_width(self, make_window, qtbot) -> None:
-        window = make_window(FakeTool("wide", pane_count=1, area=PaneArea.TOP))
+        window = make_window(
+            FakeTool("side", area=PaneArea.LEFT),
+            FakeTool("wide", area=PaneArea.TOP),
+        )
+        window.activate_tool("side")
         window.activate_tool("wide")
         qtbot.waitUntil(lambda: window._primary_tabs.width() > 100, timeout=3000)
         assert window._activity_bar.width() == 52
@@ -445,9 +458,12 @@ class TestErrorContainment:
 
 class TestLayoutPersistence:
     def test_save_then_restore_roundtrip(self, make_window, qtbot) -> None:
-        tool = FakeTool("alpha", area=PaneArea.TOP)
-        window = make_window(tool)
+        window = make_window(
+            FakeTool("alpha", area=PaneArea.TOP),
+            FakeTool("side", area=PaneArea.LEFT),
+        )
         window.activate_tool("alpha")
+        window.activate_tool("side")
         window._set_sidebar_visible(False)
         window._set_panel_visible(False)
         window.save_layout()
@@ -556,7 +572,7 @@ class TestMenus:
         }.items():
             assert window._tool_actions[tool_id].shortcut().toString() == sequence
         assert window._tool_actions["acme"].shortcut().isEmpty()
-        assert "Ctrl+3" in window._toolbox_items["plot"].toolTip()
+        assert "Ctrl+3" in window._activity_buttons["plot"].toolTip()
 
     def test_menus_and_actions_exist(self, make_window) -> None:
         tool = FakeTool("alpha", "Alpha 工具")

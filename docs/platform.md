@@ -78,7 +78,7 @@ sequenceDiagram
     participant H as ToolHostAdapter
     participant T as ToolModule
 
-    U->>MW: 点击活动栏 / 工具列表 / 工具菜单
+    U->>MW: 点击活动栏 / 工具菜单
     MW->>MW: registry 校验（未注册 → KeyError）
     MW->>A: activate(tool_id)
     A->>MW: on_activate(tool_id)
@@ -95,7 +95,7 @@ sequenceDiagram
     else 正常
         A->>A: 记入激活集
     end
-    MW->>MW: 刷新活动栏 / 工具列表高亮
+    MW->>MW: 刷新活动栏高亮
 
     Note over U,T: 用户点页签 ×（或 handle.close()）
     U->>MW: 页签关闭动作
@@ -104,7 +104,7 @@ sequenceDiagram
     alt 这是最后一个面板
         A->>MW: on_deactivate(tool_id)
         MW->>T: module.deactivate()
-        MW->>MW: 清除活动栏 / 列表高亮
+        MW->>MW: 清除活动栏高亮
     end
 ```
 
@@ -116,9 +116,9 @@ sequenceDiagram
 壳层是一个 VS Code 风格的固定工作台，不再使用 `QDockWidget`：
 
 ```
-┌ 活动栏 ┬ 侧栏 ─────────┬ 编辑器 ─────────────────────────────┬
-│ 工具   │ 工具列表       │ [PPK2] [绘图] [热图]  │ [会话 A] [会话 B] │
-│ 图标   │ 或 LEFT 面板   │ 主编辑器组            │ 次编辑器组（SPLIT）│
+┌ 活动栏 ┬ 侧栏（可选）───┬ 编辑器 ─────────────────────────────┬
+│ 工具   │ LEFT 面板      │ [PPK2] [绘图] [热图]  │ [会话 A] [会话 B] │
+│ 图标   │ （无则隐藏）   │ 主编辑器组            │ 次编辑器组（SPLIT）│
 │        │                ├───────────────────────┴──────────────────┤
 │        │                │ 底部面板：[日志] [BOTTOM 面板…]           │
 └────────┴────────────────┴──────────────────────────────────────────┘
@@ -126,8 +126,10 @@ sequenceDiagram
 
 * **活动栏**：每个已注册工具一个彩色图标按钮（`shell.activity.<id>`），点击激活并
   聚焦该工具；再次点击聚焦它已有的页签。快捷键 Ctrl+1…9 与工具菜单等价。
-* **侧栏**（`shell.toolbox`，可折叠/调宽）：固定的「工具」列表 + 该工具
-  `PaneArea.LEFT` 的面板（串口工具的会话表就是这样）。工具列表 tab 永远保留。
+  这是工作台里唯一的工具清单。
+* **侧栏**（`shell.toolbox`，可折叠/调宽）：只放 `PaneArea.LEFT` 面板
+  （串口工具的会话表就是这样）。没有任何 LEFT 面板时整个侧栏隐藏——不再有第二个
+  「工具」列表。
 * **编辑器**：两个 `QTabWidget` 组。`PanePlacement.TAB`（默认）进主组；
   `SPLIT` 进次组，因此至少两个面板可并排（串口会话在次组里做成页签）。
   没有编辑器页签时显示欢迎页（`shell.welcome`）。
