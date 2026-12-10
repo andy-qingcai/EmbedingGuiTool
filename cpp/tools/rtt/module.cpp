@@ -97,7 +97,7 @@ private:
         m_bridge->start();
         m_unsubscribe = m_api->subscribe(m_bridge);
 
-        host.addPane(PaneSpec{QString::fromLatin1(PaneId), QString::fromLatin1(PaneTitle),
+        host.addPane(PaneSpec{QString::fromLatin1(PaneId), QString::fromUtf8(PaneTitle),
                               [this](QWidget *parent) -> QWidget * {
                                   if (m_pane) {
                                       m_pane->setParent(parent);
