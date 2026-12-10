@@ -24,6 +24,9 @@ public:
     {
         host.addPane({QStringLiteral("fake.main"), title(),
                       [](QWidget *parent) -> QWidget * { return new QLabel(QStringLiteral("ok"), parent); }});
+        host.addPane({QStringLiteral("fake.split"), QStringLiteral("并排"),
+                      [](QWidget *parent) -> QWidget * { return new QLabel(QStringLiteral("s"), parent); },
+                      egt::PaneSpec::Placement::Split});
     }
     void deactivate() override {}
     int demoCount = 0;
@@ -48,6 +51,9 @@ void TestShell::modulesBecomePanesAndSettingsAreInjected()
     MainWindow window(dir.path(), registry);
     window.show();
     QCOMPARE(window.findChildren<QLabel *>().isEmpty(), false);
+    QCOMPARE(window.findChildren<QTabWidget *>().size(), 2);
+    window.removePane(QStringLiteral("fake.split"));
+    QCoreApplication::processEvents();
     QVERIFY(window.services().get<Settings>() != nullptr);
     window.startDemo();
     QCOMPARE(rawModule->demoCount, 1);

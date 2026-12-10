@@ -14,9 +14,15 @@ class ServiceRegistry;
 /// One tab the composition root can add to the workbench. `create` runs on the
 /// GUI thread and receives the widget's parent.
 struct PaneSpec {
+    enum class Placement {
+        Tab,   // joins the primary editor tab group
+        Split, // gets its own editor column, visible next to the others
+    };
+
     QString id;
     QString title;
     std::function<QWidget *(QWidget *parent)> create;
+    Placement placement = Placement::Tab;
 };
 
 /// What a tool may ask of the shell. The shell owns tabs, logging and the

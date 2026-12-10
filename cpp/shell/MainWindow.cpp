@@ -38,8 +38,12 @@ MainWindow::MainWindow(const QString &workspace, egt::ToolRegistry &tools, QWidg
     m_log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_log->setPlaceholderText(QStringLiteral("日志 / 状态"));
 
+    m_editorSplit = new QSplitter(Qt::Horizontal, this);
+    m_editorSplit->setChildrenCollapsible(false);
+    m_editorSplit->addWidget(m_tabs);
+
     auto *split = new QSplitter(Qt::Vertical, this);
-    split->addWidget(m_tabs);
+    split->addWidget(m_editorSplit);
     split->addWidget(m_log);
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 0);
@@ -223,20 +227,31 @@ void MainWindow::addPane(const egt::PaneSpec &pane)
     if (pane.id.isEmpty() || pane.create == nullptr || m_paneIndex.contains(pane.id)) {
         return;
     }
-    QWidget *widget = pane.create(m_tabs);
+    QTabWidget *column = m_tabs;
+    if (pane.placement == egt::PaneSpec::Placement::Split) {
+        column = new QTabWidget(m_editorSplit);
+        column->setDocumentMode(true);
+        m_editorSplit->addWidget(column);
+        m_editorSplit->setStretchFactor(m_editorSplit->count() - 1, 1);
+    }
+    QWidget *widget = pane.create(column);
     if (widget == nullptr) {
         reportError(QStringLiteral("工具页 %1 创建失败").arg(pane.id));
         return;
     }
-    const int index = m_tabs->addTab(widget, pane.title);
+    const int index = column->addTab(widget, pane.title);
     m_paneIndex.insert(pane.id, index);
+    m_paneColumn.insert(pane.id, column);
+    if (column == m_tabs) {
+        m_tabs->setVisible(true);
+    } else if (m_tabs->count() == 0) {
+        m_tabs->setVisible(false);
+    }
     const QString moduleId = pane.id.section(QLatin1Char('.'), 0, 0);
     if (!m_moduleFirstPane.contains(moduleId)) {
         m_moduleFirstPane.insert(moduleId, pane.id);
     }
-    if (m_tabs->count() == 1) {
-        m_tabs->setCurrentIndex(0);
-    }
+    column->setCurrentIndex(index);
 }
 
 void MainWindow::removePane(const QString &id)
@@ -245,16 +260,28 @@ void MainWindow::removePane(const QString &id)
     if (it == m_paneIndex.end()) {
         return;
     }
-    QWidget *widget = m_tabs->widget(it.value());
-    m_tabs->removeTab(it.value());
+    QTabWidget *column = m_paneColumn.take(id);
+    if (column == nullptr) {
+        m_paneIndex.erase(it);
+        return;
+    }
+    QWidget *widget = column->widget(it.value());
+    column->removeTab(it.value());
+    const int removedIndex = it.value();
     m_paneIndex.erase(it);
-    for (auto &entry : m_paneIndex) {
-        if (entry > it.value()) {
-            --entry;
+    for (auto entry = m_paneIndex.begin(); entry != m_paneIndex.end(); ++entry) {
+        if (m_paneColumn.value(entry.key()) == column && entry.value() > removedIndex) {
+            --entry.value();
         }
     }
     if (widget != nullptr) {
         widget->deleteLater();
+    }
+    if (column != m_tabs && column->count() == 0) {
+        column->setParent(nullptr);
+        column->deleteLater();
+    } else if (column == m_tabs && m_tabs->count() == 0 && m_editorSplit->count() > 1) {
+        m_tabs->setVisible(false);
     }
 }
 
@@ -262,7 +289,9 @@ void MainWindow::setPaneTitle(const QString &id, const QString &title)
 {
     const auto it = m_paneIndex.find(id);
     if (it != m_paneIndex.end()) {
-        m_tabs->setTabText(it.value(), title);
+        if (QTabWidget *column = m_paneColumn.value(id, nullptr)) {
+            column->setTabText(it.value(), title);
+        }
     }
 }
 
@@ -272,7 +301,9 @@ void MainWindow::focusPane(const QString &paneId)
     if (it == m_paneIndex.end()) {
         return;
     }
-    m_tabs->setCurrentIndex(it.value());
+    if (QTabWidget *column = m_paneColumn.value(paneId, nullptr)) {
+        column->setCurrentIndex(it.value());
+    }
     const QString moduleId = paneId.section(QLatin1Char('.'), 0, 0);
     if (QAction *action = m_activityByModule.value(moduleId, nullptr)) {
         for (QAction *other : m_activity->actions()) {

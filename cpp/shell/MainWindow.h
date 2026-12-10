@@ -14,6 +14,7 @@ class QAction;
 class QLabel;
 class QMenu;
 class QPlainTextEdit;
+class QSplitter;
 class QTabWidget;
 class QToolBar;
 class QCloseEvent;
@@ -68,6 +69,8 @@ private:
     QToolBar *m_activity = nullptr;
     QLabel *m_status = nullptr;
     QHash<QString, int> m_paneIndex;
+    QHash<QString, QTabWidget *> m_paneColumn;
+    QSplitter *m_editorSplit = nullptr;
     QHash<QString, QString> m_moduleFirstPane;
     QHash<QString, QAction *> m_activityByModule;
     QList<egt::IToolModule *> m_activated;
