@@ -42,9 +42,14 @@ add_library(egt_ui STATIC
     tools/serial/module.cpp
     tools/plot/PlotChart.cpp
     tools/plot/PlotPane.cpp
+    tools/plot/domain/LineParser.cpp
+    tools/plot/application/PlotSourceWorker.cpp
     tools/plot/module.cpp
     tools/heatmap/HeatmapWidget.cpp
     tools/heatmap/HeatmapPane.cpp
+    tools/heatmap/domain/FrameSpec.cpp
+    tools/heatmap/domain/MatrixFrameDecoder.cpp
+    tools/heatmap/application/HeatmapSourceWorker.cpp
     tools/heatmap/module.cpp
 )
 target_link_libraries(egt_ui PUBLIC egt_core egt_tool_serial Qt6::Widgets)
@@ -66,6 +71,10 @@ add_executable(tst_plot tests/tst_plot.cpp)
 target_link_libraries(tst_plot PRIVATE egt_ui Qt6::Test)
 add_test(NAME tst_plot COMMAND tst_plot)
 set_tests_properties(tst_plot PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(tst_heatmap tests/tst_heatmap.cpp)
+target_link_libraries(tst_heatmap PRIVATE egt_ui Qt6::Test)
+add_test(NAME tst_heatmap COMMAND tst_heatmap)
 
 add_executable(tst_serial tests/tst_serial.cpp)
 target_link_libraries(tst_serial PRIVATE egt_tool_serial Qt6::Test)

@@ -1,5 +1,6 @@
 #include "core/SeriesBuffer.h"
 #include "tools/plot/PlotChart.h"
+#include "tools/plot/domain/LineParser.h"
 
 #include <QApplication>
 #include <QImage>
@@ -13,6 +14,7 @@ class TestPlot : public QObject {
     Q_OBJECT
 private slots:
     void resetViewShowsEveryRetainedRegion();
+    void numberColumnsParseRows();
 };
 
 namespace {
@@ -72,6 +74,15 @@ void TestPlot::resetViewShowsEveryRetainedRegion()
         stripsWithData += found ? 1 : 0;
     }
     QCOMPARE(stripsWithData, 10);
+}
+
+void TestPlot::numberColumnsParseRows()
+{
+    auto values = egt::plot::parseNumberColumns(QByteArrayLiteral("t=4.0 temp=21.94 hum=53.5"));
+    QCOMPARE(values, QList<double>({4.0, 21.94, 53.5}));
+    values = egt::plot::parseNumberColumns(QByteArrayLiteral("1, -2.5, 3e2"));
+    QCOMPARE(values, QList<double>({1.0, -2.5, 300.0}));
+    QVERIFY(egt::plot::parseNumberColumns(QByteArrayLiteral("no numbers")).isEmpty());
 }
 
 QTEST_MAIN(TestPlot)

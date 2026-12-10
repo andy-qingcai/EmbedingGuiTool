@@ -37,8 +37,13 @@ void HeatmapWidget::paintEvent(QPaintEvent *)
         painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("等待帧…"));
         return;
     }
-    const int side = std::max(1, std::min(width(), height()) - 24);
-    const QRect target((width() - side) / 2, (height() - side) / 2, side, side);
+    // Keep cells square: fit the matrix inside the widget, not a square box.
+    const int cell = std::max(1, std::min((width() - 24) / m_frame.width(),
+                                           (height() - 24) / m_frame.height()));
+    const int targetWidth = m_frame.width() * cell;
+    const int targetHeight = m_frame.height() * cell;
+    const QRect target((width() - targetWidth) / 2, (height() - targetHeight) / 2,
+                       targetWidth, targetHeight);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
     painter.drawImage(target, m_frame);
     emit painted(timer.elapsed());

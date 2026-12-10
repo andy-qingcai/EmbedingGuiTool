@@ -2,12 +2,16 @@
 
 #include "core/SeriesBuffer.h"
 #include "tools/plot/PlotChart.h"
+#include "tools/plot/application/PlotSourceWorker.h"
 
+#include <QComboBox>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMetaObject>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -15,17 +19,7 @@
 #include <cmath>
 #include <vector>
 
-void PlotPane::shutdown()
-{
-    stop();
-}
-
-void PlotPane::startDemo()
-{
-    start();
-}
-
-PlotPane::PlotPane(QWidget *parent) : QWidget(parent)
+PlotPane::PlotPane(egt::IRawSource *source, QWidget *parent) : QWidget(parent), m_source(source)
 {
     m_chart = new PlotChart(this);
     m_rateSpin = new QSpinBox(this);
@@ -57,8 +51,31 @@ PlotPane::PlotPane(QWidget *parent) : QWidget(parent)
     row->addStretch(1);
     row->addWidget(m_status);
 
+    m_sourceCombo = new QComboBox(this);
+    m_sourceCombo->setMinimumWidth(260);
+    m_refreshButton = new QPushButton(QStringLiteral("刷新会话"), this);
+    m_attachButton = new QPushButton(QStringLiteral("接入会话"), this);
+    m_detachButton = new QPushButton(QStringLiteral("断开"), this);
+    m_detachButton->setEnabled(false);
+    m_sourceStatus = new QLabel(
+        QStringLiteral("数据源：接一条已打开的串口会话，按行解析数值（第 1 列 x，其余列曲线）"),
+        this);
+    auto *sourceRow = new QHBoxLayout();
+    sourceRow->addWidget(new QLabel(QStringLiteral("数据源"), this));
+    sourceRow->addWidget(m_sourceCombo, 1);
+    sourceRow->addWidget(m_refreshButton);
+    sourceRow->addWidget(m_attachButton);
+    sourceRow->addWidget(m_detachButton);
+    sourceRow->addWidget(m_sourceStatus, 1);
+    if (m_source == nullptr) {
+        m_sourceCombo->setEnabled(false);
+        m_attachButton->setEnabled(false);
+        m_sourceStatus->setText(QStringLiteral("数据源：串口服务不可用"));
+    }
+
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(row);
+    layout->addLayout(sourceRow);
     layout->addWidget(m_chart, 1);
 
     m_timer = new QTimer(this);
@@ -73,10 +90,46 @@ PlotPane::PlotPane(QWidget *parent) : QWidget(parent)
     connect(m_seriesSpin, qOverload<int>(&QSpinBox::valueChanged), this, [this](int count) {
         m_chart->setSeriesCount(count);
     });
+    connect(m_refreshButton, &QPushButton::clicked, this, &PlotPane::refreshSources);
+    connect(m_attachButton, &QPushButton::clicked, this, &PlotPane::attachSource);
+    connect(m_detachButton, &QPushButton::clicked, this, &PlotPane::detachSource);
+    refreshSources();
 }
 
-void PlotPane::start()
+PlotPane::~PlotPane()
 {
+    shutdown();
+}
+
+void PlotPane::refreshSources()
+{
+    const QString current = m_sourceCombo->currentData().toString();
+    m_sourceCombo->clear();
+    if (m_source == nullptr) {
+        return;
+    }
+    const QList<egt::SourceSessionInfo> sessions = m_source->sourceSessions();
+    for (const egt::SourceSessionInfo &session : sessions) {
+        if (session.state != egt::SourceState::Open) {
+            continue;
+        }
+        m_sourceCombo->addItem(QStringLiteral("%1 · %2").arg(session.endpoint, session.id),
+                               session.id);
+    }
+    if (m_sourceCombo->count() == 0) {
+        m_sourceCombo->addItem(QStringLiteral("（没有已打开的串口会话）"), QString());
+    }
+    const int index = m_sourceCombo->findData(current);
+    if (index >= 0) {
+        m_sourceCombo->setCurrentIndex(index);
+    }
+}
+
+void PlotPane::startSyntheticDemo()
+{
+    if (m_timer->isActive()) {
+        return;
+    }
     m_chart->setSeriesCount(m_seriesSpin->value());
     m_clock.restart();
     m_lastTickMs = 0;
@@ -85,7 +138,139 @@ void PlotPane::start()
     m_timer->start();
     m_startButton->setEnabled(false);
     m_stopButton->setEnabled(true);
-    m_status->setText(QStringLiteral("运行中"));
+    m_status->setText(QStringLiteral("运行中（合成数据）"));
+}
+
+void PlotPane::start()
+{
+    startSyntheticDemo();
+}
+
+void PlotPane::startDemo()
+{
+    startSyntheticDemo();
+    m_demoRetries = 20;
+    QTimer::singleShot(100, this, &PlotPane::tryAttachDemoSource);
+}
+
+void PlotPane::tryAttachDemoSource()
+{
+    if (m_source == nullptr || m_attachedSession.size() > 0 || m_demoRetries-- <= 0) {
+        return;
+    }
+    refreshSources();
+    const QList<egt::SourceSessionInfo> sessions = m_source->sourceSessions();
+    for (int index = 0; index < m_sourceCombo->count(); ++index) {
+        const QString id = m_sourceCombo->itemData(index).toString();
+        if (id.isEmpty()) {
+            continue;
+        }
+        for (const egt::SourceSessionInfo &session : sessions) {
+            if (session.id == id && session.endpoint.endsWith(QStringLiteral("sensor"))) {
+                m_sourceCombo->setCurrentIndex(index);
+                attachSource();
+                return;
+            }
+        }
+    }
+    QTimer::singleShot(200, this, &PlotPane::tryAttachDemoSource);
+}
+
+void PlotPane::attachSource()
+{
+    if (m_source == nullptr) {
+        return;
+    }
+    const QString sessionId = m_sourceCombo->currentData().toString();
+    if (sessionId.isEmpty()) {
+        m_sourceStatus->setText(QStringLiteral("请先打开一条串口会话"));
+        return;
+    }
+    detachRuntime();
+    m_timer->stop();
+    m_startButton->setEnabled(true);
+    m_stopButton->setEnabled(false);
+    m_chart->setSeriesCount(2);
+    m_chart->clear();
+    m_attachedSession = sessionId;
+    m_sourceThread = new QThread(this);
+    m_sourceThread->setObjectName(QStringLiteral("plot-source"));
+    m_sourceWorker = new egt::plot::PlotSourceWorker(m_source, sessionId);
+    m_sourceWorker->moveToThread(m_sourceThread);
+    connect(m_sourceWorker, &egt::plot::PlotSourceWorker::batchReady, this, &PlotPane::onBatches);
+    connect(m_sourceWorker, &egt::plot::PlotSourceWorker::sourceStatus, this,
+            &PlotPane::onSourceStatus);
+    m_sourceThread->start();
+    m_sourceWorker->attach();
+    QMetaObject::invokeMethod(m_sourceWorker, "start", Qt::QueuedConnection);
+    m_attachButton->setEnabled(false);
+    m_detachButton->setEnabled(true);
+    m_sourceStatus->setText(QStringLiteral("已接入 %1，等待文本数值行…").arg(sessionId));
+}
+
+void PlotPane::detachRuntime()
+{
+    if (m_sourceWorker != nullptr) {
+        QMetaObject::invokeMethod(m_sourceWorker, "stop", Qt::BlockingQueuedConnection);
+        m_sourceWorker->detach();
+    }
+    if (m_sourceThread != nullptr) {
+        m_sourceThread->quit();
+        m_sourceThread->wait(3000);
+    }
+    delete m_sourceWorker;
+    m_sourceWorker = nullptr;
+    if (m_sourceThread != nullptr) {
+        delete m_sourceThread;
+        m_sourceThread = nullptr;
+    }
+    m_attachedSession.clear();
+    m_attachButton->setEnabled(m_source != nullptr);
+    m_detachButton->setEnabled(false);
+}
+
+void PlotPane::detachSource()
+{
+    detachRuntime();
+    m_sourceStatus->setText(QStringLiteral("已断开数据源"));
+}
+
+void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
+{
+    int highest = m_chart->seriesCount() - 1;
+    for (const egt::plot::SeriesBatch &batch : batches) {
+        highest = std::max(highest, batch.series);
+    }
+    if (highest + 1 > m_chart->seriesCount()) {
+        m_chart->setSeriesCount(std::min(8, highest + 1));
+    }
+    for (const egt::plot::SeriesBatch &batch : batches) {
+        SeriesBuffer *buffer = m_chart->series(batch.series);
+        if (buffer == nullptr) {
+            continue;
+        }
+        std::vector<PlotPoint> points;
+        points.reserve(static_cast<size_t>(batch.samples.size()));
+        for (const egt::plot::Sample &sample : batch.samples) {
+            points.push_back({sample.x, sample.y});
+        }
+        buffer->append(points.data(), static_cast<qsizetype>(points.size()));
+        m_samplesGenerated += static_cast<quint64>(points.size());
+    }
+    m_chart->update();
+}
+
+void PlotPane::onSourceStatus(quint64 chunks, quint64 points, quint64 droppedBytes, int queuedBytes)
+{
+    if (m_sourceWorker == nullptr) {
+        return;
+    }
+    m_sourceStatus->setText(
+        QStringLiteral("源：%1 块 · %2 点 · 队列 %3 B · 丢弃 %4 B")
+            .arg(chunks)
+            .arg(points)
+            .arg(queuedBytes)
+            .arg(droppedBytes));
 }
 
 void PlotPane::stop()
@@ -180,4 +365,10 @@ void PlotPane::onPainted(qint64 elapsedMs, int buckets)
                 .arg(m_paintMs)
                 .arg(m_buckets));
     }
+}
+
+void PlotPane::shutdown()
+{
+    m_timer->stop();
+    detachRuntime();
 }

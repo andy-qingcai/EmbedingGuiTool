@@ -249,28 +249,23 @@ void SerialService::publish(const QString &sessionId)
 
 void SerialService::notifyRawSessions()
 {
-    QList<egt::IRawSourceListener *> listeners;
-    {
-        QMutexLocker locker(&m_listenerMutex);
-        listeners = m_rawListeners;
-    }
-    if (listeners.isEmpty()) {
+    QMutexLocker locker(&m_listenerMutex);
+    if (m_rawListeners.isEmpty()) {
         return;
     }
     const QList<egt::SourceSessionInfo> sessions = sourceSessions();
-    for (egt::IRawSourceListener *listener : listeners) {
+    for (egt::IRawSourceListener *listener : m_rawListeners) {
         listener->onSourceSessions(sessions);
     }
 }
 
 void SerialService::dispatchRaw(const egt::RawChunk &chunk)
 {
-    QList<egt::IRawSourceListener *> listeners;
-    {
-        QMutexLocker locker(&m_listenerMutex);
-        listeners = m_rawListeners;
-    }
-    for (egt::IRawSourceListener *listener : listeners) {
+    // Hold the listener mutex while dispatching: unsubscribe() then has a
+    // hard guarantee that no callback is in flight when it returns. Listener
+    // callbacks must only enqueue/copy and never call back into the service.
+    QMutexLocker locker(&m_listenerMutex);
+    for (egt::IRawSourceListener *listener : m_rawListeners) {
         listener->onRawChunk(chunk);
     }
 }
