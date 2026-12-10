@@ -1,10 +1,12 @@
 #include "tools/heatmap/HeatmapPane.h"
 
 #include "tools/heatmap/HeatmapWidget.h"
+#include "tools/heatmap/application/HeatmapFileWorker.h"
 #include "tools/heatmap/application/HeatmapSourceWorker.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
@@ -96,6 +98,7 @@ HeatmapPane::HeatmapPane(egt::IRawSource *source, QWidget *parent)
     m_sourceCombo = new QComboBox(this);
     m_sourceCombo->setMinimumWidth(260);
     m_refreshButton = new QPushButton(QStringLiteral("刷新会话"), this);
+    m_fileButton = new QPushButton(QStringLiteral("打开文件…"), this);
     m_attachButton = new QPushButton(QStringLiteral("接入会话"), this);
     m_detachButton = new QPushButton(QStringLiteral("断开"), this);
     m_detachButton->setEnabled(false);
@@ -104,6 +107,7 @@ HeatmapPane::HeatmapPane(egt::IRawSource *source, QWidget *parent)
     sourceRow->addWidget(new QLabel(QStringLiteral("数据源"), this));
     sourceRow->addWidget(m_sourceCombo, 1);
     sourceRow->addWidget(m_refreshButton);
+    sourceRow->addWidget(m_fileButton);
     sourceRow->addWidget(m_attachButton);
     sourceRow->addWidget(m_detachButton);
     sourceRow->addWidget(m_sourceStatus, 1);
@@ -207,6 +211,7 @@ HeatmapPane::HeatmapPane(egt::IRawSource *source, QWidget *parent)
     connect(m_timer, &QTimer::timeout, this, &HeatmapPane::tick);
     connect(m_grid, &HeatmapWidget::painted, this, &HeatmapPane::onPainted);
     connect(m_refreshButton, &QPushButton::clicked, this, &HeatmapPane::refreshSources);
+    connect(m_fileButton, &QPushButton::clicked, this, &HeatmapPane::openFile);
     connect(m_attachButton, &QPushButton::clicked, this, &HeatmapPane::attachSource);
     connect(m_detachButton, &QPushButton::clicked, this, &HeatmapPane::detachSource);
     connect(m_applyButton, &QPushButton::clicked, this, &HeatmapPane::applySpec);
@@ -385,6 +390,78 @@ void HeatmapPane::applySpec()
                           .arg(egt::heatmap::cellFormatName(spec.format)));
 }
 
+void HeatmapPane::openFile()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("打开帧文件"), QString(),
+        QStringLiteral("二进制 (*.bin *.dat);;所有文件 (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    detachRuntime();
+    stopFileLoader();
+    m_timer->stop();
+    m_startButton->setEnabled(true);
+    m_stopButton->setEnabled(false);
+    QString error;
+    m_spec = specFromFields(&error);
+    if (!error.isEmpty()) {
+        m_status->setText(error);
+        return;
+    }
+    m_frameStore.clear();
+    m_storeBytes = 0;
+    m_shown = -1;
+    updateSlider();
+    m_fileThread = new QThread(this);
+    m_fileThread->setObjectName(QStringLiteral("heatmap-file"));
+    m_fileWorker = new egt::heatmap::HeatmapFileWorker();
+    m_fileWorker->moveToThread(m_fileThread);
+    connect(m_fileWorker, &egt::heatmap::HeatmapFileWorker::framesReady, this,
+            [this](const QList<egt::heatmap::FrameData> &frames) {
+                for (const auto &frame : frames) {
+                    onFrameReady(frame);
+                }
+            });
+    connect(m_fileWorker, &egt::heatmap::HeatmapFileWorker::finished, this,
+            &HeatmapPane::onFileFinished);
+    m_fileThread->start();
+    m_sourceStatus->setText(QStringLiteral("正在载入 %1…").arg(path));
+    QMetaObject::invokeMethod(
+        m_fileWorker,
+        [worker = m_fileWorker, path, spec = m_spec]() { worker->load(path, spec); },
+        Qt::QueuedConnection);
+}
+
+void HeatmapPane::onFileFinished(bool ok, const QString &message, quint64 frames)
+{
+    m_sourceStatus->setText(message);
+    if (!ok) {
+        m_status->setText(message);
+    }
+    if (frames > 0) {
+        m_follow = true;
+        m_followCheck->setChecked(true);
+        m_shown = m_frameStore.size() - 1;
+        renderCurrent();
+        updateSlider();
+    }
+}
+
+void HeatmapPane::stopFileLoader()
+{
+    if (m_fileThread != nullptr) {
+        m_fileThread->quit();
+        m_fileThread->wait(3000);
+    }
+    delete m_fileWorker;
+    m_fileWorker = nullptr;
+    if (m_fileThread != nullptr) {
+        delete m_fileThread;
+        m_fileThread = nullptr;
+    }
+}
+
 void HeatmapPane::attachSource()
 {
     if (m_source == nullptr) {
@@ -396,6 +473,7 @@ void HeatmapPane::attachSource()
         return;
     }
     detachRuntime();
+    stopFileLoader();
     m_timer->stop();
     m_startButton->setEnabled(true);
     m_stopButton->setEnabled(false);
@@ -635,4 +713,5 @@ void HeatmapPane::shutdown()
     m_timer->stop();
     m_playTimer->stop();
     detachRuntime();
+    stopFileLoader();
 }

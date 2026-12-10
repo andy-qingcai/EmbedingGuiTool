@@ -52,6 +52,7 @@ add_library(egt_ui STATIC
     tools/heatmap/domain/FrameSpec.cpp
     tools/heatmap/domain/MatrixFrameDecoder.cpp
     tools/heatmap/application/HeatmapSourceWorker.cpp
+    tools/heatmap/application/HeatmapFileWorker.cpp
     tools/crc/domain/Crc.cpp
     tools/crc/presentation/CrcPane.cpp
     tools/crc/module.cpp

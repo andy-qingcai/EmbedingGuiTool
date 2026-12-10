@@ -20,6 +20,7 @@ class QThread;
 class QTimer;
 
 namespace egt::heatmap {
+class HeatmapFileWorker;
 class HeatmapSourceWorker;
 }
 
@@ -40,12 +41,14 @@ private slots:
     void tick();
     void onPainted(qint64 elapsedMs);
     void refreshSources();
+    void openFile();
     void attachSource();
     void detachSource();
     void applySpec();
     void onFrameReady(const egt::heatmap::FrameData &frame);
     void onSourceStatus(quint64 frames, quint64 skippedBytes, quint64 badFrames,
                         int queuedBytes);
+    void onFileFinished(bool ok, const QString &message, quint64 frames);
     void onSliderMoved(int index);
     void onFollowToggled(bool follow);
     void togglePlayback();
@@ -58,6 +61,7 @@ private:
     void updateSlider();
     void tryAttachDemoSource();
     void detachRuntime();
+    void stopFileLoader();
     egt::heatmap::FrameSpec specFromFields(QString *error) const;
 
     egt::IRawSource *m_source = nullptr;
@@ -68,6 +72,7 @@ private:
     QPushButton *m_stopButton = nullptr;
     QComboBox *m_sourceCombo = nullptr;
     QPushButton *m_refreshButton = nullptr;
+    QPushButton *m_fileButton = nullptr;
     QPushButton *m_attachButton = nullptr;
     QPushButton *m_detachButton = nullptr;
     QLabel *m_sourceStatus = nullptr;
@@ -92,6 +97,8 @@ private:
     QTimer *m_playTimer = nullptr;
     QThread *m_sourceThread = nullptr;
     egt::heatmap::HeatmapSourceWorker *m_sourceWorker = nullptr;
+    QThread *m_fileThread = nullptr;
+    egt::heatmap::HeatmapFileWorker *m_fileWorker = nullptr;
     QString m_attachedSession;
     QElapsedTimer m_clock;
     quint64 m_frames = 0;
