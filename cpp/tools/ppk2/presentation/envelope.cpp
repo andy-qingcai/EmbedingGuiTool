@@ -1,5 +1,7 @@
 #include "tools/ppk2/presentation/envelope.h"
 
+#include "tools/ppk2/domain/model.h"
+
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -58,6 +60,8 @@ void EnvelopeBuffer::add(qint64 index, float value)
         if (!m_openMax.has_value() || current > *m_openMax) {
             m_openMax = current;
         }
+        m_openSum += current;
+        ++m_openValid;
     }
     m_latest = index;
     if (m_openCount >= m_bucketSamples) {
@@ -89,10 +93,12 @@ void EnvelopeBuffer::sealOpen()
     if (!m_openStart.has_value()) {
         return;
     }
-    push(Bucket{*m_openStart, m_openMin, m_openMax});
+    push(Bucket{*m_openStart, m_openMin, m_openMax, m_openSum, m_openValid});
     m_openStart.reset();
     m_openMin.reset();
     m_openMax.reset();
+    m_openSum = 0.0;
+    m_openValid = 0;
     m_openCount = 0;
 }
 
@@ -116,7 +122,7 @@ QVector<Bucket> EnvelopeBuffer::buckets() const
         out.append(bucket);
     }
     if (m_openStart.has_value()) {
-        out.append(Bucket{*m_openStart, m_openMin, m_openMax});
+        out.append(Bucket{*m_openStart, m_openMin, m_openMax, m_openSum, m_openValid});
     }
     return out;
 }
@@ -144,7 +150,7 @@ QVector<Bucket> EnvelopeBuffer::window(qint64 startIndex, qint64 endIndex) const
     }
     if (m_openStart.has_value() && *m_openStart < endIndex
         && *m_openStart + m_bucketSamples > startIndex) {
-        result.append(Bucket{*m_openStart, m_openMin, m_openMax});
+        result.append(Bucket{*m_openStart, m_openMin, m_openMax, m_openSum, m_openValid});
     }
     return result;
 }
@@ -153,7 +159,7 @@ std::optional<Bucket> EnvelopeBuffer::bucketAt(qint64 index) const
 {
     const qint64 bucketStart = (index / m_bucketSamples) * m_bucketSamples;
     if (m_openStart.has_value() && *m_openStart == bucketStart) {
-        return Bucket{bucketStart, m_openMin, m_openMax};
+        return Bucket{bucketStart, m_openMin, m_openMax, m_openSum, m_openValid};
     }
     if (!m_firstStart.has_value()) {
         return std::nullopt;
@@ -166,6 +172,34 @@ std::optional<Bucket> EnvelopeBuffer::bucketAt(qint64 index) const
         }
     }
     return std::nullopt;
+}
+
+RangeStats EnvelopeBuffer::rangeStats(qint64 startIndex, qint64 endIndex) const
+{
+    RangeStats stats;
+    for (const Bucket &bucket : window(startIndex, endIndex)) {
+        if (!bucket.minUa.has_value() || !bucket.maxUa.has_value()
+            || bucket.validSamples <= 0) {
+            continue;
+        }
+        if (!stats.has) {
+            stats.has = true;
+            stats.minUa = *bucket.minUa;
+            stats.maxUa = *bucket.maxUa;
+        } else {
+            stats.minUa = std::min(stats.minUa, *bucket.minUa);
+            stats.maxUa = std::max(stats.maxUa, *bucket.maxUa);
+        }
+        stats.samples += bucket.validSamples;
+        stats.durationS += static_cast<double>(bucket.validSamples)
+            / domain::kSampleRateHz;
+        stats.meanUa += bucket.sumUa;
+        stats.chargeUc += bucket.sumUa / domain::kSampleRateHz;
+    }
+    if (stats.has && stats.samples > 0) {
+        stats.meanUa /= static_cast<double>(stats.samples);
+    }
+    return stats;
 }
 
 std::optional<qint64> EnvelopeBuffer::firstIndex() const

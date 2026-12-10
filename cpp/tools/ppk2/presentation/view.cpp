@@ -198,9 +198,15 @@ void Ppk2ToolPane::buildUi()
     m_windowCombo->setCurrentIndex(1);
     m_logCheckbox = new QCheckBox(QStringLiteral("对数轴"), this);
     m_logCheckbox->setObjectName(QStringLiteral("logCheckbox"));
+    m_refreshCombo = new QComboBox(this);
+    m_refreshCombo->setObjectName(QStringLiteral("refreshCombo"));
+    m_refreshCombo->addItem(QStringLiteral("刷新 60 Hz"), 60);
+    m_refreshCombo->addItem(QStringLiteral("刷新 30 Hz"), 30);
+    m_refreshCombo->setToolTip(QStringLiteral("图表重绘频率，与采样率解耦"));
 
     auto *chartRow = new QHBoxLayout();
     chartRow->addWidget(m_windowCombo);
+    chartRow->addWidget(m_refreshCombo);
     chartRow->addWidget(m_logCheckbox);
     chartRow->addStretch(1);
 
@@ -258,6 +264,11 @@ void Ppk2ToolPane::buildUi()
     m_errorLabel->setStyleSheet(QStringLiteral("color: #cf222e;"));
     m_errorLabel->hide();
 
+    m_selectionLabel = makeLabel(QString(), QStringLiteral("selectionLabel"));
+    m_selectionLabel->setWordWrap(true);
+    m_selectionLabel->setStyleSheet(QStringLiteral("color: #0969da;"));
+    m_selectionLabel->hide();
+
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(row0);
     layout->addLayout(row1);
@@ -265,6 +276,7 @@ void Ppk2ToolPane::buildUi()
     layout->addWidget(m_chart, 1);
     layout->addLayout(chartRow);
     layout->addLayout(statsGrid);
+    layout->addWidget(m_selectionLabel);
     layout->addWidget(m_uncalLabel);
     layout->addWidget(m_powerNoticeLabel);
     layout->addWidget(m_noticeLabel);
@@ -290,6 +302,32 @@ void Ppk2ToolPane::buildUi()
     connect(m_windowCombo, &QComboBox::currentIndexChanged, this,
             [this](int) { onWindowChanged(); });
     connect(m_logCheckbox, &QCheckBox::toggled, m_chart, &PowerChart::setLogScale);
+    connect(m_refreshCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this]() {
+                const int hz = m_refreshCombo->currentData().toInt();
+                m_chart->setRefreshIntervalMs(1000 / std::max(1, hz));
+            });
+    connect(m_chart, &PowerChart::selectionChanged, this,
+            [this](const RangeStats &stats, double startS, double endS) {
+                QString text = QStringLiteral("选区 %1–%2")
+                                   .arg(formatTimeS(startS), formatTimeS(endS));
+                if (stats.has) {
+                    text += QStringLiteral(" · 均值 %1 · 电荷 %2 µC · 有效 %3 · 样本 %4 · 峰值 %5")
+                                .arg(formatCurrentUa(stats.meanUa))
+                                .arg(stats.chargeUc, 0, 'g', 3)
+                                .arg(formatTimeS(stats.durationS))
+                                .arg(stats.samples)
+                                .arg(formatCurrentUa(stats.maxUa));
+                } else {
+                    text += QStringLiteral(" · 没有有效样本");
+                }
+                m_selectionLabel->setText(text);
+                m_selectionLabel->setToolTip(
+                    QStringLiteral("选区统计按 50 样本/桶聚合，边界为桶近似；电荷按 µA·s 积分"));
+                m_selectionLabel->show();
+            });
+    connect(m_chart, &PowerChart::selectionCleared, m_selectionLabel, &QLabel::hide);
+    m_chart->setRefreshIntervalMs(16);
     m_chart->setWindowSeconds(5.0);
 }
 
@@ -300,11 +338,13 @@ void Ppk2ToolPane::applyBatch(const application::SampleBatch &batch)
     if (!batch.currentUa.isEmpty() && m_envelope.latestIndex() >= 0
         && batch.startIndex < m_envelope.latestIndex() + 1) {
         m_envelope.clear(); // the measurement restarted its index space
+        m_chart->clearSelection();
     }
     try {
         m_envelope.append(batch);
     } catch (const std::invalid_argument &) {
         m_envelope.clear();
+        m_chart->clearSelection();
         m_envelope.append(batch);
     }
     m_chart->refresh();

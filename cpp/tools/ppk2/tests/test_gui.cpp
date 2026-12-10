@@ -34,6 +34,7 @@ using egt::ppk2::application::Ppk2Api;
 using egt::ppk2::application::SampleBatch;
 using egt::ppk2::presentation::EnvelopeBuffer;
 using egt::ppk2::presentation::Ppk2ToolPane;
+using egt::ppk2::presentation::RangeStats;
 using egt::ppk2::presentation::PowerChart;
 using egt::ppk2::presentation::ProbeBridge;
 using egt::ppk2::test::makeBatch;
@@ -47,6 +48,7 @@ private slots:
     void envelopeRejectsNonMonotonicAppends();
     void envelopeSynthesisesGapsForForwardJumps();
     void envelopeRingDropsOldestBuckets();
+    void envelopeRangeStatsIntegratesCurrent();
 
     // bridge
     void bridgeEvictsOldestSampleFirst();
@@ -66,6 +68,8 @@ private slots:
     void paneStartsAndStopsMeasurement();
     void paneShowsOverflowNotice();
     void chartPaintsTheEnvelope();
+    void chartSelectionEmitsRangeStatistics();
+    void paneSelectionShowsAggregateStats();
 
     // module
     void moduleActivateAddsOnePaneAndDeactivateRemovesIt();
@@ -716,6 +720,76 @@ void TestGui::chartPaintsTheEnvelope()
         }
     }
     QVERIFY(sawBlue);
+}
+
+void TestGui::envelopeRangeStatsIntegratesCurrent()
+{
+    EnvelopeBuffer envelope(50, 1000);
+    QVector<float> values;
+    for (int i = 0; i < 100; ++i) {
+        values.append(static_cast<float>(i));
+    }
+    envelope.append(makeBatch(0, values));
+    const RangeStats stats = envelope.rangeStats(0, 100);
+    QVERIFY(stats.has);
+    QCOMPARE(stats.samples, qint64(100));
+    QVERIFY(qFuzzyCompare(stats.meanUa, 49.5));
+    QVERIFY(qFuzzyCompare(stats.minUa, 0.0));
+    QVERIFY(qFuzzyCompare(stats.maxUa, 99.0));
+    QVERIFY(qFuzzyCompare(stats.chargeUc, 4950.0 / 100000.0));
+    QVERIFY(qFuzzyCompare(stats.durationS, 0.001));
+}
+
+void TestGui::chartSelectionEmitsRangeStatistics()
+{
+    EnvelopeBuffer envelope(50, 1000);
+    QVector<float> values;
+    for (int i = 0; i < 1000; ++i) {
+        values.append(static_cast<float>(i % 200));
+    }
+    envelope.append(makeBatch(0, values));
+    PowerChart chart;
+    chart.resize(640, 320);
+    chart.setEnvelope(&envelope);
+    chart.setWindowSeconds(std::nullopt);
+    chart.show();
+    QSignalSpy spy(&chart, &PowerChart::selectionChanged);
+    QVERIFY(spy.isValid());
+    QTest::mousePress(&chart, Qt::LeftButton, Qt::ShiftModifier, QPoint(100, 100));
+    QTest::mouseMove(&chart, QPoint(400, 100));
+    QTest::mouseRelease(&chart, Qt::LeftButton, Qt::ShiftModifier, QPoint(400, 100));
+    QCOMPARE(spy.count(), 1);
+    QVERIFY(chart.hasSelection());
+    const QList<QVariant> args = spy.takeFirst();
+    const RangeStats stats = args.at(0).value<RangeStats>();
+    QVERIFY(stats.has);
+    QVERIFY(stats.samples > 0);
+    QVERIFY(chart.selectionEndS() > chart.selectionStartS());
+}
+
+void TestGui::paneSelectionShowsAggregateStats()
+{
+    auto api = std::make_shared<FakePpk2Api>();
+    Ppk2ToolPane pane(api);
+    pane.resize(900, 700);
+    pane.show();
+    QVector<float> values;
+    for (int i = 0; i < 1000; ++i) {
+        values.append(static_cast<float>(i % 200));
+    }
+    pane.applyBatch(makeBatch(0, values));
+    auto *chart = pane.findChild<PowerChart *>(QStringLiteral("chart"));
+    auto *label = pane.findChild<QLabel *>(QStringLiteral("selectionLabel"));
+    QVERIFY(chart != nullptr);
+    QVERIFY(label != nullptr);
+    QVERIFY(label->isHidden());
+    QCOMPARE(chart->refreshIntervalMs(), 16);
+    QTest::mousePress(chart, Qt::LeftButton, Qt::ShiftModifier, QPoint(100, 100));
+    QTest::mouseMove(chart, QPoint(400, 100));
+    QTest::mouseRelease(chart, Qt::LeftButton, Qt::ShiftModifier, QPoint(400, 100));
+    QVERIFY(!label->isHidden());
+    QVERIFY(label->text().contains(QStringLiteral("均值")));
+    QVERIFY(label->text().contains(QStringLiteral("电荷")));
 }
 
 // ---- module ---------------------------------------------------------------------

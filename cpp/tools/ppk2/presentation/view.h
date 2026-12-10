@@ -111,6 +111,7 @@ private:
     QPushButton *m_stopButton = nullptr;
     PowerChart *m_chart = nullptr;
     QComboBox *m_windowCombo = nullptr;
+    QComboBox *m_refreshCombo = nullptr;
     QCheckBox *m_logCheckbox = nullptr;
     QLabel *m_samplesLabel = nullptr;
     QLabel *m_durationLabel = nullptr;
@@ -122,6 +123,7 @@ private:
     QLabel *m_missedLabel = nullptr;
     QLabel *m_rateLabel = nullptr;
     QLabel *m_captureLabel = nullptr;
+    QLabel *m_selectionLabel = nullptr;
     QLabel *m_uncalLabel = nullptr;
     QLabel *m_noticeLabel = nullptr;
     QLabel *m_powerNoticeLabel = nullptr;
