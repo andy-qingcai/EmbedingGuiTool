@@ -10,6 +10,7 @@ class QComboBox;
 class QLabel;
 class QPushButton;
 class QSplitter;
+class Settings;
 
 namespace egt::serial {
 
@@ -21,7 +22,7 @@ class SerialSessionView;
 class SerialPane : public QWidget {
     Q_OBJECT
 public:
-    explicit SerialPane(SerialService *service, const QString &workspace,
+    explicit SerialPane(SerialService *service, Settings *settings, const QString &workspace,
                         QWidget *parent = nullptr);
     ~SerialPane() override;
 
@@ -43,6 +44,7 @@ private:
     void removeView(const QString &sessionId);
 
     SerialService *m_service = nullptr;
+    Settings *m_settings = nullptr;
     QString m_workspace;
     QComboBox *m_portCombo = nullptr;
     QComboBox *m_baudCombo = nullptr;

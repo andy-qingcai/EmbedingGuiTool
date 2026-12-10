@@ -1,5 +1,6 @@
 #include "tools/serial/presentation/SerialPane.h"
 
+#include "core/Settings.h"
 #include "tools/serial/presentation/SerialSessionView.h"
 
 #include <QCheckBox>
@@ -13,8 +14,9 @@
 
 namespace egt::serial {
 
-SerialPane::SerialPane(SerialService *service, const QString &workspace, QWidget *parent)
-    : QWidget(parent), m_service(service), m_workspace(workspace)
+SerialPane::SerialPane(SerialService *service, Settings *settings, const QString &workspace,
+                       QWidget *parent)
+    : QWidget(parent), m_service(service), m_settings(settings), m_workspace(workspace)
 {
     m_portCombo = new QComboBox(this);
     m_portCombo->setEditable(true);
@@ -103,6 +105,49 @@ SerialPane::SerialPane(SerialService *service, const QString &workspace, QWidget
     connect(m_service, &SerialService::sessionChanged, this, &SerialPane::onSessionChanged);
     connect(m_service, &SerialService::sessionFailed, this, &SerialPane::onSessionFailed);
 
+    if (m_settings != nullptr) {
+        const QString endpoint = m_settings->stringValue(QStringLiteral("serial/endpoint"));
+        if (!endpoint.isEmpty()) {
+            const int index = m_portCombo->findText(endpoint);
+            if (index >= 0) {
+                m_portCombo->setCurrentIndex(index);
+            } else {
+                m_portCombo->setCurrentText(endpoint);
+            }
+        }
+        m_baudCombo->setCurrentText(m_settings->stringValue(
+            QStringLiteral("serial/baudRate"), m_baudCombo->currentText()));
+        const int dataBits = m_settings->intValue(QStringLiteral("serial/dataBits"), 8);
+        const int dataIndex = m_dataBitsCombo->findData(dataBits);
+        if (dataIndex >= 0) {
+            m_dataBitsCombo->setCurrentIndex(dataIndex);
+        }
+        const int parity = m_settings->intValue(QStringLiteral("serial/parity"),
+                                                static_cast<int>(Parity::None));
+        const int parityIndex = m_parityCombo->findData(parity);
+        if (parityIndex >= 0) {
+            m_parityCombo->setCurrentIndex(parityIndex);
+        }
+        const QString stop = m_settings->stringValue(QStringLiteral("serial/stopBits"),
+                                                     QStringLiteral("1"));
+        const int stopIndex = m_stopBitsCombo->findText(stop);
+        if (stopIndex >= 0) {
+            m_stopBitsCombo->setCurrentIndex(stopIndex);
+        }
+        const int flow = m_settings->intValue(QStringLiteral("serial/flowControl"),
+                                              static_cast<int>(FlowControl::None));
+        const int flowIndex = m_flowCombo->findData(flow);
+        if (flowIndex >= 0) {
+            m_flowCombo->setCurrentIndex(flowIndex);
+        }
+        const QString encoding = m_settings->stringValue(QStringLiteral("serial/encoding"),
+                                                         QStringLiteral("utf-8"));
+        const int encodingIndex = m_encodingCombo->findText(encoding);
+        if (encodingIndex >= 0) {
+            m_encodingCombo->setCurrentIndex(encodingIndex);
+        }
+        m_captureCheck->setChecked(m_settings->boolValue(QStringLiteral("serial/capture"), true));
+    }
     refreshPorts();
 }
 
@@ -192,6 +237,21 @@ void SerialPane::openEndpoint(const QString &endpoint, bool capture, bool demo)
     }
     m_ownedSessions.append(id);
     m_status->setText(QStringLiteral("正在打开 %1…").arg(endpoint));
+    if (m_settings != nullptr) {
+        m_settings->setValue(QStringLiteral("serial/endpoint"), endpoint);
+        m_settings->setValue(QStringLiteral("serial/baudRate"), m_baudCombo->currentText());
+        m_settings->setValue(QStringLiteral("serial/dataBits"),
+                             m_dataBitsCombo->currentData().toInt());
+        m_settings->setValue(QStringLiteral("serial/parity"),
+                             m_parityCombo->currentData().toInt());
+        m_settings->setValue(QStringLiteral("serial/stopBits"),
+                             m_stopBitsCombo->currentText());
+        m_settings->setValue(QStringLiteral("serial/flowControl"),
+                             m_flowCombo->currentData().toInt());
+        m_settings->setValue(QStringLiteral("serial/encoding"),
+                             m_encodingCombo->currentText());
+        m_settings->setValue(QStringLiteral("serial/capture"), m_captureCheck->isChecked());
+    }
 }
 
 void SerialPane::closeAllSessions()
@@ -211,9 +271,20 @@ SerialSessionView *SerialPane::ensureView(const SessionSnapshot &snapshot)
         return existing;
     }
     const QString id = snapshot.id;
+    const FramingMode initialFraming = m_settings != nullptr
+        ? static_cast<FramingMode>(m_settings->intValue(QStringLiteral("serial/framing"), 0))
+        : FramingMode::Chunk;
+    if (initialFraming != snapshot.framing) {
+        m_service->setFraming(id, initialFraming);
+    }
     auto *view = new SerialSessionView(
-        id, snapshot.config,
-        [this, id](FramingMode mode) { m_service->setFraming(id, mode); },
+        id, snapshot.config, initialFraming,
+        [this, id](FramingMode mode) {
+            m_service->setFraming(id, mode);
+            if (m_settings != nullptr) {
+                m_settings->setValue(QStringLiteral("serial/framing"), static_cast<int>(mode));
+            }
+        },
         [this, id](const QByteArray &payload) {
             QString error;
             const qint64 accepted = m_service->send(id, payload, &error);

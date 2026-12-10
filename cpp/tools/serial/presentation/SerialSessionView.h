@@ -24,8 +24,9 @@ public:
     using SendCallback = std::function<void(const QByteArray &)>;
     using CloseCallback = std::function<void()>;
 
-    SerialSessionView(QString sessionId, SerialConfig config, FramingCallback onFraming,
-                      SendCallback onSend, CloseCallback onClose, QWidget *parent = nullptr);
+    SerialSessionView(QString sessionId, SerialConfig config, FramingMode initialFraming,
+                      FramingCallback onFraming, SendCallback onSend, CloseCallback onClose,
+                      QWidget *parent = nullptr);
 
     QString sessionId() const { return m_sessionId; }
     void appendRecords(const QList<StreamRecord> &records);

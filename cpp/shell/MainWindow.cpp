@@ -50,6 +50,7 @@ MainWindow::MainWindow(const QString &workspace, egt::ToolRegistry &tools, QWidg
     setCentralWidget(split);
 
     m_activity = new QToolBar(QStringLiteral("工具"), this);
+    m_activity->setObjectName(QStringLiteral("activityToolbar"));
     m_activity->setOrientation(Qt::Vertical);
     m_activity->setMovable(false);
     addToolBar(Qt::LeftToolBarArea, m_activity);

@@ -18,6 +18,7 @@
 namespace egt::serial {
 
 SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
+                                     FramingMode initialFraming,
                                      FramingCallback onFraming, SendCallback onSend,
                                      CloseCallback onClose, QWidget *parent)
     : QWidget(parent),
@@ -33,6 +34,7 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
     m_framingCombo = new QComboBox(this);
     m_framingCombo->addItem(QStringLiteral("按块"), static_cast<int>(FramingMode::Chunk));
     m_framingCombo->addItem(QStringLiteral("按行"), static_cast<int>(FramingMode::Line));
+    m_framingCombo->setCurrentIndex(initialFraming == FramingMode::Line ? 1 : 0);
     m_modeCombo = new QComboBox(this);
     m_modeCombo->addItem(QStringLiteral("文本"), false);
     m_modeCombo->addItem(QStringLiteral("HEX"), true);
