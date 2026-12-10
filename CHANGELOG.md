@@ -15,8 +15,8 @@
   确认/NPZ）；网络调试（TCP 客户端/服务端、UDP 回环）；固件 ELF/map；HCI btsnoop；RTT；
   产测自动化（JSON/变量/条件/循环/可视化流程/报告）；浅色/深色/跟随系统主题与设置持久化；
   macOS `.app` 打包。修复大绘图缩放后旧区间不渲染：淘汰点折成有界 min/max 历史，不再丢失。
-  macOS arm64 构建、13 个 QtTest 与 offscreen 冒烟通过；基准 1M 点追加 0.29 ms、折 1200 桶
-  中位 1.92 ms、8×200k 点全范围绘制中位 3.96 ms。
+  macOS arm64 构建、13 个 QtTest 与 offscreen 冒烟通过；基准 1M 点追加 0.26 ms、折 1200 桶
+  中位 1.98 ms、8×200k 点全范围绘制中位 4.19 ms。
 - `.github/workflows/cpp.yml`：C++ 工程的 macOS/Windows/Linux 构建 + 测试 + 基准（仓库无 remote，
   尚未在 Actions 执行）。
 
