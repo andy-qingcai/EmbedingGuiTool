@@ -58,6 +58,7 @@ private slots:
     void rawSourcePublishesChunksAndSessions();
     void serviceRejectsBusyEndpoint();
     void captureFilesAreWritten();
+    void lineFramingReachesListeners();
 };
 
 void TestSerial::configValidation()
@@ -265,6 +266,36 @@ void TestSerial::captureFilesAreWritten()
     const QString firstLine = QString::fromUtf8(log.readLine());
     QVERIFY(firstLine.startsWith(QStringLiteral("[20")));
     QVERIFY(firstLine.contains(QStringLiteral("] RX ")));
+}
+
+void TestSerial::lineFramingReachesListeners()
+{
+    QTemporaryDir dir;
+    SerialService service(dir.path());
+    SerialConfig config;
+    config.endpoint = QStringLiteral("sim://sensor");
+    QString error;
+    const QString id = service.openSession(config, false, &error);
+    QVERIFY2(!id.isEmpty(), qPrintable(error));
+    service.setFraming(id, FramingMode::Line);
+    QList<StreamRecord> records;
+    struct Collector : SerialListener {
+        QList<StreamRecord> *records = nullptr;
+        void onRecords(const QString &, const QList<StreamRecord> &batch) override
+        {
+            records->append(batch);
+        }
+        void onSessionChanged(const SessionSnapshot &) override {}
+    } collector;
+    collector.records = &records;
+    service.subscribe(&collector);
+    QVERIFY(waitFor([&records]() { return !records.isEmpty(); }));
+    QVERIFY(records.first().kind == RecordKind::Line);
+    QVERIFY(records.first().data.endsWith('\n'));
+    service.unsubscribe(&collector);
+    service.closeSession(id);
+    QVERIFY(waitFor([&service, &id]() { return !service.session(id).has_value(); }));
+    service.shutdown();
 }
 
 QTEST_MAIN(TestSerial)
