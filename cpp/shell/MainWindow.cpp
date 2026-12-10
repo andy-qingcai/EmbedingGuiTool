@@ -11,6 +11,8 @@
 #include <QFontDatabase>
 #include <QLabel>
 #include <QMenu>
+#include <QKeySequence>
+#include <QMenu>
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QSplitter>
@@ -68,12 +70,28 @@ MainWindow::MainWindow(const QString &workspace, egt::ToolRegistry &tools, QWidg
     }
     connect(LogBus::instance(), &LogBus::message, this, &MainWindow::showLogMessage);
 
+    const QHash<QString, QString> shortcuts = {
+        {QStringLiteral("autotest"), QStringLiteral("Ctrl+0")},
+        {QStringLiteral("serial"), QStringLiteral("Ctrl+1")},
+        {QStringLiteral("ppk2"), QStringLiteral("Ctrl+2")},
+        {QStringLiteral("plot"), QStringLiteral("Ctrl+3")},
+        {QStringLiteral("heatmap"), QStringLiteral("Ctrl+4")},
+        {QStringLiteral("crc"), QStringLiteral("Ctrl+5")},
+        {QStringLiteral("socket"), QStringLiteral("Ctrl+6")},
+        {QStringLiteral("firmware"), QStringLiteral("Ctrl+7")},
+        {QStringLiteral("rtt"), QStringLiteral("Ctrl+8")},
+        {QStringLiteral("hci"), QStringLiteral("Ctrl+9")},
+    };
     for (int index = 0; index < m_tools.size(); ++index) {
         egt::IToolModule *module = m_tools.at(index);
         const QString label = module->glyph().isEmpty() ? module->title() : module->glyph();
         QAction *action = m_activity->addAction(label);
         action->setToolTip(module->title());
         action->setCheckable(true);
+        if (shortcuts.contains(module->id())) {
+            action->setShortcut(QKeySequence(shortcuts.value(module->id())));
+            action->setShortcutContext(Qt::WindowShortcut);
+        }
         m_activityByModule.insert(module->id(), action);
         connect(action, &QAction::triggered, this, [this, module, action]() {
             activateModule(module);
