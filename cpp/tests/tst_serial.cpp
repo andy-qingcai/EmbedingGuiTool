@@ -238,6 +238,33 @@ void TestSerial::captureFilesAreWritten()
     for (const QString &name : files) {
         QVERIFY(QFileInfo(capture.filePath(name)).size() > 0);
     }
+    const QString binName = files.filter(QStringLiteral(".bin")).value(0);
+    QFile bin(capture.filePath(binName));
+    QVERIFY(bin.open(QIODevice::ReadOnly));
+    const QByteArray blob = bin.readAll();
+    QVERIFY(blob.startsWith("EGTS"));
+    QCOMPARE(static_cast<quint8>(blob[4]), quint8(1));
+    int offset = 8;
+    int records = 0;
+    while (offset + 13 <= blob.size()) {
+        const quint8 direction = static_cast<quint8>(blob[offset]);
+        QVERIFY(direction == 0 || direction == 1);
+        quint32 length = 0;
+        for (int i = 0; i < 4; ++i) {
+            length = (length << 8) | static_cast<quint8>(blob[offset + 9 + i]);
+        }
+        QVERIFY(offset + 13 + static_cast<int>(length) <= blob.size());
+        offset += 13 + static_cast<int>(length);
+        ++records;
+    }
+    QCOMPARE(offset, blob.size());
+    QVERIFY(records > 0);
+    const QString logName = files.filter(QStringLiteral(".log")).value(0);
+    QFile log(capture.filePath(logName));
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    const QString firstLine = QString::fromUtf8(log.readLine());
+    QVERIFY(firstLine.startsWith(QStringLiteral("[20")));
+    QVERIFY(firstLine.contains(QStringLiteral("] RX ")));
 }
 
 QTEST_MAIN(TestSerial)

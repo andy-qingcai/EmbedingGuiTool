@@ -51,6 +51,8 @@ private slots:
 private:
     bool openCapture(const QString &workspace);
     void closeCapture();
+    void writeBinlogRecord(egt::serial::Direction direction, const QByteArray &payload);
+    void writeLogLine(egt::serial::Direction direction, const QString &text);
     void appendIncoming(const QByteArray &bytes, qint64 timestampNs);
     void appendRecord(const FramedRecord &framed);
     void appendNotice(const QString &text);

@@ -1,17 +1,19 @@
 # EGT-CPP — C++/Qt6 性能工程（实验）
 
-这是 EGT 的 **新 C++/Qt6 工程**，目标是长期性能优化；Python 版（仓库根目录）继续用于
-快速实现功能和作为行为参照。当前 C++ 版是 **0.1.0 垂直切片**，不是功能对等版。
+这是 EGT 的 **C++/Qt6 工程**，目标是长期性能优化；Python 版（仓库根目录）继续用于
+快速实现功能和作为行为参照。当前版本已具备平台契约、串口会话服务、绘图/热图真实
+数据源、CRC 与主题/设置；其余工具正在按 worktree 并行移植。
 
 ## 现在有什么
 
 | 模块 | 状态 | 说明 |
 |---|---|---|
-| 工作台 shell | 可用 | 左侧工具栏（串口 / 绘图 / 热图）、中央页签、底部日志、状态栏 |
-| 串口调试 | 可用 | `QSerialPort` 在独立线程；4 MiB 有界环形缓冲；GUI 16 ms 批量抽取；原始 `.bin` 落盘；内置 `sim://perf` 约 6.5 MB/s 模拟源 |
-| 绘图（性能） | 可用 | 原始环（100 万点/曲线）+ 有界多分辨率历史（淘汰点折成 min/max 块，不丢旧区间）；每像素 min/max 包络 + 中心连线；滚轮缩放、拖动平移、双击复位；1M 点基准按钮 |
-| 热图（性能） | 可用 | 64×64（可调 8–256）× 60 fps 合成帧；`QImage` 最近邻绘制 |
-| 插件契约 / 其余工具 | **未移植** | CRC、PPK2、网络、固件、RTT、HCI、产测等仍在 Python 版 |
+| 工作台 shell | 可用 | `IToolModule` / `IToolHost` / `ServiceRegistry` 静态模块；活动栏、页签、底部日志、状态栏；浅色/深色/跟随系统主题与窗口状态持久化 |
+| 串口调试 | 可用 | 多会话服务（每会话一条 worker）；完整串口参数、按块/按行分帧、文本/HEX、发送、统计；`EGTS` binlog + 可读 `.log` 落盘；`sim://perf/echo/sensor/binary/matrix` 模拟端点 |
+| 绘图 | 可用 | 合成 1M 点基准；接入任意已打开串口会话，按行解析数值（第 1 列 x，其余列曲线）；原始环 + 多分辨率历史；每像素 min/max 包络 + 中心连线；滚轮缩放、拖动平移、双击复位 |
+| 热图 | 可用 | 接入串口二进制定长帧（帧头/行列/格式/字节序/偏移/帧长可配）；火焰/灰度/Viridis；回放/暂停/逐帧/进度条/跟随最新/帧率 |
+| CRC 计算 | 可用 | 7 个 RevEng 目录模型，检查值 `123456789` 已钉住；HEX 输入与复制 |
+| 其余工具 | **并行移植中** | PPK2、网络、固件、RTT、HCI、产测在独立 worktree 开发，合并后再登记到组合根 |
 
 ## 性能设计
 
@@ -25,7 +27,11 @@
   再两两合并。缩放到任意旧区间仍有包络；状态行区分“共生成”与“已汇总”。内存上限
   是原始环 + 8192 个块的固定开销，不随运行时长增长。
 * **热图一帧一个 `QImage`**：单元格写入 `scanLine`，绘制一次 `drawImage`，不做逐格控件。
-* 所有随数据增长的缓冲都有上限（ring/series/显示块数）。
+* 所有随数据增长的缓冲都有上限（ring/series/显示块数、串口显示每批 8 KiB、
+  绘图/热图入口 256 块 / 8 MiB、热图历史 5000 帧 / 64 MiB）。
+* **串口显示不追逐原始吞吐**：worker 每 16 ms 合并一批记录，表示层每批最多渲染
+  8 KiB 并分块成 ≤200 字符的文本行；完整字节仍在 binlog 里。单块超长文本会让
+  `QPlainTextEdit` 反复布局整个字符串（实测可吃掉数 GB 内存），这是必须守住的上限。
 
 ## 构建（macOS arm64，已验证）
 
@@ -65,7 +71,7 @@ ctest --test-dir cpp\build --output-on-failure
 QT_QPA_PLATFORM=offscreen ./cpp/build/egt_bench
 ```
 
-0.1.0 本机实测（macOS arm64，Release，Qt 6.12.1）：
+本机实测（macOS arm64，Release，Qt 6.12.1）：
 
 | 操作 | 结果 |
 |---|---|
@@ -82,13 +88,16 @@ QT_QPA_PLATFORM=offscreen ./cpp/build/egt_bench
 ```
 cpp/
 ├── CMakeLists.txt
-├── app/                 main + benchmark
-├── core/                RingBuffer、SeriesBuffer、LogBus
-├── shell/               MainWindow
-├── tools/serial/        SerialWorker / SerialSession / SerialPane
-├── tools/plot/          PlotChart / PlotPane
-├── tools/heatmap/       HeatmapWidget / HeatmapPane
-├── tests/               QtTest（ring / series / buckets）
+├── ARCHITECTURE.md      目标形态、依赖方向、线程与 worktree 计划
+├── platform/            ToolModule / ToolHost / ServiceRegistry / ToolRegistry
+├── core/                RingBuffer、SeriesBuffer、RawSource DTO、LogBus、Settings
+├── shell/               MainWindow（主题/布局/模块注册）
+├── app/                 main + BuiltinTools + benchmark
+├── tools/serial/        domain（配置/分帧）/ application（门面/服务）/ infrastructure（worker）/ presentation
+├── tools/plot/          domain（数值行）/ application（源 worker）/ presentation（chart/pane）
+├── tools/heatmap/       domain（FrameSpec/解码）/ application（源 worker）/ presentation（网格/回放）
+├── tools/crc/           domain / presentation / module
+├── tests/               tst_core / tst_serial / tst_plot / tst_heatmap / tst_crc / tst_shell
 └── scripts/build.sh
 ```
 
@@ -96,16 +105,13 @@ cpp/
 
 Python 版的行为、领域问题和测试是规格来源；不要照搬它的线程/对象布局。
 
-1. **平台壳 + 插件契约**：`IToolModule` / `IToolHost` / `ServiceRegistry` 静态注册，
-   默认不做 `QPluginLoader`（一方工具没有动态加载收益，反而引入 ABI/部署风险）。
-   工具间只经发布的 application 接口；消费者在己方 infrastructure 写适配器。
-2. **串口核心**（最高优先）：分帧、落盘 binlog、会话状态机、发送队列；用 QtTest
-   对拍 Python 的 `tests/unit/serial`。
-3. **绘图 / 热图**：当前原型已具备性能骨架；接真实串口会话与解析器、回放/量程/配色。
-4. **网络 / RTT / 固件 / HCI**：各自线程 + 有界桥；可参考 Python 的 `QThread`/队列设计。
-5. **PPK2 / 产测自动化**：PPK2 需要协议栈与 npz 兼容性核对；产测可先做 JSON 解析 +
-   变量/条件/循环执行器。
-6. **打包**：macOS `macdeployqt`、Windows `windeployqt`；签名/公证仍待处理。
+1. **平台壳 + 契约**：已完成（静态注册、构造注入、每工具一个静态库）。
+2. **串口核心**：已完成多会话、分帧、binlog、模拟端点；真实高波特率与 Windows 原生
+   串口仍待实测。
+3. **绘图 / 热图**：已接真实串口源；绘图还缺文件源与可配置解析规格，热图还缺文件源
+   与帧数据完全在 worker 内的存储。
+4. **网络 / 固件 / HCI / RTT / PPK2 / 产测**：独立 worktree 并行移植，合并后在此登记。
+5. **打包**：macOS `macdeployqt`、Windows `windeployqt`；签名/公证仍待处理。
 
 ## 架构选择（2026-12-10 调研结论）
 
@@ -121,9 +127,9 @@ Python 版的行为、领域问题和测试是规格来源；不要照搬它的�
 
 ## 已知边界
 
-* 未在真实串口/PPK2 上验证；串口路径只跑过 `sim://perf` 合成源。
-* 没有插件动态加载、设置持久化、主题、布局持久化、i18n。
-* 串口落盘只有原始 `.bin`，没有 Python 版的可读 `.log` 与 binlog 帧头。
-* 绘图目前是性能演示（合成数据），尚未接串口行/帧解析；热图是合成帧。
+* 未在真实串口/PPK2 上验证；串口路径只跑过 `sim://` 模拟端点。
+* 没有动态插件加载（静态注册）、i18n；设置与布局只覆盖主题与窗口几何。
+* 绘图只支持“文本行 + 数值列”，没有文件源、可配置正则/CSV 规格、光标与导出。
+* 热图帧历史在 GUI 侧（上限 5000 帧 / 64 MiB），尚未像 Python 版那样由 worker 独占。
 * 只在 macOS arm64 构建过；Windows/Linux 需要对应 Qt 工具链与 CI 验证。
 * Qt 6 使用 LGPLv3/GPL/商业授权；闭源分发需按 LGPL 动态链接或购买商业授权。

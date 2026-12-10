@@ -76,6 +76,11 @@ target_link_libraries(tst_plot PRIVATE egt_ui Qt6::Test)
 add_test(NAME tst_plot COMMAND tst_plot)
 set_tests_properties(tst_plot PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(tst_shell tests/tst_shell.cpp)
+target_link_libraries(tst_shell PRIVATE egt_ui Qt6::Test)
+add_test(NAME tst_shell COMMAND tst_shell)
+set_tests_properties(tst_shell PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(tst_crc tests/tst_crc.cpp)
 target_link_libraries(tst_crc PRIVATE egt_ui Qt6::Test)
 add_test(NAME tst_crc COMMAND tst_crc)

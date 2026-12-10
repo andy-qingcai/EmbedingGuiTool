@@ -33,9 +33,6 @@ public:
     void shutdown();
     void setTheme(const QString &theme);
 
-protected:
-    void closeEvent(QCloseEvent *event) override;
-
     // IToolHost
     void addPane(const egt::PaneSpec &pane) override;
     void removePane(const QString &id) override;
@@ -44,6 +41,9 @@ protected:
     void log(const QString &message) override;
     QString workspace() const override;
     egt::ServiceRegistry &services() override;
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
 
 private slots:
     void showLogMessage(const QString &line);

@@ -20,6 +20,11 @@ constexpr int kMaxPendingRecords = 5000;
 constexpr int kMaxPendingBytes = 1024 * 1024;
 constexpr int kCaptureLineBytes = 2048;
 
+Direction directionForKind(RecordKind kind)
+{
+    return kind == RecordKind::Notice ? Direction::Sys : Direction::Rx;
+}
+
 QString safeFileName(const QString &value)
 {
     QString safe = value;
@@ -128,9 +133,50 @@ bool SerialWorker::openCapture(const QString &workspace)
         closeCapture();
         return false;
     }
+    // EGTS binlog header: magic, version 1, flags 0, two reserved bytes.
+    m_binFile.write("EGTS", 4);
+    m_binFile.write(QByteArray::fromHex("01000000"));
     m_capturePath = m_captureDir;
     emit capturePathChanged(m_capturePath);
     return true;
+}
+
+void SerialWorker::writeBinlogRecord(Direction direction, const QByteArray &payload)
+{
+    if (!m_binFile.isOpen()) {
+        return;
+    }
+    QByteArray header;
+    header.append(char(direction == Direction::Tx ? 1 : 0));
+    const quint64 wallNs = static_cast<quint64>(
+        QDateTime::currentDateTimeUtc().toMSecsSinceEpoch()) * 1000000ULL;
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        header.append(char((wallNs >> shift) & 0xFF));
+    }
+    const quint32 length = static_cast<quint32>(payload.size());
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        header.append(char((length >> shift) & 0xFF));
+    }
+    m_binFile.write(header);
+    m_binFile.write(payload);
+}
+
+void SerialWorker::writeLogLine(Direction direction, const QString &text)
+{
+    if (!m_logFile.isOpen()) {
+        return;
+    }
+    QString escaped = text;
+    escaped.replace(QStringLiteral("\r"), QStringLiteral("\\r"));
+    escaped.replace(QStringLiteral("\n"), QStringLiteral("\\n"));
+    const QString directionText = direction == Direction::Rx
+        ? QStringLiteral("RX")
+        : (direction == Direction::Tx ? QStringLiteral("TX") : QStringLiteral("SYS"));
+    m_logFile.write(QStringLiteral("[%1] %2 %3\n")
+                        .arg(QDateTime::currentDateTime().toString(
+                                 QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")),
+                             directionText, escaped)
+                        .toUtf8());
 }
 
 void SerialWorker::closeCapture()
@@ -288,15 +334,15 @@ void SerialWorker::appendIncoming(const QByteArray &bytes, qint64 timestampNs)
         return;
     }
     m_rx += static_cast<quint64>(bytes.size());
-    if (m_binFile.isOpen()) {
-        m_binFile.write(bytes);
-    }
     RawChunk chunk;
     chunk.sessionId = m_sessionId;
     chunk.sequence = m_chunkSeq++;
     chunk.monotonicNs = timestampNs;
     chunk.bytes = bytes;
     emit rawChunk(chunk);
+    if (m_capturing) {
+        writeBinlogRecord(Direction::Rx, bytes);
+    }
 
     const QList<FramedRecord> framed = m_framer->feed(bytes, timestampNs);
     for (const FramedRecord &record : framed) {
@@ -313,15 +359,10 @@ void SerialWorker::appendRecord(const FramedRecord &framed)
     record.timestampNs = framed.timestampNs;
     record.kind = framed.kind;
     record.data = framed.data;
-    record.text = decode(framed.data);
+    record.text = framed.text.isEmpty() ? decode(framed.data) : framed.text;
     record.truncated = framed.truncated;
-    if (m_logFile.isOpen()) {
-        const QByteArray preview = framed.data.left(kCaptureLineBytes);
-        m_logFile.write(QStringLiteral("[%1] RX %2 %3\n")
-                            .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz")))
-                            .arg(framed.data.size())
-                            .arg(QString::fromUtf8(preview.toHex(' ')))
-                            .toUtf8());
+    if (m_capturing) {
+        writeLogLine(directionForKind(framed.kind), record.text);
     }
     if (m_pendingBytes + record.data.size() > kMaxPendingBytes
         || m_pendingRecords.size() >= kMaxPendingRecords) {
@@ -336,8 +377,8 @@ void SerialWorker::appendNotice(const QString &text)
     FramedRecord framed;
     framed.kind = RecordKind::Notice;
     framed.timestampNs = monotonicNowNs();
+    framed.text = text;
     appendRecord(framed);
-    Q_UNUSED(text);
 }
 
 void SerialWorker::appendTx(const QByteArray &bytes)
@@ -350,12 +391,9 @@ void SerialWorker::appendTx(const QByteArray &bytes)
     record.kind = RecordKind::Data;
     record.data = bytes;
     record.text = decode(bytes);
-    if (m_logFile.isOpen()) {
-        m_logFile.write(QStringLiteral("[%1] TX %2 %3\n")
-                            .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz")))
-                            .arg(bytes.size())
-                            .arg(QString::fromUtf8(bytes.left(kCaptureLineBytes).toHex(' ')))
-                            .toUtf8());
+    if (m_capturing) {
+        writeBinlogRecord(Direction::Tx, bytes);
+        writeLogLine(Direction::Tx, record.text);
     }
     if (m_pendingBytes + record.data.size() > kMaxPendingBytes
         || m_pendingRecords.size() >= kMaxPendingRecords) {

@@ -35,6 +35,7 @@ struct FramedRecord {
     QByteArray data;
     qint64 timestampNs = 0;
     bool truncated = false;
+    QString text; // notice text; empty for framed data
 };
 
 inline qint64 monotonicNowNs()
