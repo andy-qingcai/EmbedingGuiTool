@@ -39,7 +39,7 @@ int main(int argc, char *argv[])
                                    QStringLiteral("name"));
     parser.addOption(themeOption);
     QCommandLineOption tabOption(QStringLiteral("tab"),
-                                 QStringLiteral("启动时显示的工具页（0 串口 / 1 绘图 / 2 热图）"),
+                                 QStringLiteral("启动时显示的工具页（按活动栏顺序，0 起）"),
                                  QStringLiteral("index"));
     parser.addOption(tabOption);
     parser.process(app);

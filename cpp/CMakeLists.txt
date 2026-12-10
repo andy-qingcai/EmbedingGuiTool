@@ -63,7 +63,7 @@ target_link_libraries(egt_ui PUBLIC egt_core egt_tool_serial Qt6::Widgets)
 add_subdirectory(tools)
 
 add_executable(egt_cpp app/main.cpp)
-target_link_libraries(egt_cpp PRIVATE egt_ui egt_tool_hci egt_tool_rtt)
+target_link_libraries(egt_cpp PRIVATE egt_ui egt_tools)
 
 add_executable(egt_bench app/benchmark.cpp)
 target_link_libraries(egt_bench PRIVATE egt_ui Qt6::Widgets)
@@ -79,7 +79,7 @@ add_test(NAME tst_plot COMMAND tst_plot)
 set_tests_properties(tst_plot PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(tst_app tests/tst_app.cpp)
-target_link_libraries(tst_app PRIVATE egt_ui egt_tool_hci egt_tool_rtt Qt6::Test)
+target_link_libraries(tst_app PRIVATE egt_ui egt_tools Qt6::Test)
 add_test(NAME tst_app COMMAND tst_app)
 set_tests_properties(tst_app PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
