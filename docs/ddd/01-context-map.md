@@ -15,6 +15,7 @@
 | "功耗采样流的解析、换算、落盘"依赖串口会话与分帧吗？ | 不依赖（只有“字节从哪来”相同） | **PPK2 工具**（与串口工具是兄弟上下文，互不 import） |
 | "把一行行数值画成曲线"依赖串口吗？ | 不依赖：它要的只是"字节从哪来"，串口会话与文件是两种来源 | **绘图工具**（串口会话经串口工具的门面取用，自己不占有端口） |
 | "把一帧帧矩阵画成方格热图并回放"依赖串口吗？ | 不依赖：同样只要"字节从哪来" | **热图工具**（与绘图并列；同样经串口门面取数，帧数据不过桥） |
+| "按计划发指令、判回复、重试并留报告"依赖串口吗？ | 不依赖：它要的是"往哪发、从哪收" | **产测自动化工具**（经串口门面双向使用；计划是数据，不是代码） |
 
 同一个词在不同上下文里含义不同，必须区分：**"会话（Session）"** 在串口上下文指一个打开的端点及其状态机，
 在平台上下文里不存在这个概念；**"面板（Pane）"** 是平台概念，串口工具只是"用它来显示一个会话"。
@@ -32,6 +33,7 @@ flowchart TB
     PK["PPK2 工具<br/>egt.tools.ppk2"]
     PLT["绘图工具<br/>egt.tools.plot"]
     HM["热图工具<br/>egt.tools.heatmap"]
+    AT["产测自动化<br/>egt.tools.autotest"]
     CR["CRC 插件<br/>egt.plugins.crc"]
     APP["组合根<br/>egt.app"]
     SK -. "Shared Kernel" .- PL
@@ -40,6 +42,7 @@ flowchart TB
     SK -. "Shared Kernel" .- PK
     SK -. "Shared Kernel" .- PLT
     SK -. "Shared Kernel" .- HM
+    SK -. "Shared Kernel" .- AT
     PL -->|"Customer–Supplier"| PK
     PL -->|"Customer–Supplier<br/>平台定义契约，工具消费"| SE
     PL -->|"Customer–Supplier"| CR
@@ -48,6 +51,7 @@ flowchart TB
     CR -. "Open Host Service<br/>经 egt.serial.api 取用发布语言" .-> SE
     PLT -. "Open Host Service<br/>经 egt.serial.api 取用发布语言" .-> SE
     HM -. "Open Host Service<br/>经 egt.serial.api 取用发布语言" .-> SE
+    AT -. "Open Host Service<br/>经 egt.serial.api 取用发布语言" .-> SE
     APP ==>|"装配：唯一知道所有具体类"| PL & SE & CR & PK & PLT & HM
 ```
 
@@ -55,8 +59,8 @@ flowchart TB
 |---|---|---|---|---|
 | **Shared Kernel** | 共享内核 | 所有上下文 | `Clock`、`EventBus`、`codecs`、`paths`、`errors` | 只增不改；保持极小；绝不放业务概念 |
 | **Customer–Supplier** | 平台 | 所有工具 | `egt.platform.presentation.api`（`ToolModule` / `ToolHost` / `PaneSpec`）与 `SettingsService` | 平台单方面定义，向后兼容；**平台永不依赖工具** |
-| **Open Host Service + Published Language** | 串口工具（application 层） | 任何想消费串口数据的工具：CRC 插件、绘图工具、热图工具 | `SerialToolApi`、`SessionListener`、`dtos` | 以门面和 DTO 为界；不暴露 runtime / pipeline |
-| **Conformist → 串口工具的发布语言** | 串口工具 | 绘图工具、热图工具 | 串口工具发布一个现成的适配器（`serial/application/serial_source.py`）把 `SerialToolApi` 翻译成共享的 `SerialSourcePort`；两个工具的应用层与领域层都不知道串口工具的存在 | 串口门面变了，只改这一个适配器与它的测试 |
+| **Open Host Service + Published Language** | 串口工具（application 层） | 任何想消费串口数据的工具：CRC 插件、绘图工具、热图工具、产测自动化 | `SerialToolApi`、`SessionListener`、`dtos` | 以门面和 DTO 为界；不暴露 runtime / pipeline |
+| **Conformist → 串口工具的发布语言** | 串口工具 | 绘图工具、热图工具、产测自动化 | 串口工具发布一个现成的适配器（`serial/application/serial_source.py`）把 `SerialToolApi` 翻译成共享的 `SerialSourcePort`；两个工具的应用层与领域层都不知道串口工具的存在 | 串口门面变了，只改这一个适配器与它的测试 |
 | **组合根** | —— | —— | —— | 只有它能 import `egt.app`，也只有它把具体类装配在一起 |
 
 ## 3. 依赖方向的硬约束
@@ -69,8 +73,8 @@ flowchart TB
 4. 内置工具（`egt.tools.*`）不依赖插件（`egt.plugins.*`）；插件可以依赖内置工具的发布语言。
 5. Qt 只出现在各上下文的 `presentation` 与组合根；pyserial 只出现在工具（串口、PPK2）的
    `infrastructure`；numpy 只出现在 PPK2 的 `infrastructure`。
-6. 绘图上下文除 PyQt6 外不 import 任何第三方库：解析、存储、画图都是标准库的事
-   （`test_plot_needs_no_third_party_library_but_qt`）。它读串口会话靠的是串口工具的发布语言，
+6. 绘图、热图、产测上下文除 PyQt6 外不 import 任何第三方库：解析、存储、画图/判定都是标准库的事
+   （`test_*_needs_no_third_party_library_but_qt`）。它读串口会话靠的是串口工具的发布语言，
    自己不碰 pyserial。
 
 ## 4. 发布语言清单
@@ -137,3 +141,15 @@ flowchart TB
 - ❌ `LineEnding`（串口的发送语义）→ 放在串口 domain
 - ❌ `DataChunk`（载入/处理契约的一部分）→ 放在串口 domain
 - ❌ 任何带"串口""面板"字样的类型
+
+### 产测自动化对外发布（`egt.tools.autotest.application`）
+
+| 类型 | 角色 |
+|---|---|
+| `AutotestApi`（协议） | 用例门面：列会话 / 端口、打开或接入串口、加载/校验计划、开始/停止、读快照与结果、订阅事件 |
+| `AutotestListener`（协议） | 观察者：快照、步骤结果、TX/RX/提示流水（都在产测工作线程上调用） |
+| `TestPlan` / `StepSpec` | 校验后的计划与步骤（JSON 是外部格式，这两个是内部值对象） |
+| `RunSnapshot` / `StepResult` / `TranscriptEntry` / `RunSummary` | 运行状态、单步结论、流水与汇总 |
+
+取用方式：组合根把 `AutotestService` 注入 `AutotestToolModule`，并以 `"egt.autotest.api"` 发布到
+`ToolHost.get_service`。产测自己**不发布**可复用的数据源；它只消费串口门面。

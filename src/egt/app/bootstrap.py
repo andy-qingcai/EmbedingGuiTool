@@ -37,6 +37,12 @@ from egt.shared.clock import SystemClock
 from egt.shared.events import EventBus
 from egt.shared.logging_setup import setup_logging
 from egt.shared.paths import resolve_workspace_dir, user_config_dir
+from egt.tools.autotest.application.facade import SERVICE_KEY as AUTOTEST_SERVICE_KEY
+from egt.tools.autotest.application.facade import AutotestApi
+from egt.tools.autotest.application.service import AutotestService
+from egt.tools.autotest.infrastructure.report_store import ReportWriter
+from egt.tools.autotest.infrastructure.serial_source import SerialAutomationSource
+from egt.tools.autotest.presentation.module import AutotestToolModule
 from egt.tools.firmware.presentation.module import FirmwareToolModule
 from egt.tools.hci.presentation.module import HciToolModule
 from egt.tools.heatmap.application.facade import SERVICE_KEY as HEATMAP_SERVICE_KEY
@@ -92,6 +98,7 @@ SERIAL_TOOL_ID = "serial"
 PPK2_TOOL_ID = "ppk2"
 PLOT_TOOL_ID = "plot"
 HEATMAP_TOOL_ID = "heatmap"
+AUTOTEST_TOOL_ID = "autotest"
 
 #: Settings every install starts with (stored user values override).
 DEFAULT_SETTINGS: Mapping[str, object] = {
@@ -135,6 +142,7 @@ class _CompositePortScanner:
 SHUTDOWN_ORDER = (
     ("绘图", "plot_api"),
     ("热图", "heatmap_api"),
+    ("产测自动化", "autotest_api"),
     ("串口", "serial_api"),
     ("功耗", "ppk2_api"),
 )
@@ -151,6 +159,7 @@ class AppServices:
     ppk2_api: Ppk2Api
     plot_api: PlotApi
     heatmap_api: HeatmapApi
+    autotest_api: AutotestApi
     workspace_dir: Path
     config_dir: Path
     services: Mapping[str, object]
@@ -259,6 +268,14 @@ def build_services(
         clock=clock,
     )
 
+    # The production-test tool sends and listens through the same serial
+    # facade; every run writes its own report directory under sessions/.
+    autotest_api: AutotestApi = AutotestService(
+        SerialAutomationSource(serial_api),
+        lambda: ReportWriter(workspace / "sessions"),
+        clock=clock,
+    )
+
     registry = ToolRegistry()
     # These tools need a service injected, so the composition root registers
     # them itself instead of leaving them to entry-point discovery.
@@ -269,6 +286,7 @@ def build_services(
     registry.register(Ppk2ToolModule(ppk2_api))
     registry.register(PlotToolModule(plot_api))
     registry.register(HeatmapToolModule(heatmap_api))
+    registry.register(AutotestToolModule(autotest_api))
     registry.register(SocketToolModule())
     registry.register(FirmwareToolModule())
     registry.register(RttToolModule())
@@ -287,6 +305,7 @@ def build_services(
         ppk2_api=ppk2_api,
         plot_api=plot_api,
         heatmap_api=heatmap_api,
+        autotest_api=autotest_api,
         workspace_dir=workspace,
         config_dir=config_root,
         services={
@@ -294,6 +313,7 @@ def build_services(
             PPK2_SERVICE_KEY: ppk2_api,
             PLOT_SERVICE_KEY: plot_api,
             HEATMAP_SERVICE_KEY: heatmap_api,
+            AUTOTEST_SERVICE_KEY: autotest_api,
         },
         discovery_issues=discovery.issues,
         mock=mock,
@@ -314,6 +334,7 @@ __all__ = [
     "ENV_MOCK",
     "ENV_OPEN",
     "ENTRY_POINT_GROUP",
+    "AUTOTEST_TOOL_ID",
     "HEATMAP_TOOL_ID",
     "PLOT_TOOL_ID",
     "PPK2_TOOL_ID",

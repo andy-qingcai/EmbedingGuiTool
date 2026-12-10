@@ -5,7 +5,7 @@
 ## 这是什么
 
 EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）。
-一个工具无关的 VS Code 式工作台（左侧活动栏与侧栏、中间编辑器页签与分栏列、底部日志面板）+ N 个工具。当前工具：**串口调试**（多串口同时收发、并排显示）、**功耗分析 PPK2**、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线）、**热图**（二进制定长帧 → 方格热图与回放）、**网络调试**（TCP client/server、UDP，可多开连接；服务端只绑回环）、**固件分析**（ELF / GNU ld map）、**RTT 终端**（经 GDB Server 接入 SEGGER RTT）、**HCI 日志**（Android btsnoop 解码）。外壳另有**浅色 / 深色 / 跟随系统**主题。
+一个工具无关的 VS Code 式工作台（左侧活动栏与侧栏、中间编辑器页签与分栏列、底部日志面板）+ N 个工具。当前工具：**串口调试**（多串口同时收发、并排显示）、**功耗分析 PPK2**、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线）、**热图**（二进制定长帧 → 方格热图与回放）、**网络调试**（TCP client/server、UDP，可多开连接；服务端只绑回环）、**固件分析**（ELF / GNU ld map）、**RTT 终端**（经 GDB Server 接入 SEGGER RTT）、**HCI 日志**（Android btsnoop 解码）、**产测自动化**（JSON 计划驱动串口收发、判定、重试、重复与报告）。外壳另有**浅色 / 深色 / 跟随系统**主题。
 **PPK2、真实串口、绘图/热图的真实数据源、RTT 真实探针、网络真实设备都还没有上过真机**；固件/HCI 解析只用合成样本验证过。涉及它们的"应该能工作"都只是 mock / 合成数据上成立。
 
 ## 铁律（高于一切）
@@ -31,8 +31,8 @@ EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具�
 - **关串口不等于断电**：拿不到"探针收下了电源命令"的证据，就写 `dut_power_may_persist=True`，不许断言"没在供电"。凡是用户请求的影响硬件的动作，失败必须有到达界面的路径。
 - PPK2 的候选口规则（`ppk2/infrastructure/pyserial_ports.py::is_ppk2_candidate`）认的是"Nordic 设备"而不是"PPK2"，没有在真机上核实过。改它之前先读 [docs/ppk2-infrastructure.md](docs/ppk2-infrastructure.md) 的「候选口规则」：收窄会让设备找不到，放宽会碰到隔壁的板子，两者都需要真机验证。
 - **自检脚本默认不打开任何真实端口**（串口要 `--port`，PPK2 探测候选口要 `--discover`）；这条承诺由 `tests/integration/test_probe_scripts.py` 钉住。
-- **采样数据一律落盘**到 `<workspace>/sessions/<工具>_<时间戳>/`；界面与日志只引用路径 + 摘要。网络服务只绑 127.0.0.1。绘图与热图工具自己不落盘，但经串口服务打开的会话默认落盘（适配器用 `capture=True`）。
-- **绘图与热图工具的「打开串口…」同样会翻转 DTR / RTS**：端口是请串口服务打开的（对话框里写着这句），这是这两个工具唯一的硬件动作；关掉的是它自己打开的会话，旁听的会话不动。热图激活失败时演示不打开任何端口（`tests/gui/test_app_smoke.py::test_heatmap_demo_opens_no_port_when_the_tool_fails_to_show`）。
+- **采样数据一律落盘**到 `<workspace>/sessions/<工具>_<时间戳>/`；界面与日志只引用路径 + 摘要。网络服务只绑 127.0.0.1。绘图与热图工具自己不落盘，但经串口服务打开的会话默认落盘（适配器用 `capture=True`）。产测自动化每次运行自动写 `sessions/autotest_<时间戳>/`（report.csv / transcript.log / plan.json / summary.txt）。
+- **绘图、热图与产测自动化工具的「打开串口…」同样会翻转 DTR / RTS**：端口是请串口服务打开的（对话框里写着这句），这是这些工具唯一的硬件动作；关掉的是它自己打开的会话，旁听的会话不动。热图激活失败时演示不打开任何端口（`tests/gui/test_app_smoke.py::test_heatmap_demo_opens_no_port_when_the_tool_fails_to_show`）。产测的运行只由「开始」触发，计划本身不会在工具激活时自动执行。
 - **网络调试会打开 socket**：TCP client 连接、TCP server 监听、UDP 绑定都只由用户点击触发；**服务端与 UDP 绑定只允许回环地址**（127.0.0.1 / localhost / ::1），客户端可以连用户输入的任意地址。测试只用 loopback 与假 transport，绝不访问外网。
 - **RTT 终端经 GDB Server 访问目标，不直接占用探针**：连接、扫描、开始接收、发送都只由用户点击触发；扫描会经 GDB 更新 up 缓冲 `RdOff`，发送会写目标 down 缓冲。未在真实 J-Link / pyOCD / OpenOCD 上验证；不要把"连接到 GDB Server"写成"已接管探针"。
 - **固件分析与 HCI 日志只读文件**：64 MiB 上限，不写目标、不碰探针。
@@ -74,6 +74,8 @@ EGT_MOCK=1 .venv/bin/python -m egt                     # 无硬件，只使用�
 | 热图的用例门面（显示层唯一允许对话的接口） | `src/egt/tools/heatmap/application/facade.py`（docstring 即规格）→ [docs/heatmap-core.md](docs/heatmap-core.md) |
 | 热图的出站端口与适配器 | `src/egt/tools/heatmap/application/ports.py` → [docs/heatmap-infrastructure.md](docs/heatmap-infrastructure.md) |
 | 热图的帧规格、切帧器、数值解码、帧历史 | `src/egt/tools/heatmap/domain/{spec,frame_decoder,cells,frame_store}.py` → [docs/heatmap-core.md](docs/heatmap-core.md) |
+| 产测计划格式、判定/重试语义、报告字段 | `src/egt/tools/autotest/domain/{plan,report,matching}.py` → [docs/autotest-tool.md](docs/autotest-tool.md) |
+| 产测的用例门面 / 线程与报告写入 | `src/egt/tools/autotest/application/{facade,runtime,service}.py`、`infrastructure/report_store.py` |
 | PPK2 的数据模型与协议事实（从 `ppk2_mcp` 移植） | `src/egt/tools/ppk2/domain/{model,protocol,converter}.py` |
 | 整体设计与"为什么这样" | [docs/architecture.md](docs/architecture.md) → [docs/adr/](docs/adr/README.md) |
 | 统一语言（术语表） | [docs/ddd/02-serial-tool-model.md](docs/ddd/02-serial-tool-model.md) |
@@ -94,6 +96,7 @@ EGT_MOCK=1 .venv/bin/python -m egt                     # 无硬件，只使用�
 | 给 PPK2 加统计量 | `ppk2/application/stats.py` + `domain/model.py::PowerStats`（口径与 `ppk2_mcp` 对齐：`missed_ratio = missed / n`，无有效样本时均值 `NaN`） | 显示层自己算 |
 | 给 PPK2 加一条会影响硬件的命令 | 先停下向用户复述；再读 [ADR-0010](docs/adr/0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md) | 绕过 `ConfirmationRequired` |
 | 改 PPK2 的候选口识别规则 | 见上文「硬件安全」 | 不经用户同意改判据 |
+| 产测计划的新字段 / 新判定方式 | `autotest/domain/plan.py` + `matching.py`；同步 `docs/autotest-tool.md` 与计划校验测试 | 显示层自己解释计划；绕过 `PlanError` |
 | 新的行 / 帧格式（绘图） | `plot/domain/` 加解析器或解码器 + `ParserSpec` 的字段；`plot/presentation/view.py` 的解析栏跟上 | 载入层（它只搬字节） |
 | 改绘图的显示（颜色、缩放、窗口、表格） | `plot/presentation/{view,chart}.py` | domain / application（它们不认识控件） |
 | 新的帧格式 / 改热图的显示（配色、方格、回放） | `heatmap/domain/{spec,frame_decoder}.py` + `heatmap/presentation/{view,grid,colormap,playback,player}.py` | 载入层（它只搬字节）；跨层共享处理（帧数据不过桥） |
@@ -114,7 +117,9 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 
 **RTT**：一条 `rtt-worker` 线程独占 GDB socket 与轮询循环；连接/扫描/流式读取只在用户动作后开始，GUI 经 `RttBridge` 收通道数据与状态。详见 [docs/rtt-tool.md](docs/rtt-tool.md)。
 
-**热图**：全应用一个热图服务、一条 `heatmap-worker` 线程，独占帧流水线、帧历史与文件读取。字节同样在**串口工具的**会话工作线程上到达：适配器回调只入有界队列（256 块）就返回。同一把**不可重入**的锁守队列、状态与快照，锁内绝不调监听器、绝不进串口源；监听器只收到序号，显示侧按序号 `read_frame` 取帧。GUI 线程经 `HeatmapBridge`（256 事件 + 40 ms 定时器）收事件。关机次序固定为 绘图 → 热图 → 串口 → PPK2（`AppServices.shutdown()`，`aboutToQuit` 只接这一处）。详见 [heatmap-core.md](docs/heatmap-core.md) §6 与 [ADR-0012](docs/adr/0012-heatmap-fixed-frames-worker-thread-tabbed-strip.md)。
+**产测自动化**：全应用一个产测服务、一条 `autotest-worker` 线程，独占计划执行状态、当前步骤回复缓冲与报告写入器。串口记录在**串口工具的**会话工作线程上到达：适配器只入有界队列（4096 条），匹配与判定在 worker 上做；GUI 经 `AutotestBridge`（512 事件 + 40 ms）收快照/结果/流水。面板关闭时强制停止（最多等 3 s）再断开，自开的会话被关闭。详见 [docs/autotest-tool.md](docs/autotest-tool.md)。
+
+**热图**：全应用一个热图服务、一条 `heatmap-worker` 线程，独占帧流水线、帧历史与文件读取。字节同样在**串口工具的**会话工作线程上到达：适配器回调只入有界队列（256 块）就返回。同一把**不可重入**的锁守队列、状态与快照，锁内绝不调监听器、绝不进串口源；监听器只收到序号，显示侧按序号 `read_frame` 取帧。GUI 线程经 `HeatmapBridge`（256 事件 + 40 ms 定时器）收事件。关机次序固定为 绘图 → 热图 → 产测自动化 → 串口 → PPK2（`AppServices.shutdown()`，`aboutToQuit` 只接这一处）。详见 [heatmap-core.md](docs/heatmap-core.md) §6 与 [ADR-0012](docs/adr/0012-heatmap-fixed-frames-worker-thread-tabbed-strip.md)。
 
 锁规则与关机次序都有测试钉住：`tests/unit/plot/test_runtime.py::test_no_lock_is_held_while_a_listener_runs`、
 `test_the_serial_source_is_never_asked_anything_under_the_runtimes_lock`、
@@ -153,7 +158,7 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 | [README.md](README.md) | 项目入口：工具表（含破坏性标记）、经冒烟验证的启动命令、硬件安全、已验证 / 未验证 |
 | [docs/architecture.md](docs/architecture.md) | 架构总览（权威入口） |
 | [docs/ddd/](docs/ddd/) | 上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 15 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 16 篇架构决策记录 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：用户指南 / 领域与应用层 / 适配器、binlog 格式、虚拟端点 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：用户指南 / 应用层 / 网关、候选口规则、npz |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
@@ -161,6 +166,7 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 | [docs/plot-tool.md](docs/plot-tool.md) · [plot-core](docs/plot-core.md) · [plot-infrastructure](docs/plot-infrastructure.md) | 绘图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器 |
 | [docs/heatmap-tool.md](docs/heatmap-tool.md) · [heatmap-core](docs/heatmap-core.md) · [heatmap-infrastructure](docs/heatmap-infrastructure.md) | 热图工具：使用说明与显示阶段设计 / 领域与应用层 / 适配器与 `sim://matrix` |
 | [docs/socket-tool.md](docs/socket-tool.md) | 网络调试：TCP client/server、UDP、回环绑定策略、线程模型 |
+| [docs/autotest-tool.md](docs/autotest-tool.md) | 产测自动化：JSON 计划、判定/重试/重复、报告格式、线程模型 |
 | [docs/firmware-tool.md](docs/firmware-tool.md) | 固件分析：ELF32/64、GNU ld map、符号/内存表 |
 | [docs/rtt-tool.md](docs/rtt-tool.md) | RTT 终端：GDB Server、控制块布局、通道读写、真机未验证边界 |
 | [docs/hci-tool.md](docs/hci-tool.md) | HCI 日志：btsnoop、H4 解码、过滤与详情 |

@@ -95,6 +95,7 @@ TOOL_SHORTCUTS = {
     "firmware": "Ctrl+7",
     "rtt": "Ctrl+8",
     "hci": "Ctrl+9",
+    "autotest": "Ctrl+0",
 }
 
 #: One or two readable glyphs for the activity rail (icons are style-dependent;
@@ -109,6 +110,7 @@ _ACTIVITY_GLYPHS = {
     "firmware": "固",
     "rtt": "RTT",
     "hci": "HCI",
+    "autotest": "测",
 }
 
 _ACTIVITY_COLORS = {
@@ -121,6 +123,7 @@ _ACTIVITY_COLORS = {
     "firmware": "#9a6700",
     "rtt": "#3192aa",
     "hci": "#bf8700",
+    "autotest": "#bc4c00",
 }
 
 _LOG = logging.getLogger(__name__)

@@ -1,12 +1,12 @@
 # EGT 架构总览
 
 > 本文是架构的**唯一权威入口**。细节文档都从这里链出去；本文与代码不一致时以代码为准，并应立即修正本文。
-> 相关：[限界上下文地图](ddd/01-context-map.md) · [串口工具领域模型](ddd/02-serial-tool-model.md) · [架构决策记录](adr/) · [串口工具核心](serial-core.md) · [串口基础设施](serial-infrastructure.md) · [串口工具使用说明](serial-tool.md) · [PPK2 核心](ppk2-core.md) · [PPK2 基础设施](ppk2-infrastructure.md) · [PPK2 使用说明](ppk2-tool.md) · [绘图核心](plot-core.md) · [绘图基础设施](plot-infrastructure.md) · [绘图使用说明](plot-tool.md) · [热图核心](heatmap-core.md) · [热图基础设施](heatmap-infrastructure.md) · [热图使用说明](heatmap-tool.md) · [共享字节源内核](sources.md) · [平台](platform.md) · [插件开发指南](plugins.md)
+> 相关：[限界上下文地图](ddd/01-context-map.md) · [串口工具领域模型](ddd/02-serial-tool-model.md) · [架构决策记录](adr/) · [串口工具核心](serial-core.md) · [串口基础设施](serial-infrastructure.md) · [串口工具使用说明](serial-tool.md) · [PPK2 核心](ppk2-core.md) · [PPK2 基础设施](ppk2-infrastructure.md) · [PPK2 使用说明](ppk2-tool.md) · [绘图核心](plot-core.md) · [绘图基础设施](plot-infrastructure.md) · [绘图使用说明](plot-tool.md) · [热图核心](heatmap-core.md) · [热图基础设施](heatmap-infrastructure.md) · [热图使用说明](heatmap-tool.md) · [产测自动化](autotest-tool.md) · [共享字节源内核](sources.md) · [平台](platform.md) · [插件开发指南](plugins.md)
 
 ## 1. 目标与铁律
 
 EGT（Embedded GUI Toolbench）是一个**跨平台、可插拔**的嵌入式 GUI 工具箱：一个工作台外壳 + N 个工具。
-内置工具：**多串口调试**、**功耗分析（PPK2）**、**绘图**、**热图**、**CRC 计算**（示例插件）。
+内置工具：**多串口调试**、**功耗分析（PPK2）**、**绘图**、**热图**、**网络调试**、**固件分析**、**RTT 终端**、**HCI 日志**、**产测自动化**、**CRC 计算**（示例插件）。
 
 全项目只有一条铁律，其它一切都为它让路：
 
@@ -49,6 +49,9 @@ flowchart LR
     subgraph T5["热图工具 egt.tools.heatmap"]
         H["热图<br/>字节 → 定长帧 → 方格 / 回放"]
     end
+    subgraph T6["产测自动化 egt.tools.autotest"]
+        AT["产测<br/>JSON 计划 → 收发 / 判定 / 报告"]
+    end
     subgraph T2["插件 egt.plugins.*"]
         CRC["CRC 计算"]
         More["…未来工具"]
@@ -67,6 +70,7 @@ flowchart LR
     T2 -. "发布语言：domain / application" .-> T1
     T4 -. "发布语言：串口门面（只经绘图自己的适配器）" .-> T1
     T5 -. "发布语言：串口门面（只经热图自己的适配器）" .-> T1
+    T6 -. "发布语言：串口门面（只经产测自己的适配器）" .-> T1
     App ==> PL
     App ==> T1
     App ==> T2
@@ -79,10 +83,10 @@ flowchart LR
 |---|---|---|
 | **共享内核** `egt.shared` | 时钟、事件总线、通用编解码、路径、错误基类 | 任何业务概念；只依赖标准库 |
 | **平台** `egt.platform` | 工具是什么、如何注册/发现/激活、活动栏/侧栏/编辑器页签、设置 | 存在哪些工具、工具做什么 |
-| **工具** `egt.tools.<name>` / `egt.plugins.<name>` | 一个工具的完整业务 | 其它工具的界面与实现（只能经由对方的 domain/application；绘图与热图的 domain/application 连这个也不用到——字节经各自的适配器进来） |
+| **工具** `egt.tools.<name>` / `egt.plugins.<name>` | 一个工具的完整业务 | 其它工具的界面与实现（只能经由对方的 domain/application；绘图、热图与产测的 domain/application 连这个也不用到——字节经各自的适配器进来） |
 | **组合根** `egt.app` | 唯一知道所有具体类的地方；装配对象图 | ——（唯一允许被所有人"不知道"的模块） |
 
-0.4.0 新增的 `socket`（网络调试）、`firmware`（ELF/map）、`rtt`（GDB Server 上的 SEGGER RTT）、
+0.6.0 新增的 `autotest`（JSON 计划产测），0.4.0 新增的 `socket`（网络调试）、`firmware`（ELF/map）、`rtt`（GDB Server 上的 SEGGER RTT）、
 `hci`（btsnoop 日志）四个工具都按同样的四层组织，且只依赖标准库 + PyQt6；线程见 §7 的表。
 
 平台与工具之间只有一个接触面：[`egt/platform/presentation/api.py`](../src/egt/platform/presentation/api.py)。
@@ -106,9 +110,9 @@ flowchart LR
 
 三条更细的规则，专门保护"显示"与"处理"这两段：
 
-- **显示层只能 import 本上下文应用层的 `facade` / `dtos` / `ports` 三个模块**——它认识门面接口，不认识其背后的运行时。串口（`SerialToolApi`）、PPK2（`Ppk2Api`，[ADR-0010](adr/0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md)）、绘图（`PlotApi`）与热图（`HeatmapApi`）是同一条规则，各有一个具名守卫测试（`test_*_display_depends_only_on_the_facade`）。
+- **显示层只能 import 本上下文应用层的 `facade` / `dtos` / `ports` 三个模块**——它认识门面接口，不认识其背后的运行时。串口（`SerialToolApi`）、PPK2（`Ppk2Api`，[ADR-0010](adr/0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md)）、绘图（`PlotApi`）、热图（`HeatmapApi`）与产测（`AutotestApi`）是同一条规则，各有一个具名守卫测试（`test_*_display_depends_only_on_the_facade`）。
 - 表示层通过**注入**拿到门面的实现（生产是 `SerialSessionService` 等，GUI 测试是 Fake），自己从不构造它。
-- **绘图与热图的处理阶段（domain / application）只 import 自身与共享内核**：它们收字节、产行 / 帧，不认识任何别的工具；串口门面只在串口工具发布的适配器（`serial/application/serial_source.py`，[ADR-0013](adr/0013-shared-source-kernel.md)）里被认识；绘图 / 热图的 `infrastructure/serial_source.py` 只是给它加上工具名的薄包装（`test_plot_processing_knows_no_other_tool`、`test_heatmap_processing_knows_no_other_tool`）。
+- **绘图、热图与产测的处理阶段（domain / application）只 import 自身与共享内核**：它们收字节、产行 / 帧 / 判定，不认识任何别的工具；串口门面只在串口工具发布的适配器（`serial/application/serial_source.py`，[ADR-0013](adr/0013-shared-source-kernel.md)）里被认识；绘图 / 热图的 `infrastructure/serial_source.py` 只是给它加上工具名的薄包装（`test_plot_processing_knows_no_other_tool`、`test_heatmap_processing_knows_no_other_tool`、`test_autotest_processing_knows_no_other_tool`）。
 
 ## 4. 载入 → 处理 → 显示：三段契约
 
@@ -175,7 +179,7 @@ PPK2 工具服从同一条铁律，只是三个类型不同（详见 [PPK2 核�
 | **处理** | `RowBatch`（按行号索引的列）与 `PlotSnapshot` | `domain/`（解析规格、行解析器、帧解码器、行存储）+ `application/pipeline.py` | `plot-worker` | 认识控件 |
 | **显示** | 曲线 / 文本 | `presentation/bridge.py` → `view.py` → `chart.py`（QPainter 自绘） | GUI 线程 | 碰串口、读文件、解析 |
 
-* 绘图上下文**除 PyQt6 外不 import 任何第三方库**（`test_plot_needs_no_third_party_library_but_qt`）：解析、存储、画图都是标准库的事。
+* 绘图、热图、产测上下文**除 PyQt6 外不 import 任何第三方库**（`test_*_needs_no_third_party_library_but_qt`）：解析、存储、画图 / 判定都是标准库的事。
 * 字节是**别人的线程**送来的：串口服务在它自己的会话工作线程上同步调用监听器，所以绘图的适配器只把块放进有界队列，解析在自己的线程上做。
 
 ## 5. 线程与属主模型
@@ -188,6 +192,7 @@ PPK2 工具服从同一条铁律，只是三个类型不同（详见 [PPK2 核�
 | **绘图工作线程** `plot-worker` | 全应用 1（`PlotService` 构造即启动） | 行流水线（解析器、解码器）、入口队列、权威行存储 | 独占访问以上对象；调用 `PlotListener` |
 | **热图工作线程** `heatmap-worker` | 全应用 1（`HeatmapService` 构造即启动） | 帧流水线（解码器）、帧历史、入口队列、文件读取 | 独占访问以上对象；调用 `HeatmapListener` |
 | **网络工作线程** `socket-worker` | 每连接 1（激活时建第一个，新建连接再建） | transport、状态机、有界命令队列、计数器 | 独占访问；监听器在锁外调用；每个连接一个 `SocketBridge` 回 GUI |
+| **产测工作线程** `autotest-worker` | 全应用 1（`AutotestService` 构造即启动） | 计划执行状态、当前步骤回复缓冲、报告写入器 | 独占访问；串口事件只入有界队列；`AutotestBridge` 回 GUI |
 | **固件分析线程** `firmware-worker` | 全应用 1 | ELF/map 解析、文件读取、对比 | 解析不在 GUI 线程；`FirmwareBridge` 回 GUI |
 | **HCI 分析线程** `hci-worker` | 全应用 1 | btsnoop 解析、过滤、文件读取 | 解析/过滤不在 GUI 线程；`HciBridge` 回 GUI |
 | **RTT 工作线程** `rtt-worker` | 全应用 1 | GDB socket、RTT 控制块/环形缓冲、轮询 | 独占访问；`RttBridge` 回 GUI；连接/扫描只由用户动作启动 |
@@ -221,7 +226,7 @@ PPK2 是同一个模型少一个"每会话"：一台电脑通常只接一个探�
 模型见 [热图核心](heatmap-core.md) §6。
 
 关机次序跟着依赖走：绘图与热图都要经串口服务关掉自己打开的会话，所以 `AppServices.shutdown()` 按
-绘图 → 热图 → 串口 → PPK2 逐个停，每一个都单独兜住（一个停不下来不该让后面的留着不停）；`aboutToQuit` 只接这一处。
+绘图 → 热图 → 产测自动化 → 串口 → PPK2 逐个停，每一个都单独兜住（一个停不下来不该让后面的留着不停）；`aboutToQuit` 只接这一处。
 
 ## 6. 扩展点
 
@@ -230,13 +235,14 @@ PPK2 是同一个模型少一个"每会话"：一台电脑通常只接一个探�
 | 一个新工具 | `ToolModule`（`activate(host)` 里 `host.add_pane(...)`） | `egt.tools.<x>` 或 `egt.plugins.<x>` | 串口调试、PPK2、绘图、CRC 计算 |
 | 读取另一个工具的数据 | 对方发布的 application 门面 + 己方的出站端口 + 一只 infrastructure 适配器 | 己方的 `infrastructure/` | 绘图读串口会话（[plugins.md](plugins.md) §10） |
 | 新的行 / 帧格式（绘图） | `ParserSpec` + `build_line_parser` / `build_frame_decoder` | `plot/domain/` | 自动、分隔数值、`key=value`、正则、二进制定长帧 |
+| 产测计划的新字段 / 判定方式 | `autotest/domain/plan.py` + `matching.py`，同步 `docs/autotest-tool.md` | 显示层解释计划；绕过校验 |
 | 新的矩阵帧格式（热图） | `FrameSpec` + `frame_layout` / `MatrixFrameDecoder` | `heatmap/domain/` | 帧头同步、跳过帧内字节、可变整帧长度 |
 | 一种新的字节来源 | `egt.shared.sources` 的 DTO / 端口 + 一个适配器；在组合根注入 | 各消费者（它们只认共享端口） | 串口会话、文件；回放 / TCP 等按同一形状扩展 |
 | 新的注册方式 | entry point 组 `egt.tools`（类或无参工厂） | 第三方包的 `pyproject.toml` | `crc` |
 | 新的字节来源 | `Transport` / `TransportFactory` | `serial/infrastructure` | pyserial 设备与 URL、`pair://`、`sim://` |
 | 新的切包规则 | `Framer`（`create_framer` 工厂） | `serial/domain/framing.py` | `ChunkFramer`、`LineFramer` |
 | 新的显示格式 | `RecordFormatter` | `serial/presentation/formatters.py` | 文本、HEX、混合 |
-| 工具间互通 | `ToolHost.get_service(key)` + 对方的 application 门面 | —— | `egt.serial.api`、`egt.ppk2.api`、`egt.plot.api`、`egt.heatmap.api` |
+| 工具间互通 | `ToolHost.get_service(key)` + 对方的 application 门面 | —— | `egt.serial.api`、`egt.ppk2.api`、`egt.plot.api`、`egt.heatmap.api`、`egt.autotest.api` |
 
 ## 7. 目录结构
 

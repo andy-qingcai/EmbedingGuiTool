@@ -591,6 +591,7 @@ class TestMenus:
             FakeTool("firmware", "固件分析"),
             FakeTool("rtt", "RTT 终端"),
             FakeTool("hci", "HCI 日志"),
+            FakeTool("autotest", "产测自动化"),
             FakeTool("acme", "第三方工具"),
         )
         for tool_id, sequence in {
@@ -600,6 +601,7 @@ class TestMenus:
             "firmware": "Ctrl+7",
             "rtt": "Ctrl+8",
             "hci": "Ctrl+9",
+            "autotest": "Ctrl+0",
         }.items():
             assert window._tool_actions[tool_id].shortcut().toString() == sequence
         assert window._tool_actions["acme"].shortcut().isEmpty()

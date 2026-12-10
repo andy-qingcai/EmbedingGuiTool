@@ -98,6 +98,13 @@ HCI_DISPLAY_APPLICATION_MODULES = frozenset(
         "egt.tools.hci.application.ports",
     }
 )
+AUTOTEST_DISPLAY_APPLICATION_MODULES = frozenset(
+    {
+        "egt.tools.autotest.application.facade",
+        "egt.tools.autotest.application.dtos",
+        "egt.tools.autotest.application.ports",
+    }
+)
 #: Tool contexts whose display may reach only the listed application modules.
 DISPLAY_APPLICATION_MODULES = {
     "serial": SERIAL_DISPLAY_APPLICATION_MODULES,
@@ -108,13 +115,14 @@ DISPLAY_APPLICATION_MODULES = {
     "firmware": FIRMWARE_DISPLAY_APPLICATION_MODULES,
     "rtt": RTT_DISPLAY_APPLICATION_MODULES,
     "hci": HCI_DISPLAY_APPLICATION_MODULES,
+    "autotest": AUTOTEST_DISPLAY_APPLICATION_MODULES,
 }
 
 #: Tools whose parsing, storing and drawing are standard-library work: such a
 #: context takes no outside help but Qt, and its processing stage knows no other
 #: tool (its adapters are the only bridge to one).
 STANDARD_LIBRARY_TOOLS = frozenset(
-    {"plot", "heatmap", "socket", "firmware", "rtt", "hci"}
+    {"plot", "heatmap", "socket", "firmware", "rtt", "hci", "autotest"}
 )
 
 
@@ -339,6 +347,7 @@ def test_index_sees_the_real_code(index: Index) -> None:
         "firmware",
         "rtt",
         "hci",
+        "autotest",
         "crc",
     }
     for context in (
@@ -351,6 +360,7 @@ def test_index_sees_the_real_code(index: Index) -> None:
         "firmware",
         "rtt",
         "hci",
+        "autotest",
     ):
         assert set(LAYERS) <= layers_by_context[context], f"{context} lacks a layer"
     assert len(index.imports) > 150
@@ -478,7 +488,7 @@ def test_plot_display_depends_only_on_the_facade(index: Index) -> None:
     )
 
 
-@pytest.mark.parametrize("context", ["socket", "firmware", "rtt", "hci"])
+@pytest.mark.parametrize("context", ["socket", "firmware", "rtt", "hci", "autotest"])
 def test_new_tool_display_depends_only_on_its_facade(index: Index, context: str) -> None:
     """The new tools' display layers know their facade, not the runtime behind it."""
     violations = _display_reaching_past_the_facade(index, context)
@@ -489,7 +499,7 @@ def test_new_tool_display_depends_only_on_its_facade(index: Index, context: str)
     )
 
 
-@pytest.mark.parametrize("context", ["socket", "firmware", "rtt", "hci"])
+@pytest.mark.parametrize("context", ["socket", "firmware", "rtt", "hci", "autotest"])
 def test_new_tools_need_no_third_party_library_but_qt(index: Index, context: str) -> None:
     _assert_no_third_party_but_qt(
         index, context, "parsing, protocol handling and drawing use stdlib + Qt"
@@ -534,6 +544,22 @@ def test_heatmap_processing_knows_no_other_tool(index: Index) -> None:
         violations,
         "the heatmap domain/application may import only stdlib, the shared kernel and the "
         "heatmap itself: serial sessions and files arrive through the adapters",
+    )
+
+
+def test_autotest_processing_knows_no_other_tool(index: Index) -> None:
+    """Plan parsing, matching and the worker depend on the kernel and themselves only."""
+    violations = _violations(
+        index,
+        lambda loc, imp: loc.context == "autotest"
+        and loc.layer in ("domain", "application")
+        and _is_egt(imp.target)
+        and locate(imp.target).context not in ("autotest", "shared"),
+    )
+    _assert_clean(
+        violations,
+        "the autotest domain/application may import only stdlib, the shared kernel and "
+        "the autotest itself: serial sessions arrive through the adapter",
     )
 
 
@@ -723,6 +749,20 @@ def test_platform_is_tool_agnostic(index: Index) -> None:
         ("egt.tools.heatmap.infrastructure.serial_source", "serial.Serial", False),
         ("egt.tools.heatmap.infrastructure.serial_source", "PyQt6.QtCore", False),
         ("egt.tools.plot.presentation.view", "egt.tools.heatmap.application.facade", False),
+        # autotest: own facade from display, serial facade only in its adapter
+        ("egt.tools.autotest.presentation.view", "egt.tools.autotest.application.facade", True),
+        ("egt.tools.autotest.presentation.view", "egt.tools.autotest.application.dtos", True),
+        ("egt.tools.autotest.presentation.view", "egt.tools.autotest.application.runtime", False),
+        ("egt.tools.autotest.presentation.view", "egt.tools.serial.application.facade", False),
+        (
+            "egt.tools.autotest.infrastructure.serial_source",
+            "egt.tools.serial.application.facade",
+            True,
+        ),
+        ("egt.tools.autotest.application.runtime", "egt.tools.serial.application.facade", False),
+        ("egt.tools.autotest.application.runtime", "egt.shared.clock", True),
+        ("egt.tools.autotest.infrastructure.serial_source", "serial.Serial", False),
+        ("egt.tools.autotest.presentation.view", "numpy", False),
         # plugins: shared kernel, plugin contract, other contexts' published language
         ("egt.plugins.crc.presentation.widget", "egt.shared.codecs", True),
         ("egt.plugins.crc.presentation.widget", "egt.platform.presentation.api", True),
