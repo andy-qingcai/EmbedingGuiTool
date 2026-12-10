@@ -327,6 +327,8 @@ class MainWindow(QMainWindow):
         for module in self._registry.all():
             descriptor = module.descriptor
             item = QListWidgetItem(descriptor.name)
+            glyph = _ACTIVITY_GLYPHS.get(descriptor.id, descriptor.name[:2])
+            item.setIcon(_activity_icon(descriptor.id, glyph))
             item.setData(Qt.ItemDataRole.UserRole, descriptor.id)
             hint = TOOL_SHORTCUTS.get(descriptor.id)
             item.setToolTip(
