@@ -4,7 +4,6 @@
 #include "core/Settings.h"
 #include "tools/plot/PlotChart.h"
 #include "tools/plot/application/PlotFileWorker.h"
-#include "tools/plot/infrastructure/NetworkSource.h"
 #include "tools/plot/application/PlotSourceWorker.h"
 
 #include <QComboBox>
