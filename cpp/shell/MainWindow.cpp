@@ -220,6 +220,7 @@ void MainWindow::buildMenus()
         connect(action, &QAction::triggered, this, [this, area]() { embedCurrentPane(area); });
     }
     QAction *maximizeAction = m_viewMenu->addAction(QStringLiteral("最大化/还原当前工具"));
+    maximizeAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+M")));
     connect(maximizeAction, &QAction::triggered, this, &MainWindow::toggleMaximizeCurrentPane);
     QAction *floatAction = m_viewMenu->addAction(QStringLiteral("浮动当前工具"));
     connect(floatAction, &QAction::triggered, this, [this]() {
