@@ -142,6 +142,9 @@ void SocketToolModule::openConnection()
     PaneSpec spec;
     spec.id = paneId;
     spec.title = title;
+    if (!m_connections.empty()) {
+        spec.placement = PaneSpec::Placement::Split;
+    }
     spec.create = [this, paneId](QWidget *parent) -> QWidget * {
         // The shell may create the widget after addPane returns; resolving the
         // connection by id keeps a pane that arrives after its connection was

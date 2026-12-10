@@ -143,6 +143,17 @@ PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
     if (m_settings != nullptr) {
         m_seriesSpin->setValue(m_settings->intValue(QStringLiteral("plot/series"), 3));
         m_rateSpin->setValue(m_settings->intValue(QStringLiteral("plot/rate"), 60000));
+        const int kind = m_settings->intValue(QStringLiteral("plot/parserKind"), 0);
+        const int kindIndex = m_parseKindCombo->findData(kind);
+        if (kindIndex >= 0) {
+            m_parseKindCombo->setCurrentIndex(kindIndex);
+        }
+        m_delimiterEdit->setText(
+            m_settings->stringValue(QStringLiteral("plot/delimiter")));
+        m_patternEdit->setText(m_settings->stringValue(QStringLiteral("plot/pattern")));
+        m_parserSpec.kind = static_cast<egt::plot::ParseKind>(kind);
+        m_parserSpec.delimiter = m_delimiterEdit->text();
+        m_parserSpec.pattern = m_patternEdit->text();
     }
     refreshSources();
 }
@@ -369,6 +380,12 @@ void PlotPane::applyParser()
     }
     m_parserSpec = spec;
     m_parserStatus->setText(QStringLiteral("解析：%1").arg(spec.describe()));
+    if (m_settings != nullptr) {
+        m_settings->setValue(QStringLiteral("plot/parserKind"),
+                             static_cast<int>(spec.kind));
+        m_settings->setValue(QStringLiteral("plot/delimiter"), spec.delimiter);
+        m_settings->setValue(QStringLiteral("plot/pattern"), spec.pattern);
+    }
     m_chart->clear();
     m_samplesGenerated = 0;
     if (m_sourceWorker != nullptr) {
