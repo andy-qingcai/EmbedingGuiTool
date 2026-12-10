@@ -159,6 +159,8 @@ void SerialWorker::writeBinlogRecord(Direction direction, const QByteArray &payl
     }
     m_binFile.write(header);
     m_binFile.write(payload);
+    // Flush per record so a crash loses at most the record being written.
+    m_binFile.flush();
 }
 
 void SerialWorker::writeLogLine(Direction direction, const QString &text)
@@ -177,6 +179,7 @@ void SerialWorker::writeLogLine(Direction direction, const QString &text)
                                  QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")),
                              directionText, escaped)
                         .toUtf8());
+    m_logFile.flush();
 }
 
 void SerialWorker::closeCapture()
