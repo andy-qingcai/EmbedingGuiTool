@@ -17,10 +17,10 @@ A/B 对照，并提供构建、冒烟、文件日志与 CI 矩阵。本文先比
 | **shiv / pex / zipapp** | `.pyz` / 可执行 zip | 否 | 需要目标机有 Python 与依赖 | 快 | 中 | 有 Python 即可 | 不是“二进制”；适合内部有 Python 环境的部署 |
 | **Docker / 远程桌面** | 容器 / 远端 | —— | —— | —— | —— | 服务器 | 不是桌面分发方案；本工具需要本地串口/USB |
 
-**结论**：默认继续用 PyInstaller。Nuitka 的 A/B（同一条 entry、同三条冒烟）在 macOS arm64 /
-Python 3.14.7 上 `--version` 冷启动更快（0.16–0.18 s vs 0.24–0.35 s），但产物同一量级（92 MB vs 83 MB）、
-构建慢一个数量级且需要 C 工具链，产物的最低 macOS 还被钉在构建机 SDK（本机 26.0）——用于分发
-不划算，因此**不切换**；若将来 Python/Qt 版本或 Nuitka 优化改变这个结论，
+**结论**：默认继续用 PyInstaller。0.7.0 的 A/B（同一条 entry、同三条冒烟）在 macOS arm64 /
+Python 3.14.7 上，Nuitka `--version` 冷启动略快（0.21–0.23 s vs 0.27–0.41 s），产物同一量级
+（97.4 MB vs 83.3 MB）、构建慢一个数量级且需要 C 工具链，产物的最低 macOS 还被钉在构建机 SDK
+（本机 26.0）——用于分发不划算，因此**不切换**；若将来 Python/Qt 版本或 Nuitka 优化改变这个结论，
 `scripts/build_binary_nuitka.py` 与 `--backend nuitka` 的冒烟随时可以重跑。
 
 ## 2. 本仓库的构建
@@ -60,16 +60,16 @@ Python 3.14.7 上 `--version` 冷启动更快（0.16–0.18 s vs 0.24–0.35 s�
 
 | 项 | PyInstaller | Nuitka（A/B） |
 |---|---|---|
-| 产物 | `dist/EGT.app` / `dist/EGT` 约 **83 MB** | `dist-nuitka/egt_entry.app` 约 **92 MB**（脚本按去重 inode 统计；`du` 88 MB），整个 `dist-nuitka/` 约 295 MB（其中构建目录约 203 MB） |
-| `--version` | `egt 0.7.0`，冷启动约 **0.27 s** | `egt 0.3.3`（A/B 时），冷启动约 **0.16–0.18 s** |
+| 产物 | `dist/EGT.app` / `dist/EGT` 约 **83.3 MB** | `dist-nuitka/egt_entry.app` 约 **97.4 MB**（脚本按去重 inode 统计；`du` 93 MB），整个 `dist-nuitka/` 约 340 MB（含构建目录） |
+| `--version` | `egt 0.7.0`，冷启动约 **0.27–0.41 s** | `egt 0.7.0`，冷启动约 **0.21–0.23 s** |
 | `--open crc` | 退出码 0；日志文件含 `已激活工具 crc` | 退出码 0；同一日志证据 |
 | `--demo` | 退出码 0；4 组串口日志 + 1 个 npz + 非空日志文件 | 退出码 0；同样 4 + 1 + 日志 |
 | 架构 / 签名 | arm64；ad-hoc 签名、未公证；最低 macOS 12.0 | arm64；ad-hoc 签名、未公证；最低 macOS 由构建 SDK 决定（本机 26.0） |
-| 构建耗时 | 约 30–60 s | 约 5–6 分钟（ccache 命中 282/285 个 C 文件；冷缓存更久） |
+| 构建耗时 | 约 30–60 s | 约 5–6 分钟（0.7.0 ccache 268 命中/121 未命中，共 390 个 C 文件；冷缓存更久） |
 
 Nuitka 的 `--version` 冷启动更快，但产物与 PyInstaller 同一量级、构建慢一个数量级且需要 C 工具链，
 产物的最低 macOS 被钉在构建机 SDK，bundle 名（`egt_entry.app`）与图标也未打磨；因此默认仍是
-PyInstaller。0.7.0 只重建并冒烟了 PyInstaller 产物；Nuitka 一列是 0.3.3 的 A/B 记录。
+PyInstaller。0.7.0 的 PyInstaller 与 Nuitka 产物都重建并跑完了三条冒烟。
 
 ## 4. 文件日志（Finder 启动也能回溯）
 
