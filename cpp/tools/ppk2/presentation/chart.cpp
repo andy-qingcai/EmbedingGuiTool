@@ -109,7 +109,13 @@ bool PowerChart::hasData() const
 void PowerChart::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), kBackground);
+    const bool dark = palette().color(QPalette::Window).lightness() < 128;
+    const QColor background = dark ? kBackground : QColor("#ffffff");
+    const QColor grid = dark ? kGrid : QColor("#eaeef2");
+    const QColor border = dark ? kBorder : QColor("#d0d7de");
+    const QColor label = dark ? kText : QColor("#57606a");
+    const QColor placeholder = dark ? kPlaceholder : QColor("#57606a");
+    painter.fillRect(rect(), background);
     painter.setRenderHint(QPainter::Antialiasing, false);
 
     const int plotLeft = kMarginLeft;
@@ -119,7 +125,7 @@ void PowerChart::paintEvent(QPaintEvent *)
     const QRect plot(plotLeft, plotTop, plotWidth, plotHeight);
 
     if (!m_envelope || m_envelope->size() == 0) {
-        painter.setPen(kPlaceholder);
+        painter.setPen(placeholder);
         painter.drawText(rect(), Qt::AlignCenter,
                          QStringLiteral("开始测量后显示电流曲线"));
         return;
@@ -127,7 +133,7 @@ void PowerChart::paintEvent(QPaintEvent *)
     const std::optional<qint64> first = m_envelope->firstIndex();
     const qint64 end = m_envelope->latestIndex() + 1;
     if (!first.has_value() || end <= *first) {
-        painter.setPen(kPlaceholder);
+        painter.setPen(placeholder);
         painter.drawText(rect(), Qt::AlignCenter,
                          QStringLiteral("开始测量后显示电流曲线"));
         return;
@@ -139,7 +145,7 @@ void PowerChart::paintEvent(QPaintEvent *)
     }
     const QVector<Bucket> visible = m_envelope->window(start, end);
     if (visible.isEmpty()) {
-        painter.setPen(kPlaceholder);
+        painter.setPen(placeholder);
         painter.drawText(rect(), Qt::AlignCenter,
                          QStringLiteral("开始测量后显示电流曲线"));
         return;
@@ -171,7 +177,7 @@ void PowerChart::paintEvent(QPaintEvent *)
         }
     }
     if (!any) {
-        painter.setPen(kPlaceholder);
+        painter.setPen(placeholder);
         painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("没有有效样本"));
         return;
     }
@@ -189,9 +195,9 @@ void PowerChart::paintEvent(QPaintEvent *)
     const double span = hi - lo;
 
     // -- grid ---------------------------------------------------------------
-    painter.setPen(kBorder);
+    painter.setPen(border);
     painter.drawRect(plot);
-    painter.setPen(kGrid);
+    painter.setPen(grid);
     for (int i = 1; i < 5; ++i) {
         const int x = plot.left() + plot.width() * i / 5;
         painter.drawLine(x, plot.top(), x, plot.bottom());
@@ -276,7 +282,7 @@ void PowerChart::paintEvent(QPaintEvent *)
     }
 
     // -- axes ---------------------------------------------------------------
-    painter.setPen(kText);
+    painter.setPen(label);
     painter.drawText(QRectF(0, 0, plotLeft - 6, 16), Qt::AlignRight,
                      formatCurrentUa(m_logScale ? std::pow(10.0, hi) : hi));
     painter.drawText(QRectF(0, plot.bottom() - 16, plotLeft - 6, 16), Qt::AlignRight,
