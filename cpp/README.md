@@ -103,7 +103,12 @@ cpp/
 ├── tools/plot/          domain（数值行）/ application（源 worker）/ presentation（chart/pane）
 ├── tools/heatmap/       domain（FrameSpec/解码）/ application（源 worker）/ presentation（网格/回放）
 ├── tools/crc/           domain / presentation / module
-├── tests/               tst_core / tst_serial / tst_plot / tst_heatmap / tst_crc / tst_shell / tst_app
+├── tools/ppk2/          domain（协议/转换/统计）/ application（probe 线程）/ infrastructure（QSerialPort/mock/NPZ）/ presentation
+├── tools/socket/        domain / application（每连接 worker）/ infrastructure（Qt Network）/ presentation
+├── tools/firmware/      domain（ELF/map/diff）/ application（worker）/ infrastructure（文件）/ presentation
+├── tools/hci/           domain（btsnoop/H4）/ application（worker）/ infrastructure（文件）/ presentation
+├── tools/rtt/           domain（RSP/控制块/环）/ application（rtt-worker）/ infrastructure（GDB socket）/ presentation
+├── tests/               tst_core / tst_serial / tst_plot / tst_heatmap / tst_crc / tst_shell / tst_app / tst_ppk2 / tst_socket / tst_firmware / tst_hci / tst_rtt
 └── scripts/build.sh
 ```
 
