@@ -9,6 +9,7 @@ private slots:
     void ringWrapsAndReadsInOrder();
     void ringDropsOldestWhenFull();
     void seriesWrapsAndKeepsLatest();
+    void summarizedHistoryKeepsOldRanges();
     void bucketsPreserveMinMax();
     void bucketsIgnoreOutsideRange();
 };
@@ -41,11 +42,31 @@ void TestCore::seriesWrapsAndKeepsLatest()
     const PlotPoint points[] = {{1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 5}};
     series.append(points, 5);
     QCOMPARE(series.size(), qsizetype(4));
-    QCOMPARE(series.droppedPoints(), quint64(1));
+    QCOMPARE(series.summarizedPoints(), quint64(1));
     PlotPoint latest;
     QVERIFY(series.latest(&latest));
     QCOMPARE(latest.x, 5.0);
-    QCOMPARE(series.firstX(), 2.0);
+    // The evicted point is summarized, not lost: the visible range still
+    // starts at x=1, so zooming out does not hide the oldest data.
+    QCOMPARE(series.firstX(), 1.0);
+}
+
+void TestCore::summarizedHistoryKeepsOldRanges()
+{
+    SeriesBuffer series(4);
+    const PlotPoint points[] = {{1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 5}};
+    series.append(points, 5);
+    const auto old = series.minMaxBuckets(1, 2, 2);
+    QVERIFY(old[0].has);
+    QCOMPARE(old[0].min, 1.0);
+    QCOMPARE(old[0].max, 1.0);
+    QVERIFY(old[1].has);
+    QCOMPARE(old[1].min, 2.0);
+    const auto recent = series.minMaxBuckets(4, 5, 2);
+    QVERIFY(recent[0].has);
+    QCOMPARE(recent[0].min, 4.0);
+    QVERIFY(recent[1].has);
+    QCOMPARE(recent[1].min, 5.0);
 }
 
 void TestCore::bucketsPreserveMinMax()

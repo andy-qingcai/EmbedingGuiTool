@@ -22,6 +22,7 @@ public:
     QRectF xRange() const;
     void resetView();
     void setXRange(double min, double max);
+    void setFollowLatest(bool follow);
 
 signals:
     void painted(qint64 elapsedMs, int bucketsDrawn);

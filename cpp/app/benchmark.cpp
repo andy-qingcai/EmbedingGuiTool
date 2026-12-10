@@ -28,6 +28,7 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     constexpr int kPoints = 1000000;
     constexpr int kBuckets = 1200;
+    constexpr int kRetainedPoints = 1200000;
 
     SeriesBuffer buffer(kPoints);
     std::vector<PlotPoint> points;
@@ -51,6 +52,31 @@ int main(int argc, char *argv[])
             std::fprintf(stderr, "bad bucket count\n");
             return 1;
         }
+    }
+
+    // Retention: more points than the raw ring holds. The oldest points stay
+    // visible as summarized history instead of being dropped.
+    SeriesBuffer retained(1000000);
+    std::vector<PlotPoint> retainedPoints(kRetainedPoints);
+    for (int i = 0; i < kRetainedPoints; ++i) {
+        const double x = static_cast<double>(i) / 1000.0;
+        retainedPoints[static_cast<size_t>(i)] = {x, std::sin(0.4 * x)};
+    }
+    retained.append(retainedPoints.data(), kRetainedPoints);
+    std::vector<double> retainTimes;
+    int retainedBuckets = 0;
+    for (int i = 0; i < 20; ++i) {
+        timer.restart();
+        const auto folded = retained.minMaxBuckets(0, 1200, kBuckets);
+        retainTimes.push_back(timer.nsecsElapsed() / 1.0e6);
+        retainedBuckets = 0;
+        for (const PlotBucket &bucket : folded) {
+            retainedBuckets += bucket.has ? 1 : 0;
+        }
+    }
+    if (retained.summarizedPoints() == 0 || retainedBuckets < kBuckets / 2) {
+        std::fprintf(stderr, "retention lost the old range\n");
+        return 1;
     }
 
     PlotChart chart;
@@ -84,5 +110,9 @@ int main(int argc, char *argv[])
                 kBuckets, percentile(foldTimes, 0.5), percentile(foldTimes, 0.95));
     std::printf("paint 8 x 200,000 points @1400x700: median %.2f ms, p95 %.2f ms\n",
                 percentile(paintTimes, 0.5), percentile(paintTimes, 0.95));
+    std::printf("retain 1,200,000 points -> 1,000,000 raw + %llu summarized; "
+                "fold full range into %d non-empty buckets: median %.2f ms, p95 %.2f ms\n",
+                static_cast<unsigned long long>(retained.summarizedPoints()), retainedBuckets,
+                percentile(retainTimes, 0.5), percentile(retainTimes, 0.95));
     return 0;
 }

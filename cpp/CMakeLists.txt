@@ -40,4 +40,9 @@ add_executable(tst_core tests/tst_core.cpp)
 target_link_libraries(tst_core PRIVATE egt_core Qt6::Test)
 add_test(NAME tst_core COMMAND tst_core)
 
+add_executable(tst_plot tests/tst_plot.cpp)
+target_link_libraries(tst_plot PRIVATE egt_ui Qt6::Test)
+add_test(NAME tst_plot COMMAND tst_plot)
+set_tests_properties(tst_plot PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 install(TARGETS egt_cpp RUNTIME DESTINATION .)

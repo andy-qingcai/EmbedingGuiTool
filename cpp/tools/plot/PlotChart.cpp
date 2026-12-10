@@ -65,6 +65,12 @@ void PlotChart::setXRange(double min, double max)
     }
 }
 
+void PlotChart::setFollowLatest(bool follow)
+{
+    m_follow = follow;
+    update();
+}
+
 void PlotChart::resetView()
 {
     double first = 0;
@@ -86,7 +92,7 @@ void PlotChart::resetView()
         first = 0;
         last = 10;
     }
-    m_follow = true;
+    m_follow = false;
     m_xMin = first;
     m_xMax = last;
     m_yMin = -1.5;
@@ -144,7 +150,7 @@ void PlotChart::paintEvent(QPaintEvent *)
     painter.fillRect(rect(), QColor("#0d1117"));
     painter.setRenderHint(QPainter::Antialiasing, false);
     painter.setPen(QColor("#30363d"));
-    const QRect plot(40, 12, plotWidth, std::max(1, height() - 34));
+    const QRect plot(40, 12, plotWidth, std::max(1, height() - 38));
     painter.drawRect(plot);
     painter.setPen(QColor("#21262d"));
     for (int i = 1; i < 5; ++i) {
@@ -159,7 +165,9 @@ void PlotChart::paintEvent(QPaintEvent *)
         const std::vector<PlotBucket> &folded = buckets[s];
         painter.setPen(m_colors[s % m_colors.size()]);
         QVector<QLineF> lines;
+        QVector<QPointF> centers;
         lines.reserve(static_cast<int>(folded.size()));
+        centers.reserve(static_cast<int>(folded.size()));
         for (size_t i = 0; i < folded.size(); ++i) {
             const PlotBucket &bucket = folded[i];
             if (!bucket.has) {
@@ -169,15 +177,20 @@ void PlotChart::paintEvent(QPaintEvent *)
             const double top = plot.bottom() - (bucket.max - m_yMin) / yRange * plot.height();
             const double bottom = plot.bottom() - (bucket.min - m_yMin) / yRange * plot.height();
             lines.append(QLineF(x, top, x, std::max(bottom, top + 1.0)));
+            const double mid = (bucket.min + bucket.max) / 2.0;
+            centers.append(QPointF(x, plot.bottom() - (mid - m_yMin) / yRange * plot.height()));
             ++drawn;
         }
         painter.drawLines(lines);
+        if (centers.size() >= 2) {
+            painter.drawPolyline(centers);
+        }
     }
     painter.setPen(QColor("#8b949e"));
-    painter.drawText(plot.adjusted(0, plot.height() - 16, 0, 0), Qt::AlignLeft,
-                     QStringLiteral("%1 s").arg(m_xMin, 0, 'f', 2));
-    painter.drawText(plot.adjusted(0, plot.height() - 16, 0, 0), Qt::AlignRight,
-                     QStringLiteral("%1 s").arg(m_xMax, 0, 'f', 2));
+    painter.drawText(QRectF(plot.left(), plot.bottom() + 2, plot.width(), 16),
+                     Qt::AlignLeft, QStringLiteral("%1 s").arg(m_xMin, 0, 'f', 2));
+    painter.drawText(QRectF(plot.left(), plot.bottom() + 2, plot.width(), 16),
+                     Qt::AlignRight, QStringLiteral("%1 s").arg(m_xMax, 0, 'f', 2));
     painter.drawText(QRectF(0, 0, 38, 16), Qt::AlignRight, QString::number(m_yMax, 'f', 2));
     painter.drawText(QRectF(0, plot.bottom() - 16, 38, 16), Qt::AlignRight,
                      QString::number(m_yMin, 'f', 2));

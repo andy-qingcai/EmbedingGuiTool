@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMutex>
+#include <deque>
 #include <vector>
 
 struct PlotPoint {
@@ -14,8 +15,10 @@ struct PlotBucket {
     bool has = false;
 };
 
-/// A fixed-capacity ring of points. The GUI asks for per-pixel min/max buckets
-/// under one lock; it never copies a million points just to paint a screen.
+/// A fixed raw ring plus a bounded multi-resolution history. When the raw ring
+/// wraps, the oldest points are not lost: they are folded into min/max blocks.
+/// Past the block cap adjacent blocks merge, so the full x range stays visible
+/// at coarser resolution while recent data keeps full detail.
 class SeriesBuffer {
 public:
     explicit SeriesBuffer(qsizetype capacity = 2 * 1024 * 1024);
@@ -26,19 +29,31 @@ public:
 
     qsizetype size() const;
     qsizetype capacity() const;
-    quint64 droppedPoints() const;
+    quint64 summarizedPoints() const;
     bool latest(PlotPoint *out) const;
     double firstX() const;
     double lastX() const;
 
-    /// Fold the points in [xMin, xMax] into `pixels` buckets, preserving the
-    /// min and max of every bucket (the envelope, not a sampled polyline).
+    /// Fold the raw points and summarized history in [xMin, xMax] into `pixels`
+    /// buckets, preserving the min and max of every bucket (an envelope).
     std::vector<PlotBucket> minMaxBuckets(double xMin, double xMax, int pixels) const;
 
 private:
+    struct HistoryBlock {
+        double x0 = 0;
+        double x1 = 0;
+        double min = 0;
+        double max = 0;
+        qsizetype points = 0;
+    };
+
+    void foldPoint(const PlotPoint &point);
+    void mergeHistoryLocked();
+
     mutable QMutex m_mutex;
     std::vector<PlotPoint> m_points;
     qsizetype m_head = 0;
     qsizetype m_size = 0;
-    quint64 m_dropped = 0;
+    std::deque<HistoryBlock> m_history;
+    quint64 m_summarized = 0;
 };

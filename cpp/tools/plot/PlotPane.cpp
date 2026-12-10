@@ -76,6 +76,7 @@ void PlotPane::start()
     m_clock.restart();
     m_lastTickMs = 0;
     m_samplesGenerated = 0;
+    m_chart->setFollowLatest(true);
     m_timer->start();
     m_startButton->setEnabled(false);
     m_stopButton->setEnabled(true);
