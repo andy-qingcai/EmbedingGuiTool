@@ -1,7 +1,7 @@
 # EGT — Embedded GUI Toolbench
 
 > 跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）：一个**工具无关**的工作台外壳 + N 个工具。
-> 当前版本 **0.6.0**（在 0.3.x 的串口/PPK2/绘图/热图基础上，新增**主题**、**网络调试**、**固件分析（ELF/map）**、**RTT 终端**、**HCI 日志**、**产测自动化**；绘图支持触控板手势与保存图片；工具快捷键 Ctrl+0…9；0.4.1 按 VS Code 重做工作台布局；0.5.0 串口会话/网络连接每个一列、同时可见，网络调试支持多开；0.6.0 新增 JSON 计划产测：自动收发、判定、重试、重复与报告落盘）。
+> 当前版本 **0.7.0**（在 0.3.x 的串口/PPK2/绘图/热图基础上，新增**主题**、**网络调试**、**固件分析（ELF/map）**、**RTT 终端**、**HCI 日志**、**产测自动化**；绘图支持触控板手势与保存图片；工具快捷键 Ctrl+0…9；0.4.1 按 VS Code 重做工作台布局；0.5.0 串口会话/网络连接每个一列、同时可见，网络调试支持多开；0.6.0 新增 JSON 计划产测；0.7.0 产测支持读值变量/范围断言/条件分支/循环与可视化流程编辑）。
 >
 > **先读这一行**：原型只在 macOS arm64 上验证过；**PPK2、真实串口、绘图与热图的真实数据源都没有上过真机**
 > （详见 [已验证 / 未验证](#已验证--未验证)）。
@@ -27,7 +27,7 @@
 | **绘图** | `plot` | 从一条串口会话或一个文件取数，画多条曲线：改颜色、选显示哪些、滚轮 / 触控板捏合缩放、双指滑动 / 拖动平移、双击复位、滚动窗口（最近 N 点）/ 全部；行格式支持逗号分隔数值（可带表头、可带文本前缀）、`key=value`、自定义正则、二进制定长帧；改格式立即按最近 2 MiB 原始数据重画 | 否，但有一条要注意：面板上的「打开串口…」是请**串口服务**打开端口，**同样翻转 DTR / RTS**（对话框里写着）；这是绘图工具唯一的硬件动作 |
 | **热图** | `heatmap` | 从一条串口会话或文件读**二进制定长帧**，画成方格热图（火焰 / 灰度 / 彩虹 / Viridis），逐帧回放：暂停 / 继续、单步、拖动、帧率可调；帧数据不过桥，按序号取帧 | 否，但有一条要注意：面板上的「打开串口…」经**串口服务**打开端口，**同样翻转 DTR / RTS**；自开的会话默认落盘、由热图工具在断开 / 换源 / 退出时关闭 |
 | **网络调试** | `socket` | 快速 TCP 客户端 / TCP 服务端 / UDP 收发：文本 / HEX、时间戳、自动滚动、清屏；**一个连接一个面板**，点「新建连接」可同时开多个并排收发；服务端与 UDP 绑定只允许回环地址 | 否，但会建立网络连接：客户端连接、服务端监听、UDP 绑定都只由用户点击触发；**绝不自动连接** |
-| **产测自动化** | `autotest` | 用 JSON 计划驱动串口产测：按顺序发送文本/HEX、按文本正则或 HEX 匹配回复、超时重试、失败即停或继续、整套计划重复 N 次；每一步的发送/回复/耗时/PASS-FAIL 与实时 TX/RX 流水自动写到 `sessions/autotest_<时间戳>/`（CSV + 日志 + 计划原文 + 汇总） | 否，但会经**串口服务**打开/使用端口：打开串口会翻转 DTR / RTS；自开的会话默认落盘并由本工具关闭 |
+| **产测自动化** | `autotest` | 用 JSON 计划或**树形可视化编辑器**驱动串口产测：发文本/HEX、按正则/HEX 匹配回复、超时重试、失败即停或继续、整套重复 N 次；可把回复切片/正则捕获存成**变量**、做 `min/max/equals` 范围断言、用 `{{变量}}` 回写，并按变量做**如果/否则**与**固定/条件循环**；每一步的发送/回复/耗时/PASS-FAIL + 路径与实时流水自动写到 `sessions/autotest_<时间戳>/` | 否，但会经**串口服务**打开/使用端口：打开串口会翻转 DTR / RTS；自开的会话默认落盘并由本工具关闭 |
 | **固件分析** | `firmware` | 解析 ELF32/ELF64（段、节、符号、build-id）与 GNU ld map（内存区、输出段、符号），看内存布局、段大小与符号占用 | 否，只读文件 |
 | **RTT 终端** | `rtt` | 通过 GDB Server（J-Link / pyOCD / OpenOCD）的 GDB RSP 接入 SEGGER RTT：扫描控制块、上/下行通道、按 up 通道过滤、终端收发、设置记忆 | 否，但会连接 GDB Server 并读写目标内存（扫描更新 RdOff、发送写入下行缓冲）；不直接占用探针，需用户先启动 GDB Server |
 | **HCI 日志** | `hci` | 解析 Android btsnoop：HCI 命令 / 事件 / ACL / SCO / ISO，常用 opcode/事件/LE Meta 名称、地址、过滤与详情 | 否，只读日志文件 |
@@ -202,7 +202,7 @@ src/egt/
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | 架构总览（**先读这篇**） |
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 16 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 17 篇架构决策记录 |
 | [docs/packaging.md](docs/packaging.md) | 打包：PyInstaller / Nuitka 等方案对比、构建与冒烟、分发限制 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |
@@ -225,7 +225,7 @@ src/egt/
 
 ```bash
 cd /Users/andylos/project/embeding_gui_tool
-.venv/bin/python -m pytest -q                     # 全量：4042 条，全部离线
+.venv/bin/python -m pytest -q                     # 全量：4087 条，全部离线
 .venv/bin/python -m pytest tests/architecture -q  # 可执行的分层规则、Python 3.10 语法、文档里的测试引用（148 条）
 .venv/bin/ruff check src tests scripts packaging   # 必须 0 error
 .venv/bin/python scripts/probe_device.py          # 串口自检：本机 5 PASS / 1 SKIP，退出码 0
@@ -241,12 +241,13 @@ cd /Users/andylos/project/embeding_gui_tool
 
 **已验证（2026-12-10，macOS arm64，Python 3.14.7）**
 
-* 全量 4042 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
+* 全量 4087 条测试通过（pytest 退出码 0）；ruff 0 error；两个自检脚本如上。
 * `--demo` 在**真实窗口**下启动、运行、退出（退出码 0），数据完整落盘，传感器会话的三条曲线画在编辑器区的「绘图」页签，24 × 32 的矩阵在「热图」页签里按 10 Hz 刷新并可逐帧回放；npz 用 `np.load` 回读正常。
-* **产测自动化**：真实窗口里经 `sim://echo` 打开会话、运行两步骤计划（PASS/PASS），
-  `sessions/autotest_<时间戳>/` 写出 `report.csv` / `transcript.log` / `plan.json` / `summary.txt`；
-  截图核对计划、结果行、报告路径与收发记录同屏。
-* **冻结应用**（PyInstaller 6.22.3 / Python 3.14.7 / macOS arm64，0.6.0）：`--version`、`--open crc`（入口点插件）、
+* **产测自动化**：真实窗口里经 `sim://echo` 打开会话，运行带变量/如果/循环的流程（读值保存、
+  条件分支、循环回写）全部 PASS；`sessions/autotest_<时间戳>/` 写出 `report.csv` /
+  `transcript.log` / `plan.json` / `summary.txt`；截图核对计划、结果路径、报告路径与收发记录同屏，
+  以及树形可视化编辑器（动作/如果/循环嵌套 + 字段表单）。
+* **冻结应用**（PyInstaller 6.22.3 / Python 3.14.7 / macOS arm64，0.7.0）：`--version`、`--open crc`（入口点插件）、
   `--demo`（四个工具 + 落盘 + 日志文件）三条冒烟全部通过，`EGT.app` 约 83 MB；Nuitka 4.4.2 A/B
   同样三条通过，产物约 92 MB、`--version` 冷启动约 0.16–0.18 s（但构建慢、最低 macOS 26.0），未切换。
   未签名/未公证、仅 arm64（见 [docs/packaging.md](docs/packaging.md)）。

@@ -44,7 +44,18 @@ class ReportWriter:
         )
         self._csv = csv.writer(self._csv_file)
         self._csv.writerow(
-            ["轮次", "步骤序号", "步骤", "结果", "尝试", "耗时ms", "发送", "回复", "错误"]
+            [
+                "轮次",
+                "步骤序号",
+                "步骤",
+                "结果",
+                "尝试",
+                "耗时ms",
+                "发送",
+                "回复",
+                "错误",
+                "路径",
+            ]
         )
         self._csv_file.flush()
         self._transcript = (self._dir / "transcript.log").open("w", encoding="utf-8")
@@ -74,6 +85,7 @@ class ReportWriter:
                 self._payload(result.sent),
                 self._payload(result.received),
                 result.error or "",
+                result.path,
             ]
         )
         self._csv_file.flush()

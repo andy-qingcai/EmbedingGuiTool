@@ -20,3 +20,4 @@
 | [0014](0014-vscode-shell-activity-bar-editor-tabs.md) | VS Code 式工作台：活动栏、侧栏、编辑器页签、底部面板 | 固定层级替代可拖拽 dock |
 | [0015](0015-editor-columns-and-multi-connection-socket.md) | 每个 `SPLIT` 面板一列；网络调试每个连接一个独立服务 | 串口/网络连接真正同时可见 |
 | [0016](0016-autotest-json-plans-worker-reports.md) | 产测自动化：JSON 计划、一条 worker、报告自动落盘 | 指令用数据扩展，结论自动留证据 |
+| [0017](0017-autotest-variables-control-flow-visual-editor.md) | 产测变量、条件/循环与可视化编辑器 | 读-判-写可表达，流程可点出来 |

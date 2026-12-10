@@ -36,8 +36,18 @@ from egt.tools.autotest.application.ports import (
     SerialEventListener,
 )
 from egt.tools.autotest.domain.matching import ResponseBuffer
-from egt.tools.autotest.domain.plan import StepSpec, TestPlan
+from egt.tools.autotest.domain.plan import IfStep, RepeatStep, Step, StepSpec, TestPlan
 from egt.tools.autotest.domain.report import RunSummary, StepResult, Verdict
+from egt.tools.autotest.domain.variables import (
+    SavedValue,
+    ValueFormatError,
+    check_assertions,
+    condition_holds,
+    extract_value,
+    parse_hex_template,
+    substitute_hex,
+    substitute_text,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -78,6 +88,19 @@ class _Shutdown:
 @dataclass(frozen=True, slots=True)
 class _Serial:
     event: SerialEvent
+
+
+@dataclass(slots=True)
+class _RunContext:
+    plan: TestPlan
+    iteration: int
+    source_id: str
+    report: ReportPort
+    variables: dict[str, SavedValue]
+    stop_on_fail: bool
+    passed: int = 0
+    failed: int = 0
+    executed: int = 0
 
 
 class _StopRun(Exception):
@@ -210,16 +233,25 @@ class AutotestRuntime(SerialEventListener):
             self._dropped_results = 0
             self._dropped_events = 0
         started_ns = self._clock.now_ns()
-        passed = failed = skipped = 0
+        total_actions = _count_actions(plan.steps)
         stopped = False
+        stopped_early = False
         error: str | None = None
+        context = _RunContext(
+            plan=plan,
+            iteration=1,
+            source_id=source_id,
+            report=report,
+            variables={},
+            stop_on_fail=start.stop_on_fail,
+        )
         self._set_snapshot(
             state=RunState.RUNNING,
             plan_name=plan.name,
             iteration=1,
             total_iterations=start.repeat,
             step_index=0,
-            total_steps=len(plan.steps),
+            total_steps=total_actions,
             current_step="",
             passed=0,
             failed=0,
@@ -233,45 +265,27 @@ class AutotestRuntime(SerialEventListener):
         )
         try:
             for iteration in range(1, start.repeat + 1):
+                context.iteration = iteration
                 self._set_snapshot(iteration=iteration)
-                for index, step in enumerate(plan.steps):
-                    self._set_snapshot(step_index=index, current_step=step.name)
-                    result = self._execute(plan, step, iteration, index, source_id, report)
-                    self._record(result)
-                    report.append(result)
-                    if result.verdict is Verdict.PASS:
-                        passed += 1
-                    else:
-                        failed += 1
-                        if start.stop_on_fail and not step.continue_on_fail:
-                            skipped = self._remaining(plan, start.repeat, iteration, index)
-                            self._set_snapshot(passed=passed, failed=failed, skipped=skipped)
-                            raise _FailStop
-                    self._set_snapshot(passed=passed, failed=failed, skipped=skipped)
+                self._execute_block(plan.steps, context, "")
         except _FailStop:
-            pass
+            stopped_early = True
         except _StopRun:
             stopped = True
-            skipped = max(
-                skipped,
-                self._remaining(
-                    plan,
-                    start.repeat,
-                    self.snapshot().iteration,
-                    self.snapshot().step_index,
-                )
-                + 1,
-            )
+            stopped_early = True
         except Exception as exc:  # noqa: BLE001 - one bad step must not kill the worker
             _LOG.exception("autotest: run failed")
             error = str(exc)
+            stopped_early = True
+        planned = total_actions * start.repeat
+        skipped = max(0, planned - context.executed) if stopped_early else 0
         finished_ns = self._clock.now_ns()
         summary = RunSummary(
             plan_name=plan.name,
             started_ns=started_ns,
             finished_ns=finished_ns,
-            passed=passed,
-            failed=failed,
+            passed=context.passed,
+            failed=context.failed,
             skipped=skipped,
             report_dir=report.directory,
         )
@@ -286,25 +300,88 @@ class AutotestRuntime(SerialEventListener):
         self._set_snapshot(
             state=state,
             error=error,
-            passed=passed,
-            failed=failed,
+            passed=context.passed,
+            failed=context.failed,
             skipped=skipped,
             finished_ns=finished_ns,
             current_step="",
         )
 
-    def _remaining(self, plan: TestPlan, repeat: int, iteration: int, index: int) -> int:
-        return (repeat - iteration) * len(plan.steps) + (len(plan.steps) - index - 1)
+    def _execute_block(self, steps: tuple[Step, ...], context: _RunContext, prefix: str) -> None:
+        """Run nested steps in order; blocks recurse, actions produce results."""
+        for index, step in enumerate(steps):
+            path = f"{prefix}{index + 1}"
+            if isinstance(step, StepSpec):
+                self._set_snapshot(step_index=context.executed, current_step=step.name)
+                result = self._execute_action(step, context, path)
+                self._record(result)
+                context.report.append(result)
+                context.executed += 1
+                if result.verdict is Verdict.PASS:
+                    context.passed += 1
+                else:
+                    context.failed += 1
+                self._set_snapshot(
+                    passed=context.passed,
+                    failed=context.failed,
+                    step_index=context.executed,
+                )
+                if (
+                    result.verdict is Verdict.FAIL
+                    and context.stop_on_fail
+                    and not step.continue_on_fail
+                ):
+                    raise _FailStop
+            elif isinstance(step, IfStep):
+                self._set_snapshot(current_step=step.name)
+                condition = condition_holds(step.condition, context.variables)
+                branch = step.then_steps if condition else step.else_steps
+                label = "then" if branch is step.then_steps else "else"
+                self._execute_block(branch, context, f"{path}.{label}.")
+            else:
+                assert isinstance(step, RepeatStep)
+                self._set_snapshot(current_step=step.name)
+                if step.times is not None:
+                    iteration_range = range(1, step.times + 1)
+                else:
+                    assert step.while_condition is not None
+                    iteration_range = range(1, step.max_iterations + 1)
+                for loop_no in iteration_range:
+                    if step.while_condition is not None and not condition_holds(
+                        step.while_condition, context.variables
+                    ):
+                        break
+                    self._execute_block(step.steps, context, f"{path}.{loop_no}.")
+                    if step.interval_s > 0:
+                        self._delay(step.interval_s, context.source_id, context.report)
+                else:
+                    if step.while_condition is not None and condition_holds(
+                        step.while_condition, context.variables
+                    ):
+                        raise RuntimeError(
+                            f"循环「{step.name}」超过 max_iterations={step.max_iterations}"
+                        )
 
-    def _execute(
-        self,
-        plan: TestPlan,
-        step: StepSpec,
-        iteration: int,
-        index: int,
-        source_id: str,
-        report: ReportPort,
+    def _execute_action(
+        self, step: StepSpec, context: _RunContext, path: str
     ) -> StepResult:
+        try:
+            payload = self._resolve_send(step, context)
+        except Exception as exc:  # noqa: BLE001 - a bad template fails this step
+            message = f"步骤「{step.name}」发送内容无法解析：{exc}"
+            self._transcript(SerialDirection.SYS, message.encode("utf-8"), context.report)
+            return StepResult(
+                context.iteration,
+                0,
+                step.name,
+                Verdict.FAIL,
+                1,
+                0,
+                b"",
+                b"",
+                message,
+                path,
+            )
         attempts = 0
         last_received = b""
         last_error: str | None = None
@@ -312,67 +389,137 @@ class AutotestRuntime(SerialEventListener):
         for attempt in range(1, step.retries + 2):
             attempts = attempt
             if attempt == 1 and step.delay_s > 0:
-                self._delay(step.delay_s, source_id, report)
-            buffer = ResponseBuffer(step, plan.encoding)
-            if step.send is not None:
+                self._delay(step.delay_s, context.source_id, context.report)
+            buffer = ResponseBuffer(step, context.plan.encoding)
+            if payload:
                 try:
-                    self._port.send(source_id, step.send)
+                    self._port.send(context.source_id, payload)
                 except Exception as exc:  # noqa: BLE001 - a dead session fails this step
                     last_error = messages.send_failed(step.name, str(exc))
-                    self._transcript(SerialDirection.SYS, last_error.encode("utf-8"), report)
+                    self._transcript(
+                        SerialDirection.SYS, last_error.encode("utf-8"), context.report
+                    )
                     return StepResult(
-                        iteration,
-                        index,
+                        context.iteration,
+                        0,
                         step.name,
                         Verdict.FAIL,
                         attempts,
                         self._elapsed_ms(started_all),
-                        step.send,
+                        payload,
                         b"",
                         last_error,
+                        path,
                     )
-                self._transcript(SerialDirection.TX, step.send, report)
+                self._transcript(SerialDirection.TX, payload, context.report)
             if not step.has_expectation:
                 return StepResult(
-                    iteration,
-                    index,
+                    context.iteration,
+                    0,
                     step.name,
                     Verdict.PASS,
                     attempts,
                     self._elapsed_ms(started_all),
-                    step.send or b"",
+                    payload,
                     b"",
+                    None,
+                    path,
                 )
-            matched = self._wait_for_match(step, plan.encoding, source_id, buffer, report)
+            required = 0
+            if step.save is not None and step.save.hex_offset is not None:
+                required = step.save.hex_offset + (step.save.hex_length or 0)
+            matched = self._wait_for_match(
+                step,
+                context.plan.encoding,
+                context.source_id,
+                buffer,
+                context.report,
+                required_bytes=required,
+            )
             last_received = buffer.data
             if matched:
+                try:
+                    self._save_and_check(step, last_received, context)
+                except ValueFormatError as exc:
+                    last_error = f"步骤「{step.name}」保存/断言失败：{exc}"
+                    self._transcript(
+                        SerialDirection.SYS, last_error.encode("utf-8"), context.report
+                    )
+                    if attempt <= step.retries:
+                        continue
+                    return StepResult(
+                        context.iteration,
+                        0,
+                        step.name,
+                        Verdict.FAIL,
+                        attempts,
+                        self._elapsed_ms(started_all),
+                        payload,
+                        last_received,
+                        last_error,
+                        path,
+                    )
                 return StepResult(
-                    iteration,
-                    index,
+                    context.iteration,
+                    0,
                     step.name,
                     Verdict.PASS,
                     attempts,
                     self._elapsed_ms(started_all),
-                    step.send or b"",
+                    payload,
                     last_received,
+                    None,
+                    path,
                 )
             last_error = (
                 messages.response_too_large(step.name)
                 if buffer.overflowed
                 else f"步骤「{step.name}」等待回复超时（{int(step.timeout_s * 1000)} ms）"
             )
-            self._transcript(SerialDirection.SYS, last_error.encode("utf-8"), report)
+            self._transcript(SerialDirection.SYS, last_error.encode("utf-8"), context.report)
         return StepResult(
-            iteration,
-            index,
+            context.iteration,
+            0,
             step.name,
             Verdict.FAIL,
             attempts,
             self._elapsed_ms(started_all),
-            step.send or b"",
+            payload,
             last_received,
             last_error,
+            path,
         )
+
+    def _resolve_send(self, step: StepSpec, context: _RunContext) -> bytes:
+        if step.send is not None:
+            return step.send
+        if step.send_text is not None:
+            text = substitute_text(step.send_text, context.variables)
+            try:
+                return text.encode(context.plan.encoding)
+            except UnicodeEncodeError as exc:
+                raise ValueFormatError(
+                    f"发送文本无法用 {context.plan.encoding} 编码：{exc}"
+                ) from exc
+        if step.send_hex is not None:
+            return parse_hex_template(substitute_hex(step.send_hex, context.variables))
+        return b""
+
+    def _save_and_check(
+        self, step: StepSpec, received: bytes, context: _RunContext
+    ) -> None:
+        if step.save is None:
+            return
+        value = extract_value(step.save, received, context.plan.encoding)
+        if step.assertions is not None:
+            check_assertions(
+                step.save,
+                value,
+                step.assertions.minimum,
+                step.assertions.maximum,
+                step.assertions.equals,
+            )
+        context.variables[step.save.name] = value
 
     def _wait_for_match(
         self,
@@ -381,16 +528,19 @@ class AutotestRuntime(SerialEventListener):
         source_id: str,
         buffer: ResponseBuffer,
         report: ReportPort,
+        *,
+        required_bytes: int = 0,
     ) -> bool:
         deadline = self._clock.monotonic_ns() + int(step.timeout_s * 1_000_000_000)
         while True:
             remaining_s = (deadline - self._clock.monotonic_ns()) / 1_000_000_000
             if remaining_s <= 0:
-                return buffer.matches()
+                return buffer.matches() and len(buffer.data) >= required_bytes
             item = self._next_item(min(_POLL_S, remaining_s))
             if isinstance(item, _Serial):
                 if self._consume(item.event, source_id, buffer, report, encoding):
-                    return True
+                    if len(buffer.data) >= required_bytes:
+                        return True
             elif isinstance(item, _Stop):
                 raise _StopRun
             elif isinstance(item, _Shutdown):
@@ -495,3 +645,15 @@ class AutotestRuntime(SerialEventListener):
     def _listeners_snapshot(self) -> tuple[AutotestListener, ...]:
         with self._lock:
             return tuple(self._listeners)
+
+
+def _count_actions(steps: tuple[Step, ...]) -> int:
+    total = 0
+    for step in steps:
+        if isinstance(step, StepSpec):
+            total += 1
+        elif isinstance(step, IfStep):
+            total += _count_actions(step.then_steps) + _count_actions(step.else_steps)
+        else:
+            total += _count_actions(step.steps)
+    return total

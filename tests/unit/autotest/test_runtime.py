@@ -251,3 +251,205 @@ def test_a_new_run_starts_with_a_clean_result_list(runtime) -> None:
     rt.start(plan, text, repeat=1, stop_on_fail=True)
     _wait(rt, RunState.FINISHED)
     assert len(rt.results()) == 1
+
+
+def _run_plan(rt: AutotestRuntime, text: str, repeat: int = 1) -> None:
+    rt.start(parse_plan(text), text, repeat=repeat, stop_on_fail=True)
+    _wait(rt, RunState.FINISHED)
+
+
+def test_a_read_value_can_be_written_in_the_next_command(runtime) -> None:
+    rt, port, _reports = runtime
+
+    def on_send(payload: bytes) -> None:
+        if payload == b"\x01\x03":
+            port.emit(b"\x01\x03\x00\x64")
+
+    port.on_send = on_send
+    text = json.dumps(
+        {
+            "steps": [
+                {
+                    "name": "读",
+                    "send_hex": "01 03",
+                    "expect_hex": "01 03",
+                    "save": "v",
+                    "save_hex": "2:2",
+                    "save_int": "u16be",
+                    "min": 100,
+                    "max": 100,
+                },
+                {"name": "写", "send_hex": "01 06 {{v}}"},
+            ]
+        }
+    )
+    _run_plan(rt, text)
+    assert port.sent == [b"\x01\x03", b"\x01\x06\x00\x64"]
+    assert [result.verdict.value for result in rt.results()] == ["PASS", "PASS"]
+
+
+def test_an_out_of_range_value_fails_and_retries(runtime) -> None:
+    rt, port, _reports = runtime
+    replies = [b"\x01\x03\x00\x32", b"\x01\x03\x00\x64"]
+    calls = []
+
+    def on_send(_payload: bytes) -> None:
+        port.emit(replies[min(len(calls), 1)])
+        calls.append(1)
+
+    port.on_send = on_send
+    text = json.dumps(
+        {
+            "steps": [
+                {
+                    "name": "读",
+                    "send_hex": "01 03",
+                    "expect_hex": "01 03",
+                    "retries": 1,
+                    "save": "v",
+                    "save_hex": "2:2",
+                    "save_int": "u16be",
+                    "min": 100,
+                }
+            ]
+        }
+    )
+    _run_plan(rt, text)
+    result = rt.results()[0]
+    assert result.verdict.value == "PASS" and result.attempts == 2
+    assert len(port.sent) == 2
+
+
+def test_an_if_runs_only_the_matching_branch(runtime) -> None:
+    rt, port, _reports = runtime
+
+    def on_send(payload: bytes) -> None:
+        if payload == b"READ":
+            port.emit(b"1")
+
+    port.on_send = on_send
+    text = json.dumps(
+        {
+            "steps": [
+                {
+                    "name": "读",
+                    "send": "READ",
+                    "expect": r"\d+",
+                    "save": "x",
+                    "save_regex": r"(\d+)",
+                    "save_int": "u8",
+                },
+                {
+                    "type": "if",
+                    "name": "分支",
+                    "condition": {"var": "x", "op": "==", "value": 1},
+                    "then": [{"name": "是", "send": "A"}],
+                    "else": [{"name": "否", "send": "B"}],
+                },
+            ]
+        }
+    )
+    _run_plan(rt, text)
+    assert port.sent == [b"READ", b"A"]
+    assert rt.results()[-1].path == "2.then.1"
+
+
+def test_a_fixed_repeat_runs_its_body_n_times(runtime) -> None:
+    rt, port, _reports = runtime
+    text = json.dumps(
+        {
+            "steps": [
+                {
+                    "type": "repeat",
+                    "name": "三次",
+                    "times": 3,
+                    "steps": [{"name": "发", "send": "X"}],
+                }
+            ]
+        }
+    )
+    _run_plan(rt, text)
+    assert port.sent == [b"X", b"X", b"X"]
+    assert [result.path for result in rt.results()] == [
+        "1.1.1",
+        "1.2.1",
+        "1.3.1",
+    ]
+
+
+def test_a_while_loop_stops_when_its_condition_turns_false(runtime) -> None:
+    rt, port, _reports = runtime
+    replies = [b"3", b"2", b"1", b"0"]
+    calls = []
+
+    def on_send(payload: bytes) -> None:
+        if payload == b"READ":
+            port.emit(replies[min(len(calls), len(replies) - 1)])
+            calls.append(1)
+
+    port.on_send = on_send
+    text = json.dumps(
+        {
+            "steps": [
+                {
+                    "name": "初值",
+                    "send": "READ",
+                    "expect": r"\d+",
+                    "save": "n",
+                    "save_regex": r"(\d+)",
+                    "save_int": "u8",
+                },
+                {
+                    "type": "repeat",
+                    "name": "倒数",
+                    "while": {"var": "n", "op": ">", "value": 0},
+                    "max_iterations": 10,
+                    "steps": [
+                        {
+                            "name": "读下一个",
+                            "send": "READ",
+                            "expect": r"\d+",
+                            "save": "n",
+                            "save_regex": r"(\d+)",
+                            "save_int": "u8",
+                        }
+                    ],
+                },
+            ]
+        }
+    )
+    _run_plan(rt, text)
+    # Initial read + three loop reads (3 -> 2 -> 1 -> 0); the fourth check stops.
+    assert len(port.sent) == 4
+    assert rt.snapshot().failed == 0
+
+
+def test_a_save_waits_for_the_value_bytes_after_the_header(runtime) -> None:
+    rt, port, _reports = runtime
+    import threading
+
+    def on_send(_payload: bytes) -> None:
+        port.emit(b"\x01\x03")
+        threading.Thread(
+            target=lambda: (time.sleep(0.05), port.emit(b"\x00\x64")), daemon=True
+        ).start()
+
+    port.on_send = on_send
+    text = json.dumps(
+        {
+            "steps": [
+                {
+                    "name": "读",
+                    "send_hex": "01 03",
+                    "expect_hex": "01 03",
+                    "timeout_ms": 1000,
+                    "save": "v",
+                    "save_hex": "2:2",
+                    "save_int": "u16be",
+                    "equals": 100,
+                }
+            ]
+        }
+    )
+    _run_plan(rt, text)
+    assert rt.results()[0].verdict.value == "PASS"

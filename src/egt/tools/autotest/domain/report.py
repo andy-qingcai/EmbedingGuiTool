@@ -25,6 +25,7 @@ class StepResult:
     sent: bytes
     received: bytes
     error: str | None = None
+    path: str = ""
 
 
 @dataclass(frozen=True, slots=True)

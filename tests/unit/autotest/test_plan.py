@@ -119,3 +119,106 @@ class TestMatching:
         buffer.feed(b"x" * (matching.MAX_RESPONSE_BYTES + 10))
         assert buffer.overflowed is True
         assert len(buffer.data) == matching.MAX_RESPONSE_BYTES
+
+
+class TestVariablesAndBlocks:
+    def test_save_and_numeric_assertions_parse(self) -> None:
+        plan = parse_plan(
+            json.dumps(
+                {
+                    "steps": [
+                        {
+                            "send_hex": "01 03",
+                            "expect_hex": "01 03",
+                            "save": "v",
+                            "save_hex": "2:2",
+                            "save_int": "u16be",
+                            "min": 10,
+                            "max": 20,
+                        }
+                    ]
+                }
+            )
+        )
+        step = plan.steps[0]
+        assert step.save is not None and step.save.name == "v"
+        assert (step.save.hex_offset, step.save.hex_length) == (2, 2)
+        assert step.assertions is not None
+        assert (step.assertions.minimum, step.assertions.maximum) == (10.0, 20.0)
+
+    def test_regex_capture_and_placeholders_parse(self) -> None:
+        plan = parse_plan(
+            json.dumps(
+                {
+                    "steps": [
+                        {
+                            "send": "VER?",
+                            "expect": "VER=(\\d+)",
+                            "save": "ver",
+                            "save_regex": "VER=(\\d+)",
+                        },
+                        {"send": "SET {{ver}}"},
+                        {"send_hex": "01 06 {{ver}}"},
+                    ]
+                }
+            )
+        )
+        assert plan.steps[0].save is not None
+        assert plan.steps[1].send is None and plan.steps[1].send_text == "SET {{ver}}"
+        assert plan.steps[2].send_hex == "01 06 {{ver}}"
+
+    def test_if_and_repeat_parse(self) -> None:
+        plan = parse_plan(
+            json.dumps(
+                {
+                    "steps": [
+                        {
+                            "send": "READ",
+                            "expect": "(.*)",
+                            "save": "x",
+                            "save_regex": "(.*)",
+                        },
+                        {
+                            "type": "if",
+                            "name": "条件",
+                            "condition": {"var": "x", "op": "==", "value": 1},
+                            "then": [{"send": "A"}],
+                            "else": [{"send": "B"}],
+                        },
+                        {"type": "repeat", "times": 3, "steps": [{"send": "C"}]},
+                    ]
+                }
+            )
+        )
+        from egt.tools.autotest.domain.plan import IfStep, RepeatStep
+
+        assert isinstance(plan.steps[1], IfStep) and plan.steps[1].condition.var == "x"
+        assert isinstance(plan.steps[2], RepeatStep) and plan.steps[2].times == 3
+
+    @pytest.mark.parametrize(
+        ("text", "fragment"),
+        [
+            ('{"steps": [{"send": "a", "save": "v", "save_hex": "1:2"}]}', "需要 expect"),
+            ('{"steps": [{"send": "a", "expect": "a", "save": "v", "save_regex": "a"}]}', "捕获组"),
+            ('{"steps": [{"send": "{{missing}}"}]}', "未定义"),
+            (
+                '{"steps": [{"type": "if", "condition": {"var": "x", "op": "==", "value": 1},'
+                ' "then": [{"send": "a"}]}]}',
+                "未定义",
+            ),
+            (
+                '{"steps": [{"type": "repeat", "times": 2, "while": {"var": "x", "op": "exists"},'
+                ' "steps": [{"send": "a"}]}]}',
+                "只能给",
+            ),
+            (
+                '{"steps": [{"type": "if", "condition": {"var": "x", "op": ">", "value": "a"},'
+                ' "then": [{"send": "a"}]}]}',
+                "必须是数字",
+            ),
+            ('{"steps": [{"type": "repeat", "times": 2, "steps": []}]}', "不能为空"),
+        ],
+    )
+    def test_new_schema_errors(self, text: str, fragment: str) -> None:
+        with pytest.raises(PlanError, match=fragment):
+            parse_plan(text)

@@ -44,6 +44,7 @@ from egt.tools.autotest.application.dtos import (
     Verdict,
 )
 from egt.tools.autotest.application.facade import AutotestApi
+from egt.tools.autotest.presentation.flow_editor import FlowEditorDialog
 from egt.tools.autotest.presentation.open_dialog import OpenSerialDialog
 
 SETTING_PLAN = "autotest.plan"
@@ -125,12 +126,15 @@ class AutotestPane(QWidget):
         self.load_button.clicked.connect(self._on_load_plan)
         self.save_button = QPushButton("保存…")
         self.save_button.clicked.connect(self._on_save_plan)
+        self.visual_button = QPushButton("可视化编辑…")
+        self.visual_button.clicked.connect(self._on_visual_edit)
         self.plan_status = QLabel("")
 
         plan_row = QHBoxLayout()
         plan_row.addWidget(QLabel("产测计划（JSON）"))
         plan_row.addWidget(self.plan_status, 1)
         plan_row.addWidget(self.validate_button)
+        plan_row.addWidget(self.visual_button)
         plan_row.addWidget(self.load_button)
         plan_row.addWidget(self.save_button)
 
@@ -324,6 +328,16 @@ class AutotestPane(QWidget):
             self.plan_status.setText("计划无效")
             self._show_error(f"计划无效：{exc}")
 
+    def _on_visual_edit(self) -> None:
+        try:
+            dialog = FlowEditorDialog(self.plan_edit.toPlainText(), self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.plan_edit.setPlainText(dialog.plan_text)
+                self.plan_status.setText("已从可视化编辑器更新")
+                self._show_error("")
+        except Exception as exc:  # noqa: BLE001 - a slot must not let it escape
+            self._show_error(f"可视化编辑失败：{exc}")
+
     def _on_load_plan(self) -> None:
         try:
             path = self._file_picker()
@@ -421,7 +435,7 @@ class AutotestPane(QWidget):
         self.result_table.insertRow(row)
         values = (
             str(result.iteration),
-            f"{result.index + 1}. {result.name}",
+            f"{result.path or result.index + 1}. {result.name}",
             result.verdict.value,
             f"{result.elapsed_ms} ms",
             _preview(result.sent),
@@ -476,6 +490,7 @@ class AutotestPane(QWidget):
         self.load_button.setEnabled(not active)
         self.save_button.setEnabled(not active)
         self.validate_button.setEnabled(not active)
+        self.visual_button.setEnabled(not active)
         self.session_combo.setEnabled(not active)
         self.open_button.setEnabled(not active)
         self.detach_button.setEnabled(not active and self.session_combo.count() > 0)

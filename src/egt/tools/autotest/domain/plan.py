@@ -1,26 +1,21 @@
-"""The test plan: a JSON list of serial steps, validated before anything runs.
+"""The test plan: a validated, data-driven sequence of serial steps.
 
-A plan is deliberately data, not code: adding a command means adding one JSON
+The plan is deliberately data, not code: adding a command is adding one JSON
 object, so a production engineer can extend a test without touching Python.
 The schema is strict (unknown keys are rejected) because a typo in a field name
 would otherwise silently turn a check into a fire-and-forget send.
 
-Example::
+Supported steps
+---------------
+* an **action** (the default): send text/hex, wait for a regex/byte reply,
+  optionally save part of the reply into a variable and assert its numeric range;
+* an **if** block: run ``then`` or ``else`` steps based on a variable condition;
+* a **repeat** block: run nested steps a fixed number of times, or while a
+  variable condition holds (bounded by ``max_iterations``).
 
-    {
-      "name": "板卡产测",
-      "encoding": "utf-8",
-      "steps": [
-        {"name": "握手", "send": "AT\\r\\n", "expect": "OK", "timeout_ms": 1000},
-        {"name": "读版本", "send_hex": "01 03 00 00 00 01 84 0A",
-         "expect_hex": "01 03 02", "timeout_ms": 800, "retries": 1},
-        {"name": "等待稳定", "delay_ms": 300}
-      ]
-    }
-
-A step without ``send``/``send_hex`` is a pure delay. A step with a send but
-no expectation passes as soon as the bytes are accepted (use ``delay_ms`` on
-the next step to leave the device time to answer).
+Variables are written by ``save`` (with ``save_regex`` or ``save_hex``) and
+referenced in later sends/conditions as ``{{name}}``. A ``save_int`` format
+turns the saved bytes/text into a number for ``min`` / ``max`` / ``equals``.
 """
 
 from __future__ import annotations
@@ -35,16 +30,28 @@ from egt.shared.codecs import HexFormatError, parse_hex
 from egt.tools.autotest.domain.errors import PlanError
 
 MAX_STEPS = 1000
+MAX_DEPTH = 5
 MAX_NAME_CHARS = 120
 MAX_STEP_NAME_CHARS = 80
 MAX_PAYLOAD_BYTES = 4096
 MAX_TIMEOUT_MS = 600_000
 MAX_DELAY_MS = 600_000
 MAX_RETRIES = 10
+MAX_REPEAT = 10_000
+
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+_SAVE_HEX = re.compile(r"^\s*(\d+)\s*:\s*(\d+)\s*$")
+
+SAVE_INT_FORMATS = frozenset(
+    {"u8", "u16be", "u16le", "u32be", "u32le", "s16be", "s16le", "s32be", "s32le"}
+)
+CONDITION_OPS = frozenset({"==", "!=", ">", "<", ">=", "<=", "exists", "not_exists"})
 
 _TOP_KEYS = frozenset({"name", "encoding", "steps"})
-_STEP_KEYS = frozenset(
+_ACTION_KEYS = frozenset(
     {
+        "type",
         "name",
         "send",
         "send_hex",
@@ -54,13 +61,58 @@ _STEP_KEYS = frozenset(
         "delay_ms",
         "retries",
         "continue_on_fail",
+        "save",
+        "save_regex",
+        "save_hex",
+        "save_int",
+        "min",
+        "max",
+        "equals",
     }
 )
+_IF_KEYS = frozenset({"type", "name", "condition", "then", "else"})
+_REPEAT_KEYS = frozenset(
+    {"type", "name", "times", "while", "max_iterations", "interval_ms", "steps"}
+)
+_CONDITION_KEYS = frozenset({"var", "op", "value"})
+
+
+@dataclass(frozen=True, slots=True)
+class SaveSpec:
+    """Where a variable comes from and how it is interpreted."""
+
+    name: str
+    regex: re.Pattern[str] | None = None
+    hex_offset: int | None = None
+    hex_length: int | None = None
+    integer_format: str | None = None
+
+    @property
+    def uses_regex(self) -> bool:
+        return self.regex is not None
+
+
+@dataclass(frozen=True, slots=True)
+class AssertionSpec:
+    """Numeric checks applied to the value a step just saved."""
+
+    minimum: float | None = None
+    maximum: float | None = None
+    equals: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Condition:
+    """A variable test used by an if block or a while loop."""
+
+    var: str
+    op: str
+    value: object = None
 
 
 @dataclass(frozen=True, slots=True)
 class StepSpec:
-    """One validated step. Times are seconds; the JSON uses milliseconds."""
+    """One action step. Times are seconds; the JSON uses milliseconds."""
 
     name: str
     send: bytes | None
@@ -70,10 +122,35 @@ class StepSpec:
     delay_s: float
     retries: int
     continue_on_fail: bool
+    send_text: str | None = None
+    send_hex: str | None = None
+    save: SaveSpec | None = None
+    assertions: AssertionSpec | None = None
 
     @property
     def has_expectation(self) -> bool:
         return self.expect_text is not None or self.expect_hex is not None
+
+
+@dataclass(frozen=True, slots=True)
+class IfStep:
+    name: str
+    condition: Condition
+    then_steps: tuple[Step, ...]
+    else_steps: tuple[Step, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RepeatStep:
+    name: str
+    times: int | None
+    while_condition: Condition | None
+    max_iterations: int
+    interval_s: float
+    steps: tuple[Step, ...]
+
+
+Step = StepSpec | IfStep | RepeatStep
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +159,7 @@ class TestPlan:
 
     name: str
     encoding: str
-    steps: tuple[StepSpec, ...]
+    steps: tuple[Step, ...]
 
 
 def _require_text(value: object, *, field: str, limit: int, allow_empty: bool = False) -> str:
@@ -108,6 +185,23 @@ def _require_bool(value: object, *, field: str) -> bool:
     if not isinstance(value, bool):
         raise PlanError(f"{field} 必须是 true 或 false")
     return value
+
+
+def _require_number(value: object, *, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise PlanError(f"{field} 必须是数字")
+    return float(value)
+
+
+def _identifier(value: object, *, field: str) -> str:
+    text = _require_text(value, field=field, limit=MAX_STEP_NAME_CHARS)
+    if not _IDENTIFIER.fullmatch(text):
+        raise PlanError(f"{field} 必须是字母/下划线开头的标识符：{text!r}")
+    return text
+
+
+def _placeholders(text: str) -> set[str]:
+    return {match.group(1) for match in _PLACEHOLDER.finditer(text)}
 
 
 def _bytes_from_step(
@@ -138,19 +232,131 @@ def _bytes_from_step(
     return payload
 
 
-def _parse_step(raw: object, index: int, encoding: str) -> StepSpec:
-    if not isinstance(raw, dict):
-        raise PlanError(f"第 {index + 1} 个步骤必须是 JSON 对象")
-    unknown = set(raw) - _STEP_KEYS
-    if unknown:
-        raise PlanError(
-            f"第 {index + 1} 个步骤有未知字段：{', '.join(sorted(unknown))}"
+def _parse_send(
+    step: dict[str, Any], encoding: str
+) -> tuple[bytes | None, str | None, str | None]:
+    """Return ``(resolved_bytes, text_template, hex_template)``."""
+    text_value = step.get("send")
+    hex_value = step.get("send_hex")
+    if text_value is not None and hex_value is not None:
+        raise PlanError(f"步骤「{step.get('name', '')}」不能同时有 send 和 send_hex")
+    if text_value is not None:
+        text = _require_text(text_value, field="发送文本", limit=MAX_PAYLOAD_BYTES)
+        if _placeholders(text):
+            return None, text, None
+        try:
+            return text.encode(encoding), None, None
+        except UnicodeEncodeError as exc:
+            raise PlanError(f"发送文本无法用 {encoding} 编码：{exc}") from exc
+    if hex_value is not None:
+        template = _require_text(hex_value, field="发送 HEX", limit=MAX_PAYLOAD_BYTES * 3)
+        if _placeholders(template):
+            return None, None, template
+        try:
+            payload = parse_hex(template)
+        except HexFormatError as exc:
+            raise PlanError(f"发送 HEX 格式错误：{exc}") from exc
+        if not payload:
+            raise PlanError("发送 HEX 不能为空")
+        if len(payload) > MAX_PAYLOAD_BYTES:
+            raise PlanError(f"发送超过 {MAX_PAYLOAD_BYTES} 字节")
+        return payload, None, None
+    return None, None, None
+
+
+def _parse_save(step: dict[str, Any]) -> SaveSpec | None:
+    name_value = step.get("save")
+    regex_value = step.get("save_regex")
+    hex_value = step.get("save_hex")
+    integer_format = step.get("save_int")
+    if name_value is None:
+        if regex_value is not None or hex_value is not None or integer_format is not None:
+            raise PlanError("save_regex / save_hex / save_int 需要同时给 save")
+        return None
+    name = _identifier(name_value, field="save")
+    if (regex_value is None) == (hex_value is None):
+        raise PlanError(f"变量「{name}」必须且只能给 save_regex 或 save_hex 之一")
+    if regex_value is not None:
+        pattern = _require_text(regex_value, field=f"变量「{name}」的 save_regex", limit=4096)
+        try:
+            compiled = re.compile(pattern)
+        except re.error as exc:
+            raise PlanError(f"变量「{name}」的 save_regex 不是合法正则：{exc}") from exc
+        if compiled.groups != 1:
+            raise PlanError(f"变量「{name}」的 save_regex 必须正好有一个捕获组")
+        return SaveSpec(
+            name=name,
+            regex=compiled,
+            integer_format=_parse_int_format(integer_format, name),
         )
-    name = raw.get("name", f"步骤 {index + 1}")
-    name = _require_text(name, field=f"第 {index + 1} 个步骤的名称", limit=MAX_STEP_NAME_CHARS)
-    send = _bytes_from_step(
-        raw, text_key="send", hex_key="send_hex", encoding=encoding, what="发送"
+    match = _SAVE_HEX.fullmatch(str(hex_value))
+    if match is None:
+        raise PlanError(f"变量「{name}」的 save_hex 必须是 \"偏移:长度\"（如 3:2）")
+    offset, length = int(match.group(1)), int(match.group(2))
+    if length < 1 or length > MAX_PAYLOAD_BYTES:
+        raise PlanError(f"变量「{name}」的 save_hex 长度必须在 1..{MAX_PAYLOAD_BYTES}")
+    return SaveSpec(
+        name=name,
+        hex_offset=offset,
+        hex_length=length,
+        integer_format=_parse_int_format(integer_format, name),
     )
+
+
+def _parse_int_format(value: object, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in SAVE_INT_FORMATS:
+        raise PlanError(
+            f"变量「{name}」的 save_int 必须是 {', '.join(sorted(SAVE_INT_FORMATS))} 之一"
+        )
+    return value
+
+
+def _parse_assertions(step: dict[str, Any], save: SaveSpec | None) -> AssertionSpec | None:
+    minimum = step.get("min")
+    maximum = step.get("max")
+    equals = step.get("equals")
+    if minimum is None and maximum is None and equals is None:
+        return None
+    if save is None or save.integer_format is None:
+        raise PlanError("min / max / equals 需要 save 且 save_int")
+    lo = None if minimum is None else _require_number(minimum, field="min")
+    hi = None if maximum is None else _require_number(maximum, field="max")
+    eq = None if equals is None else _require_number(equals, field="equals")
+    if lo is not None and hi is not None and lo > hi:
+        raise PlanError("min 不能大于 max")
+    return AssertionSpec(minimum=lo, maximum=hi, equals=eq)
+
+
+def _parse_condition(raw: object, *, field: str) -> Condition:
+    if not isinstance(raw, dict):
+        raise PlanError(f"{field} 必须是 JSON 对象")
+    unknown = set(raw) - _CONDITION_KEYS
+    if unknown:
+        raise PlanError(f"{field} 有未知字段：{', '.join(sorted(unknown))}")
+    var = _identifier(raw.get("var"), field=f"{field}.var")
+    op = raw.get("op")
+    if not isinstance(op, str) or op not in CONDITION_OPS:
+        raise PlanError(f"{field}.op 必须是 {', '.join(sorted(CONDITION_OPS))} 之一")
+    if op in ("exists", "not_exists"):
+        if "value" in raw:
+            raise PlanError(f"{field}：{op} 不接受 value")
+        return Condition(var=var, op=op)
+    if "value" not in raw:
+        raise PlanError(f"{field}：{op} 需要 value")
+    value = raw["value"]
+    if op in (">", "<", ">=", "<="):
+        value = _require_number(value, field=f"{field}.value")
+    elif not isinstance(value, (str, int, float, bool)):
+        raise PlanError(f"{field}.value 必须是字符串、数字或布尔值")
+    return Condition(var=var, op=op, value=value)
+
+
+def _parse_action(raw: dict[str, Any], index: int, encoding: str, path: str) -> StepSpec:
+    name = raw.get("name", f"步骤 {index + 1}")
+    name = _require_text(name, field=f"{path} 的名称", limit=MAX_STEP_NAME_CHARS)
+    send, send_text, send_hex = _parse_send(raw, encoding)
     expect = _bytes_from_step(
         raw, text_key="expect", hex_key="expect_hex", encoding=encoding, what="期望"
     )
@@ -181,7 +387,11 @@ def _parse_step(raw: object, index: int, encoding: str) -> StepSpec:
     continue_on_fail = _require_bool(
         raw.get("continue_on_fail", False), field=f"步骤「{name}」的 continue_on_fail"
     )
-    if send is None and expect is None and delay_ms == 0:
+    save = _parse_save(raw)
+    assertions = _parse_assertions(raw, save)
+    if save is not None and expect is None:
+        raise PlanError(f"步骤「{name}」的 save 需要 expect 或 expect_hex")
+    if send is None and send_text is None and send_hex is None and expect is None and delay_ms == 0:
         raise PlanError(f"步骤「{name}」既没有发送/期望，也没有延时")
     return StepSpec(
         name=name,
@@ -192,7 +402,116 @@ def _parse_step(raw: object, index: int, encoding: str) -> StepSpec:
         delay_s=delay_ms / 1000.0,
         retries=retries,
         continue_on_fail=continue_on_fail,
+        send_text=send_text,
+        send_hex=send_hex,
+        save=save,
+        assertions=assertions,
     )
+
+
+def _parse_steps(raw_steps: object, encoding: str, *, depth: int, path: str) -> tuple[Step, ...]:
+    if depth > MAX_DEPTH:
+        raise PlanError(f"嵌套超过 {MAX_DEPTH} 层")
+    if not isinstance(raw_steps, list):
+        raise PlanError(f"{path} 必须是数组")
+    return tuple(
+        _parse_step(step, index, encoding, f"{path}[{index + 1}]", depth)
+        for index, step in enumerate(raw_steps)
+    )
+
+
+def _parse_step(raw: object, index: int, encoding: str, path: str, depth: int) -> Step:
+    if not isinstance(raw, dict):
+        raise PlanError(f"{path} 必须是 JSON 对象")
+    step_type = raw.get("type", "action")
+    if step_type == "action":
+        unknown = set(raw) - _ACTION_KEYS
+        if unknown:
+            raise PlanError(f"{path} 有未知字段：{', '.join(sorted(unknown))}")
+        return _parse_action(raw, index, encoding, path)
+    if step_type == "if":
+        unknown = set(raw) - _IF_KEYS
+        if unknown:
+            raise PlanError(f"{path} 有未知字段：{', '.join(sorted(unknown))}")
+        name = _require_text(
+            raw.get("name", f"如果 {index + 1}"), field=f"{path} 的名称", limit=MAX_STEP_NAME_CHARS
+        )
+        condition = _parse_condition(raw.get("condition"), field=f"{path}.condition")
+        then_steps = _parse_steps(
+            raw.get("then", []), encoding, depth=depth + 1, path=f"{path}.then"
+        )
+        else_steps = _parse_steps(
+            raw.get("else", []), encoding, depth=depth + 1, path=f"{path}.else"
+        )
+        if not then_steps and not else_steps:
+            raise PlanError(f"{path} 的 then/else 不能都为空")
+        return IfStep(name=name, condition=condition, then_steps=then_steps, else_steps=else_steps)
+    if step_type == "repeat":
+        unknown = set(raw) - _REPEAT_KEYS
+        if unknown:
+            raise PlanError(f"{path} 有未知字段：{', '.join(sorted(unknown))}")
+        name = _require_text(
+            raw.get("name", f"重复 {index + 1}"), field=f"{path} 的名称", limit=MAX_STEP_NAME_CHARS
+        )
+        times_raw = raw.get("times")
+        while_raw = raw.get("while")
+        if (times_raw is None) == (while_raw is None):
+            raise PlanError(f"{path} 必须且只能给 times 或 while 之一")
+        times = None
+        while_condition = None
+        max_iterations = 1
+        if times_raw is not None:
+            times = _require_int(times_raw, field=f"{path}.times", low=1, high=MAX_REPEAT)
+        else:
+            while_condition = _parse_condition(while_raw, field=f"{path}.while")
+            max_iterations = _require_int(
+                raw.get("max_iterations", 1000),
+                field=f"{path}.max_iterations",
+                low=1,
+                high=MAX_REPEAT,
+            )
+        interval_ms = _require_int(
+            raw.get("interval_ms", 0), field=f"{path}.interval_ms", low=0, high=MAX_DELAY_MS
+        )
+        steps = _parse_steps(raw.get("steps", []), encoding, depth=depth + 1, path=f"{path}.steps")
+        if not steps:
+            raise PlanError(f"{path} 的 steps 不能为空")
+        return RepeatStep(
+            name=name,
+            times=times,
+            while_condition=while_condition,
+            max_iterations=max_iterations,
+            interval_s=interval_ms / 1000.0,
+            steps=steps,
+        )
+    raise PlanError(f"{path} 的 type 必须是 action / if / repeat，收到 {step_type!r}")
+
+
+def _walk_steps(steps: tuple[Step, ...]):
+    for step in steps:
+        yield step
+        if isinstance(step, IfStep):
+            yield from _walk_steps(step.then_steps)
+            yield from _walk_steps(step.else_steps)
+        elif isinstance(step, RepeatStep):
+            yield from _walk_steps(step.steps)
+
+
+def _validate_references(steps: tuple[Step, ...], saves: set[str]) -> None:
+    for step in _walk_steps(steps):
+        if isinstance(step, StepSpec):
+            for template in (step.send_text, step.send_hex):
+                if template is not None:
+                    for name in _placeholders(template):
+                        if name not in saves:
+                            raise PlanError(f"步骤「{step.name}」引用了未定义的变量 {name!r}")
+        condition = None
+        if isinstance(step, IfStep):
+            condition = step.condition
+        elif isinstance(step, RepeatStep) and step.while_condition is not None:
+            condition = step.while_condition
+        if condition is not None and condition.var not in saves:
+            raise PlanError(f"步骤「{step.name}」的条件引用了未定义的变量 {condition.var!r}")
 
 
 def parse_plan(text: str) -> TestPlan:
@@ -208,9 +527,7 @@ def parse_plan(text: str) -> TestPlan:
     unknown = set(raw) - _TOP_KEYS
     if unknown:
         raise PlanError(f"计划有未知字段：{', '.join(sorted(unknown))}")
-    name = _require_text(
-        raw.get("name", "未命名产测"), field="计划名称", limit=MAX_NAME_CHARS
-    )
+    name = _require_text(raw.get("name", "未命名产测"), field="计划名称", limit=MAX_NAME_CHARS)
     encoding = raw.get("encoding", "utf-8")
     if not isinstance(encoding, str) or not encoding.strip():
         raise PlanError("encoding 必须是非空字符串")
@@ -221,7 +538,14 @@ def parse_plan(text: str) -> TestPlan:
     steps_raw = raw.get("steps")
     if not isinstance(steps_raw, list) or not steps_raw:
         raise PlanError("steps 必须是非空数组")
-    if len(steps_raw) > MAX_STEPS:
-        raise PlanError(f"步骤太多（最多 {MAX_STEPS} 个）")
-    steps = tuple(_parse_step(step, index, encoding) for index, step in enumerate(steps_raw))
+    steps = _parse_steps(steps_raw, encoding, depth=1, path="steps")
+    action_count = sum(1 for step in _walk_steps(steps) if isinstance(step, StepSpec))
+    if action_count > MAX_STEPS:
+        raise PlanError(f"动作步骤太多（最多 {MAX_STEPS} 个）")
+    saves = {
+        step.save.name
+        for step in _walk_steps(steps)
+        if isinstance(step, StepSpec) and step.save is not None
+    }
+    _validate_references(steps, saves)
     return TestPlan(name=name, encoding=encoding, steps=steps)

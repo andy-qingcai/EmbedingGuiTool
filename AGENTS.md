@@ -5,7 +5,7 @@
 ## 这是什么
 
 EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具箱（PyQt6 + pyserial）。
-一个工具无关的 VS Code 式工作台（左侧活动栏与侧栏、中间编辑器页签与分栏列、底部日志面板）+ N 个工具。当前工具：**串口调试**（多串口同时收发、并排显示）、**功耗分析 PPK2**、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线）、**热图**（二进制定长帧 → 方格热图与回放）、**网络调试**（TCP client/server、UDP，可多开连接；服务端只绑回环）、**固件分析**（ELF / GNU ld map）、**RTT 终端**（经 GDB Server 接入 SEGGER RTT）、**HCI 日志**（Android btsnoop 解码）、**产测自动化**（JSON 计划驱动串口收发、判定、重试、重复与报告）。外壳另有**浅色 / 深色 / 跟随系统**主题。
+一个工具无关的 VS Code 式工作台（左侧活动栏与侧栏、中间编辑器页签与分栏列、底部日志面板）+ N 个工具。当前工具：**串口调试**（多串口同时收发、并排显示）、**功耗分析 PPK2**、**CRC 计算**（示例插件）、**绘图**（串口会话 / 文件 → 多曲线）、**热图**（二进制定长帧 → 方格热图与回放）、**网络调试**（TCP client/server、UDP，可多开连接；服务端只绑回环）、**固件分析**（ELF / GNU ld map）、**RTT 终端**（经 GDB Server 接入 SEGGER RTT）、**HCI 日志**（Android btsnoop 解码）、**产测自动化**（JSON/可视化流程：收发、变量、范围断言、条件/循环、重试与报告）。外壳另有**浅色 / 深色 / 跟随系统**主题。
 **PPK2、真实串口、绘图/热图的真实数据源、RTT 真实探针、网络真实设备都还没有上过真机**；固件/HCI 解析只用合成样本验证过。涉及它们的"应该能工作"都只是 mock / 合成数据上成立。
 
 ## 铁律（高于一切）
@@ -96,7 +96,8 @@ EGT_MOCK=1 .venv/bin/python -m egt                     # 无硬件，只使用�
 | 给 PPK2 加统计量 | `ppk2/application/stats.py` + `domain/model.py::PowerStats`（口径与 `ppk2_mcp` 对齐：`missed_ratio = missed / n`，无有效样本时均值 `NaN`） | 显示层自己算 |
 | 给 PPK2 加一条会影响硬件的命令 | 先停下向用户复述；再读 [ADR-0010](docs/adr/0010-ppk2-ported-protocol-stack-numpy-only-in-infrastructure.md) | 绕过 `ConfirmationRequired` |
 | 改 PPK2 的候选口识别规则 | 见上文「硬件安全」 | 不经用户同意改判据 |
-| 产测计划的新字段 / 新判定方式 | `autotest/domain/plan.py` + `matching.py`；同步 `docs/autotest-tool.md` 与计划校验测试 | 显示层自己解释计划；绕过 `PlanError` |
+| 产测计划的新字段 / 新判定方式 | `autotest/domain/plan.py` + `matching.py` / `variables.py`；同步 `docs/autotest-tool.md` 与计划校验测试 | 显示层自己解释计划；绕过 `PlanError` |
+| 产测可视化编辑器的树/表单 | `autotest/presentation/flow_editor.py` + `view.py`；保存前必须走 `parse_plan` | 另造执行模型；跳过校验写回 JSON |
 | 新的行 / 帧格式（绘图） | `plot/domain/` 加解析器或解码器 + `ParserSpec` 的字段；`plot/presentation/view.py` 的解析栏跟上 | 载入层（它只搬字节） |
 | 改绘图的显示（颜色、缩放、窗口、表格） | `plot/presentation/{view,chart}.py` | domain / application（它们不认识控件） |
 | 新的帧格式 / 改热图的显示（配色、方格、回放） | `heatmap/domain/{spec,frame_decoder}.py` + `heatmap/presentation/{view,grid,colormap,playback,player}.py` | 载入层（它只搬字节）；跨层共享处理（帧数据不过桥） |
@@ -158,7 +159,7 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 | [README.md](README.md) | 项目入口：工具表（含破坏性标记）、经冒烟验证的启动命令、硬件安全、已验证 / 未验证 |
 | [docs/architecture.md](docs/architecture.md) | 架构总览（权威入口） |
 | [docs/ddd/](docs/ddd/) | 上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 16 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 17 篇架构决策记录 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：用户指南 / 领域与应用层 / 适配器、binlog 格式、虚拟端点 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：用户指南 / 应用层 / 网关、候选口规则、npz |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |

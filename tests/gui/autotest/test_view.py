@@ -217,3 +217,34 @@ class TestOpenDialog:
         pane.open_button.click()
         assert any(choice.session_id == "owned" for choice in api.list_sessions())
         assert "已打开" in pane.source_status.text()
+
+
+class TestVisualEditor:
+    def test_an_accepted_dialog_replaces_the_plan_text(self, qtbot, monkeypatch) -> None:
+        import egt.tools.autotest.presentation.view as view_module
+
+        class FakeDialog:
+            def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+                pass
+
+            def exec(self) -> int:
+                return QDialog.DialogCode.Accepted
+
+            plan_text = _plan_text("可视化")
+
+        monkeypatch.setattr(view_module, "FlowEditorDialog", FakeDialog)
+        pane, _api, _store = make_pane(qtbot)
+        pane.visual_button.click()
+        assert "可视化" in pane.plan_edit.toPlainText()
+        assert "可视化编辑器" in pane.plan_status.text()
+
+    def test_a_broken_plan_is_reported_not_opened(self, qtbot, monkeypatch) -> None:
+        import egt.tools.autotest.presentation.view as view_module
+
+        def explode(*args, **kwargs):  # noqa: ANN002, ANN003
+            raise ValueError("not a plan")
+
+        monkeypatch.setattr(view_module, "FlowEditorDialog", explode)
+        pane, _api, _store = make_pane(qtbot)
+        pane.visual_button.click()
+        assert "可视化编辑失败" in pane.error_label.text()
