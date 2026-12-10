@@ -63,7 +63,7 @@ target_link_libraries(egt_ui PUBLIC egt_core egt_tool_serial Qt6::Widgets)
 add_subdirectory(tools)
 
 add_executable(egt_cpp app/main.cpp)
-target_link_libraries(egt_cpp PRIVATE egt_ui)
+target_link_libraries(egt_cpp PRIVATE egt_ui egt_tool_hci)
 
 add_executable(egt_bench app/benchmark.cpp)
 target_link_libraries(egt_bench PRIVATE egt_ui Qt6::Widgets)
@@ -94,6 +94,13 @@ add_test(NAME tst_heatmap COMMAND tst_heatmap)
 add_executable(tst_serial tests/tst_serial.cpp)
 target_link_libraries(tst_serial PRIVATE egt_tool_serial Qt6::Test)
 add_test(NAME tst_serial COMMAND tst_serial)
+foreach(_egt_tool_test hci firmware socket rtt ppk2 autotest)
+    if(TARGET tst_${_egt_tool_test} AND NOT TEST tst_${_egt_tool_test})
+        add_test(NAME tst_${_egt_tool_test} COMMAND tst_${_egt_tool_test})
+        set_tests_properties(tst_${_egt_tool_test} PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+endforeach()
 set_tests_properties(tst_serial PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 install(TARGETS egt_cpp RUNTIME DESTINATION .)

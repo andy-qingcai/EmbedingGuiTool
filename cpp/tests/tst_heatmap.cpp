@@ -1,6 +1,11 @@
 #include "tools/heatmap/domain/FrameSpec.h"
 #include "tools/heatmap/domain/MatrixFrameDecoder.h"
+#include "tools/heatmap/application/HeatmapSourceWorker.h"
+#include "tools/serial/application/SerialService.h"
 
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 
 #include <cstring>
@@ -39,6 +44,7 @@ private slots:
     void resynchronisesAfterCorruption();
     void decodesU16Endianness();
     void decodesFloat32();
+    void liveMatrixSourceProducesFrames();
 };
 
 void TestHeatmap::specValidation()
@@ -138,5 +144,30 @@ void TestHeatmap::decodesFloat32()
     QCOMPARE(frames[0].cells[0], 1.5);
 }
 
-QTEST_APPLESS_MAIN(TestHeatmap)
+void TestHeatmap::liveMatrixSourceProducesFrames()
+{
+    QTemporaryDir dir;
+    egt::serial::SerialService service(dir.path());
+    egt::serial::SerialConfig config;
+    config.endpoint = QStringLiteral("sim://matrix");
+    QString error;
+    const QString id = service.openSession(config, false, &error);
+    QVERIFY2(!id.isEmpty(), qPrintable(error));
+    HeatmapSourceWorker worker(&service, id);
+    QSignalSpy spy(&worker, &HeatmapSourceWorker::frameReady);
+    QThread thread;
+    worker.moveToThread(&thread);
+    thread.start();
+    worker.attach();
+    QMetaObject::invokeMethod(&worker, "start", Qt::QueuedConnection);
+    QTRY_VERIFY_WITH_TIMEOUT(spy.count() > 0, 3000);
+    QMetaObject::invokeMethod(&worker, "stop", Qt::BlockingQueuedConnection);
+    worker.detach();
+    thread.quit();
+    QVERIFY(thread.wait(3000));
+    service.closeSession(id);
+    service.shutdown();
+}
+
+QTEST_GUILESS_MAIN(TestHeatmap)
 #include "tst_heatmap.moc"
