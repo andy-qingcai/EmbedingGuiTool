@@ -14,8 +14,9 @@
 | 热图 | 可用 | 接入串口二进制定长帧（帧头/行列/格式/字节序/偏移/帧长可配）；火焰/灰度/Viridis；回放/暂停/逐帧/进度条/跟随最新/帧率 |
 | CRC 计算 | 可用 | 7 个 RevEng 目录模型，检查值 `123456789` 已钉住；HEX 输入与复制 |
 | HCI 日志 | 可用 | btsnoop 解析、H4 命令/事件/ACL/SCO/ISO、类型/方向/摘要过滤、详情与 hex；64 MiB 上限；worker + 有界桥 |
+| 固件分析 | 可用 | ELF32/64 LE/BE、GNU ld map、符号/内存/段表、符号过滤与排序、基线对比；64 MiB 上限；worker + 有界桥 |
 | RTT 终端 | 可用 | GDB Server 连接、SEGGER RTT 控制块扫描、up/down 通道、文本/HEX 终端、发送；fake GDB 服务器集成测试；不接管探针 |
-| 其余工具 | **并行移植中** | PPK2、网络、固件、产测在独立 worktree 开发，合并后再登记到组合根 |
+| 其余工具 | **并行移植中** | PPK2、网络、产测在独立 worktree 开发，合并后再登记到组合根 |
 
 ## 性能设计
 
@@ -100,7 +101,7 @@ cpp/
 ├── tools/plot/          domain（数值行）/ application（源 worker）/ presentation（chart/pane）
 ├── tools/heatmap/       domain（FrameSpec/解码）/ application（源 worker）/ presentation（网格/回放）
 ├── tools/crc/           domain / presentation / module
-├── tests/               tst_core / tst_serial / tst_plot / tst_heatmap / tst_crc / tst_shell
+├── tests/               tst_core / tst_serial / tst_plot / tst_heatmap / tst_crc / tst_shell / tst_app
 └── scripts/build.sh
 ```
 
