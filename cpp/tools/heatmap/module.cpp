@@ -1,5 +1,6 @@
 #include "tools/heatmap/module.h"
 
+#include "core/Settings.h"
 #include "platform/ServiceRegistry.h"
 
 #include "tools/heatmap/HeatmapPane.h"
@@ -21,9 +22,10 @@ public:
             return;
         }
         m_source = host.services().get<IRawSource>();
+        m_settings = host.services().get<Settings>();
         host.addPane({QStringLiteral("heatmap.main"), QStringLiteral("热图（性能）"),
                       [this](QWidget *parent) -> QWidget * {
-                          auto *pane = new HeatmapPane(m_source.get(), parent);
+                          auto *pane = new HeatmapPane(m_source.get(), m_settings.get(), parent);
                           m_pane = pane;
                           return pane;
                       }});
@@ -46,6 +48,7 @@ public:
 
 private:
     std::shared_ptr<IRawSource> m_source;
+    std::shared_ptr<Settings> m_settings;
     QPointer<HeatmapPane> m_pane;
 };
 

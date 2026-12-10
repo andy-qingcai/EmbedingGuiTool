@@ -1,5 +1,6 @@
 #include "tools/heatmap/HeatmapPane.h"
 
+#include "core/Settings.h"
 #include "tools/heatmap/HeatmapWidget.h"
 #include "tools/heatmap/application/HeatmapFileWorker.h"
 #include "tools/heatmap/application/HeatmapSourceWorker.h"
@@ -66,8 +67,8 @@ Color viridisColor(double t)
 }
 } // namespace
 
-HeatmapPane::HeatmapPane(egt::IRawSource *source, QWidget *parent)
-    : QWidget(parent), m_source(source)
+HeatmapPane::HeatmapPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
+    : QWidget(parent), m_source(source), m_settings(settings)
 {
     m_grid = new HeatmapWidget(this);
     m_sizeSpin = new QSpinBox(this);
@@ -222,10 +223,37 @@ HeatmapPane::HeatmapPane(egt::IRawSource *source, QWidget *parent)
     connect(m_nextButton, &QPushButton::clicked, this, &HeatmapPane::stepForward);
     connect(m_playTimer, &QTimer::timeout, this, &HeatmapPane::playbackTick);
     connect(m_colormapCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this]() { renderCurrent(); });
+            [this]() {
+                renderCurrent();
+                if (m_settings != nullptr) {
+                    m_settings->setValue(QStringLiteral("heatmap/colormap"),
+                                         m_colormapCombo->currentIndex());
+                }
+            });
     connect(m_playFpsSpin, qOverload<int>(&QSpinBox::valueChanged), this, [this](int fps) {
         m_playTimer->setInterval(std::max(1, 1000 / std::max(1, fps)));
     });
+    if (m_settings != nullptr) {
+        m_fpsSpin->setValue(m_settings->intValue(QStringLiteral("heatmap/fps"), 60));
+        m_playFpsSpin->setValue(m_settings->intValue(QStringLiteral("heatmap/playFps"), 10));
+        const QString header = m_settings->stringValue(QStringLiteral("heatmap/header"),
+                                                        QStringLiteral("AA 55"));
+        m_headerEdit->setText(header);
+        m_rowsSpin->setValue(m_settings->intValue(QStringLiteral("heatmap/rows"), 24));
+        m_colsSpin->setValue(m_settings->intValue(QStringLiteral("heatmap/cols"), 32));
+        const int format = m_settings->intValue(QStringLiteral("heatmap/format"), 0);
+        const int formatIndex = m_formatCombo->findData(format);
+        if (formatIndex >= 0) {
+            m_formatCombo->setCurrentIndex(formatIndex);
+        }
+        m_offsetSpin->setValue(m_settings->intValue(QStringLiteral("heatmap/offset"), 1));
+        m_frameLengthSpin->setValue(
+            m_settings->intValue(QStringLiteral("heatmap/frameLength"), 772));
+        const int colormap = m_settings->intValue(QStringLiteral("heatmap/colormap"), 0);
+        if (colormap >= 0 && colormap < m_colormapCombo->count()) {
+            m_colormapCombo->setCurrentIndex(colormap);
+        }
+    }
     refreshSources();
 }
 
@@ -236,6 +264,9 @@ HeatmapPane::~HeatmapPane()
 
 void HeatmapPane::start()
 {
+    if (m_settings != nullptr) {
+        m_settings->setValue(QStringLiteral("heatmap/fps"), m_fpsSpin->value());
+    }
     m_clock.restart();
     m_frames = 0;
     m_timer->setInterval(std::max(1, 1000 / m_fpsSpin->value()));
@@ -388,6 +419,19 @@ void HeatmapPane::applySpec()
                           .arg(spec.rows)
                           .arg(spec.cols)
                           .arg(egt::heatmap::cellFormatName(spec.format)));
+    if (m_settings != nullptr) {
+        m_settings->setValue(QStringLiteral("heatmap/header"), m_headerEdit->text());
+        m_settings->setValue(QStringLiteral("heatmap/rows"), spec.rows);
+        m_settings->setValue(QStringLiteral("heatmap/cols"), spec.cols);
+        m_settings->setValue(QStringLiteral("heatmap/format"),
+                             static_cast<int>(spec.format));
+        m_settings->setValue(QStringLiteral("heatmap/offset"), spec.cellOffset);
+        m_settings->setValue(QStringLiteral("heatmap/frameLength"), spec.frameLength);
+        m_settings->setValue(QStringLiteral("heatmap/fps"), m_fpsSpin->value());
+        m_settings->setValue(QStringLiteral("heatmap/playFps"), m_playFpsSpin->value());
+        m_settings->setValue(QStringLiteral("heatmap/colormap"),
+                             m_colormapCombo->currentIndex());
+    }
 }
 
 void HeatmapPane::openFile()

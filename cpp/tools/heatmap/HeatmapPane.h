@@ -18,6 +18,7 @@ class QSlider;
 class QSpinBox;
 class QThread;
 class QTimer;
+class Settings;
 
 namespace egt::heatmap {
 class HeatmapFileWorker;
@@ -29,7 +30,7 @@ class HeatmapSourceWorker;
 class HeatmapPane : public QWidget {
     Q_OBJECT
 public:
-    explicit HeatmapPane(egt::IRawSource *source, QWidget *parent = nullptr);
+    explicit HeatmapPane(egt::IRawSource *source, Settings *settings, QWidget *parent = nullptr);
     ~HeatmapPane() override;
 
     void startDemo();
@@ -65,6 +66,7 @@ private:
     egt::heatmap::FrameSpec specFromFields(QString *error) const;
 
     egt::IRawSource *m_source = nullptr;
+    Settings *m_settings = nullptr;
     HeatmapWidget *m_grid = nullptr;
     QSpinBox *m_sizeSpin = nullptr;
     QSpinBox *m_fpsSpin = nullptr;

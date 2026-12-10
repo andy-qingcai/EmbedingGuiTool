@@ -13,6 +13,7 @@ class QPushButton;
 class QSpinBox;
 class QThread;
 class QTimer;
+class Settings;
 
 namespace egt::plot {
 class PlotFileWorker;
@@ -25,7 +26,7 @@ class PlotSourceWorker;
 class PlotPane : public QWidget {
     Q_OBJECT
 public:
-    explicit PlotPane(egt::IRawSource *source, QWidget *parent = nullptr);
+    explicit PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent = nullptr);
     ~PlotPane() override;
     void startDemo();
     void shutdown();
@@ -52,6 +53,7 @@ private:
     void stopFileLoader();
 
     egt::IRawSource *m_source = nullptr;
+    Settings *m_settings = nullptr;
     PlotChart *m_chart = nullptr;
     QSpinBox *m_rateSpin = nullptr;
     QSpinBox *m_seriesSpin = nullptr;

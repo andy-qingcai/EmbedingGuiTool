@@ -1,6 +1,7 @@
 #include "tools/plot/PlotPane.h"
 
 #include "core/SeriesBuffer.h"
+#include "core/Settings.h"
 #include "tools/plot/PlotChart.h"
 #include "tools/plot/application/PlotFileWorker.h"
 #include "tools/plot/application/PlotSourceWorker.h"
@@ -21,7 +22,8 @@
 #include <cmath>
 #include <vector>
 
-PlotPane::PlotPane(egt::IRawSource *source, QWidget *parent) : QWidget(parent), m_source(source)
+PlotPane::PlotPane(egt::IRawSource *source, Settings *settings, QWidget *parent)
+    : QWidget(parent), m_source(source), m_settings(settings)
 {
     m_chart = new PlotChart(this);
     m_rateSpin = new QSpinBox(this);
@@ -98,6 +100,10 @@ PlotPane::PlotPane(egt::IRawSource *source, QWidget *parent) : QWidget(parent), 
     connect(m_fileButton, &QPushButton::clicked, this, &PlotPane::openFile);
     connect(m_attachButton, &QPushButton::clicked, this, &PlotPane::attachSource);
     connect(m_detachButton, &QPushButton::clicked, this, &PlotPane::detachSource);
+    if (m_settings != nullptr) {
+        m_seriesSpin->setValue(m_settings->intValue(QStringLiteral("plot/series"), 3));
+        m_rateSpin->setValue(m_settings->intValue(QStringLiteral("plot/rate"), 60000));
+    }
     refreshSources();
 }
 
@@ -136,6 +142,10 @@ void PlotPane::startSyntheticDemo()
         return;
     }
     m_chart->setSeriesCount(m_seriesSpin->value());
+    if (m_settings != nullptr) {
+        m_settings->setValue(QStringLiteral("plot/series"), m_seriesSpin->value());
+        m_settings->setValue(QStringLiteral("plot/rate"), m_rateSpin->value());
+    }
     m_clock.restart();
     m_lastTickMs = 0;
     m_samplesGenerated = 0;
