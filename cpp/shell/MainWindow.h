@@ -4,14 +4,20 @@
 #include "platform/ToolModule.h"
 #include "platform/ToolRegistry.h"
 
+#include <memory>
+
 #include <QHash>
 #include <QMainWindow>
+#include <QPalette>
 
 class QAction;
 class QLabel;
+class QMenu;
 class QPlainTextEdit;
 class QTabWidget;
 class QToolBar;
+class QCloseEvent;
+class Settings;
 
 /// The workbench shell. Tools see it only through IToolHost: they add panes,
 /// report errors and read the injected ServiceRegistry. MainWindow never
@@ -25,6 +31,10 @@ public:
     void startDemo();
     void showTool(int index);
     void shutdown();
+    void setTheme(const QString &theme);
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
 
     // IToolHost
     void addPane(const egt::PaneSpec &pane) override;
@@ -40,10 +50,17 @@ private slots:
 
 private:
     void activateModule(egt::IToolModule *module);
+    void buildMenus();
+    void applyTheme(const QString &theme);
+    void saveWindowState();
     void focusPane(const QString &paneId);
     void checkActivity(egt::IToolModule *module);
 
     QString m_workspace;
+    std::shared_ptr<Settings> m_settings;
+    QPalette m_systemPalette;
+    QString m_theme;
+    QMenu *m_viewMenu = nullptr;
     egt::ToolRegistry &m_tools;
     egt::ServiceRegistry m_services;
     QTabWidget *m_tabs = nullptr;

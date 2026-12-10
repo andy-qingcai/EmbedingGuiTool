@@ -34,6 +34,10 @@ int main(int argc, char *argv[])
                                   QStringLiteral("运行 N 毫秒后退出"),
                                   QStringLiteral("ms"));
     parser.addOption(exitOption);
+    QCommandLineOption themeOption(QStringLiteral("theme"),
+                                   QStringLiteral("主题：system / light / dark"),
+                                   QStringLiteral("name"));
+    parser.addOption(themeOption);
     QCommandLineOption tabOption(QStringLiteral("tab"),
                                  QStringLiteral("启动时显示的工具页（0 串口 / 1 绘图 / 2 热图）"),
                                  QStringLiteral("index"));
@@ -53,6 +57,9 @@ int main(int argc, char *argv[])
     MainWindow window(workspace, tools);
     window.show();
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &window, &MainWindow::shutdown);
+    if (parser.isSet(themeOption)) {
+        window.setTheme(parser.value(themeOption));
+    }
     if (parser.isSet(demoOption)) {
         window.startDemo();
     }

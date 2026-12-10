@@ -13,6 +13,7 @@ add_library(egt_core STATIC
     core/RingBuffer.cpp
     core/SeriesBuffer.cpp
     core/LogBus.cpp
+    core/Settings.cpp
 )
 target_include_directories(egt_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(egt_core PUBLIC Qt6::Core Qt6::SerialPort)

@@ -1,15 +1,22 @@
 #include "shell/MainWindow.h"
 
 #include "core/LogBus.h"
+#include "core/Settings.h"
 
 #include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QCloseEvent>
 #include <QDateTime>
 #include <QFontDatabase>
 #include <QLabel>
+#include <QMenu>
+#include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QStyleFactory>
 #include <QToolBar>
 #include <QVBoxLayout>
 
@@ -18,6 +25,9 @@ MainWindow::MainWindow(const QString &workspace, egt::ToolRegistry &tools, QWidg
 {
     setWindowTitle(QStringLiteral("EGT-CPP · 嵌入式工具箱（C++/Qt6）"));
     resize(1400, 900);
+    m_systemPalette = QApplication::palette();
+    m_settings = openSettings(workspace);
+    m_services.add<Settings>(m_settings);
 
     m_tabs = new QTabWidget(this);
     m_tabs->setDocumentMode(true);
@@ -42,6 +52,15 @@ MainWindow::MainWindow(const QString &workspace, egt::ToolRegistry &tools, QWidg
 
     m_status = new QLabel(QStringLiteral("工作区：%1").arg(workspace), this);
     statusBar()->addWidget(m_status, 1);
+    buildMenus();
+    const QByteArray geometry = m_settings->bytesValue(QStringLiteral("ui/geometry"));
+    if (!geometry.isEmpty()) {
+        restoreGeometry(geometry);
+    }
+    const QByteArray state = m_settings->bytesValue(QStringLiteral("ui/windowState"));
+    if (!state.isEmpty()) {
+        restoreState(state);
+    }
     connect(LogBus::instance(), &LogBus::message, this, &MainWindow::showLogMessage);
 
     for (int index = 0; index < m_tools.size(); ++index) {
@@ -73,12 +92,121 @@ MainWindow::MainWindow(const QString &workspace, egt::ToolRegistry &tools, QWidg
         focusPane(m_moduleFirstPane.value(m_tools.at(0)->id()));
     }
 
+    applyTheme(m_settings->stringValue(QStringLiteral("ui/theme"), QStringLiteral("system")));
     logMessage(QtInfoMsg, QStringLiteral("EGT-CPP 启动（Qt %1）").arg(qVersion()));
 }
 
 MainWindow::~MainWindow()
 {
     shutdown();
+}
+
+namespace {
+QPalette darkPalette()
+{
+    QPalette palette;
+    palette.setColor(QPalette::Window, QColor(0x18, 0x18, 0x18));
+    palette.setColor(QPalette::WindowText, QColor(0xE6, 0xE6, 0xE6));
+    palette.setColor(QPalette::Base, QColor(0x0D, 0x11, 0x17));
+    palette.setColor(QPalette::AlternateBase, QColor(0x21, 0x26, 0x2D));
+    palette.setColor(QPalette::ToolTipBase, QColor(0x21, 0x26, 0x2D));
+    palette.setColor(QPalette::ToolTipText, QColor(0xE6, 0xE6, 0xE6));
+    palette.setColor(QPalette::Text, QColor(0xE6, 0xE6, 0xE6));
+    palette.setColor(QPalette::Button, QColor(0x21, 0x26, 0x2D));
+    palette.setColor(QPalette::ButtonText, QColor(0xE6, 0xE6, 0xE6));
+    palette.setColor(QPalette::BrightText, Qt::red);
+    palette.setColor(QPalette::Link, QColor(0x58, 0xA6, 0xFF));
+    palette.setColor(QPalette::Highlight, QColor(0x2F, 0x81, 0xF7));
+    palette.setColor(QPalette::HighlightedText, Qt::white);
+    palette.setColor(QPalette::PlaceholderText, QColor(0x8B, 0x94, 0x9E));
+    palette.setColor(QPalette::Disabled, QPalette::Text, QColor(0x6E, 0x76, 0x81));
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(0x6E, 0x76, 0x81));
+    return palette;
+}
+
+QPalette lightPalette()
+{
+    QPalette palette;
+    palette.setColor(QPalette::Window, QColor(0xF6, 0xF8, 0xFA));
+    palette.setColor(QPalette::WindowText, QColor(0x1F, 0x23, 0x28));
+    palette.setColor(QPalette::Base, Qt::white);
+    palette.setColor(QPalette::AlternateBase, QColor(0xF0, 0xF3, 0xF6));
+    palette.setColor(QPalette::ToolTipBase, QColor(0xFF, 0xFF, 0xDC));
+    palette.setColor(QPalette::ToolTipText, QColor(0x1F, 0x23, 0x28));
+    palette.setColor(QPalette::Text, QColor(0x1F, 0x23, 0x28));
+    palette.setColor(QPalette::Button, QColor(0xF6, 0xF8, 0xFA));
+    palette.setColor(QPalette::ButtonText, QColor(0x1F, 0x23, 0x28));
+    palette.setColor(QPalette::BrightText, Qt::red);
+    palette.setColor(QPalette::Link, QColor(0x09, 0x69, 0xDA));
+    palette.setColor(QPalette::Highlight, QColor(0x09, 0x69, 0xDA));
+    palette.setColor(QPalette::HighlightedText, Qt::white);
+    palette.setColor(QPalette::PlaceholderText, QColor(0x6E, 0x76, 0x81));
+    return palette;
+}
+} // namespace
+
+void MainWindow::buildMenus()
+{
+    m_viewMenu = menuBar()->addMenu(QStringLiteral("视图"));
+    auto *themeMenu = m_viewMenu->addMenu(QStringLiteral("主题"));
+    auto *group = new QActionGroup(this);
+    group->setExclusive(true);
+    const QList<QPair<QString, QString>> themes = {
+        {QStringLiteral("system"), QStringLiteral("跟随系统")},
+        {QStringLiteral("light"), QStringLiteral("浅色")},
+        {QStringLiteral("dark"), QStringLiteral("深色")},
+    };
+    for (const auto &[id, label] : themes) {
+        QAction *action = themeMenu->addAction(label);
+        action->setCheckable(true);
+        action->setData(id);
+        action->setChecked(m_settings->stringValue(QStringLiteral("ui/theme"),
+                                                  QStringLiteral("system")) == id);
+        group->addAction(action);
+        connect(action, &QAction::triggered, this, [this, id]() { applyTheme(id); });
+    }
+    m_viewMenu->addSeparator();
+    QAction *logAction = m_viewMenu->addAction(QStringLiteral("显示日志面板"));
+    logAction->setCheckable(true);
+    logAction->setChecked(true);
+    connect(logAction, &QAction::toggled, this, [this](bool visible) {
+        m_log->setVisible(visible);
+    });
+}
+
+void MainWindow::applyTheme(const QString &theme)
+{
+    m_theme = theme;
+    m_settings->setValue(QStringLiteral("ui/theme"), theme);
+    QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    if (theme == QStringLiteral("dark")) {
+        QApplication::setPalette(darkPalette());
+    } else if (theme == QStringLiteral("light")) {
+        QApplication::setPalette(lightPalette());
+    } else {
+        QApplication::setPalette(m_systemPalette);
+    }
+}
+
+void MainWindow::setTheme(const QString &theme)
+{
+    applyTheme(theme);
+}
+
+void MainWindow::saveWindowState()
+{
+    if (m_settings == nullptr) {
+        return;
+    }
+    m_settings->setValue(QStringLiteral("ui/geometry"), saveGeometry());
+    m_settings->setValue(QStringLiteral("ui/windowState"), saveState());
+    m_settings->sync();
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    saveWindowState();
+    QMainWindow::closeEvent(event);
 }
 
 void MainWindow::activateModule(egt::IToolModule *module)
@@ -193,6 +321,7 @@ void MainWindow::shutdown()
         m_activated.at(i)->deactivate();
     }
     m_services.clear();
+    saveWindowState();
 }
 
 void MainWindow::reportError(const QString &message)

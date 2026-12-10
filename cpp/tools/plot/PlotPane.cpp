@@ -271,6 +271,9 @@ void PlotPane::onSourceStatus(quint64 chunks, quint64 points, quint64 droppedByt
             .arg(points)
             .arg(queuedBytes)
             .arg(droppedBytes));
+    if (!m_attachedSession.isEmpty()) {
+        m_status->setText(QStringLiteral("数据源运行中 · %1 点").arg(points));
+    }
 }
 
 void PlotPane::stop()
