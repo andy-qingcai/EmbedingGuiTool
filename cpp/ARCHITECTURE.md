@@ -1,0 +1,78 @@
+# EGT-CPP 架构（目标形态）
+
+> 结论来自 2026-12-10 的调研：Qt Widgets 自绘 + 静态接口注册 + 分层静态库 +
+> 每服务单属主线程。Python 版是行为规格，不是对象布局的模板。
+
+## 1. 依赖方向
+
+```
+app (composition root: CLI, 注册模块, 关机)
+ └─ shell (MainWindow: 页签/活动栏/日志/状态栏)
+     └─ platform (IToolModule / IToolHost / ServiceRegistry)
+         └─ core (RingBuffer / SeriesBuffer / RawSource DTO / LogBus)
+             └─ Qt Core
+
+tools/<x> (静态库)
+ ├─ domain        纯 C++/Qt Core，无 Widgets、无 I/O
+ ├─ application   用例门面 + worker + 有界队列 + 快照；不链接 Widgets
+ ├─ infrastructure 串口/文件/socket/Qt 适配器，实现 application 端口
+ └─ presentation  QWidget/桥；只认本工具 facade 与 DTO
+
+tools 之间：只经对方发布的 application 接口（当前是 `egt::IRawSource`）；
+消费者在己方 infrastructure 写适配器。domain/application 不 import 别的工具。
+平台永不 import 工具。
+```
+
+每个工具的目标名固定为 `egt_tool_<id>`，对外只暴露模块工厂：
+
+```cpp
+std::unique_ptr<egt::IToolModule> createXxxModule();
+```
+
+shell 的组合根显式创建这些工厂；默认不做 `QPluginLoader`。
+
+## 2. 插件/服务契约
+
+* `egt::IToolModule`：`id/title/glyph`、`activate(IToolHost&)`、`deactivate()`。
+  工具在 `activate` 里注册页签、启动服务；**不得打开硬件端口**。
+* `egt::IToolHost`：加/删页签、改标题、报告错误、日志、workspace、`ServiceRegistry`。
+* `egt::ServiceRegistry`：构造注入的 `type_index -> shared_ptr<void>`，没有进程单例。
+* 页签用 `PaneSpec{id, title, factory}`；动态多面板（绘图/热图/多连接）由工具在
+  用户动作后 `addPane` / `removePane`。
+
+## 3. 线程与数据流
+
+```
+source worker (串口/FILE/socket)
+  → RawChunk / frame notice (listener 在 worker 线程调用，只入有界队列)
+  → tool worker (解析/聚合/存储)
+  → shared_ptr<const Snapshot> / 序号通知
+  → bridge (40 ms 定时器，有界队列)
+  → GUI 只读快照 / 按序号取数据
+```
+
+* 每个会话或服务一个属主线程；端口、文件、解析器、存储归它独占。
+* 所有入口队列有界；溢出丢最旧并计数，界面如实显示。
+* 锁内不调监听器、不进上游 source；回调只做入队。
+* 关机顺序固定：绘图 → 热图 → 产测 → 网络 → 串口 → PPK2（按依赖调整）。
+
+## 4. 绘图/热图
+
+* 渲染在 `QPainter`，列聚合在 worker/查询层；GUI 只画 ≤ 屏幕宽度的桶。
+* 原始环 + 多分辨率 min/max 历史（淘汰点不丢旧区间）；超过块上限两两合并。
+* 桶携带 first/last 与中心线，保证放大/平移时列间连续。
+* 未来换 `QOpenGLWidget`/QRhi 只改 `ISeriesRenderer` 实现，不动数据层。
+
+## 5. 分层门禁
+
+* CMake：`egt_tool_<id>` 不得链接 `egt_ui`/别的工具；application 不链接 Widgets。
+* 测试：每个工具 `tst_<id>`；domain 用参考实现对拍；QImage 像素测试钉渲染；
+  溢出/关机/线程属主各有测试。
+* `cpp/tools/CMakeLists.txt` 只收录存在 `CMakeLists.txt` 的工具目录，新增工具不需要
+  改根文件；shell 注册由组合根显式完成。
+
+## 6. 迁移顺序
+
+P0 平台契约（本文件）→ P1 串口（含 `IRawSource` 实现，最重，主线独占）→
+P1' 绘图/热图接真实源（可先用 FakeRawSource 并行）→ P2 网络/固件/HCI（独立并行）→
+P3 RTT/PPK2 → P4 产测（依赖串口与运行时）→ P5 主题/设置/布局/打包。

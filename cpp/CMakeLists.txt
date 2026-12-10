@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets SerialPort Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets SerialPort Network Test)
 
 add_library(egt_core STATIC
     core/RingBuffer.cpp
@@ -18,6 +18,12 @@ add_library(egt_core STATIC
 )
 target_include_directories(egt_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(egt_core PUBLIC Qt6::Core Qt6::SerialPort)
+
+# Platform contracts (tool host, service registry, module interface).
+# Tools link this instead of reaching into the shell or each other.
+add_library(egt_platform INTERFACE)
+target_include_directories(egt_platform INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(egt_platform INTERFACE egt_core Qt6::Widgets Qt6::Network)
 
 add_library(egt_ui STATIC
     shell/MainWindow.cpp
