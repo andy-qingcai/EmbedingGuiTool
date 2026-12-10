@@ -225,7 +225,7 @@ src/egt/
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | 架构总览（**先读这篇**） |
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 17 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 18 篇架构决策记录 |
 | [docs/packaging.md](docs/packaging.md) | 打包：PyInstaller / Nuitka 等方案对比、构建与冒烟、分发限制 |
 | [cpp/README.md](cpp/README.md) | C++/Qt6 性能工程（0.1.0）：十个内置工具、构建与基准、验证边界 |
 | [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md) | C++ 平台契约、依赖方向、线程模型与迁移状态 |

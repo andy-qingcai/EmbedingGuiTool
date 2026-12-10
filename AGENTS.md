@@ -179,7 +179,7 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 | [README.md](README.md) | 项目入口：工具表（含破坏性标记）、经冒烟验证的启动命令、硬件安全、已验证 / 未验证 |
 | [docs/architecture.md](docs/architecture.md) | 架构总览（权威入口） |
 | [docs/ddd/](docs/ddd/) | 上下文地图、串口工具领域模型、平台模型 |
-| [docs/adr/](docs/adr/README.md) | 17 篇架构决策记录 |
+| [docs/adr/](docs/adr/README.md) | 18 篇架构决策记录 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：用户指南 / 领域与应用层 / 适配器、binlog 格式、虚拟端点 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：用户指南 / 应用层 / 网关、候选口规则、npz |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
