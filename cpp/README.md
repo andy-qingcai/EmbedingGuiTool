@@ -1,8 +1,8 @@
 # EGT-CPP — C++/Qt6 性能工程（实验）
 
 这是 EGT 的 **C++/Qt6 工程**，目标是长期性能优化；Python 版（仓库根目录）继续用于
-快速实现功能和作为行为参照。当前版本已具备平台契约、串口会话服务、绘图/热图真实
-数据源、CRC 与主题/设置；其余工具正在按 worktree 并行移植。
+快速实现功能和作为行为参照。当前版本已把 Python 版的十一个内置工具移植到 C++，
+共用平台契约、静态模块与 `IRawSource`；各工具的实现边界与验证范围见下表。
 
 ## 现在有什么
 
@@ -18,7 +18,7 @@
 | 网络调试 | 可用 | TCP 客户端/服务端（多客户端）、UDP 绑定/回复；服务端与 UDP 只绑回环；每连接独立 worker/桥/面板；文本/HEX/时间戳 |
 | 固件分析 | 可用 | ELF32/64 LE/BE、GNU ld map、符号/内存/段表、符号过滤与排序、基线对比；64 MiB 上限；worker + 有界桥 |
 | RTT 终端 | 可用 | GDB Server 连接、SEGGER RTT 控制块扫描、up/down 通道、文本/HEX 终端、发送；fake GDB 服务器集成测试；不接管探针 |
-| 其余工具 | **并行移植中** | 产测自动化在独立 worktree 开发，合并后再登记到组合根 |
+| 产测自动化 | 可用 | JSON 计划（动作/变量/断言/if/repeat）、可视化流程编辑器、单 worker、逐动作 PASS/FAIL/重试/跳过、自动报告（csv/transcript/plan/summary/error）；经 `IRawSource` 收发，已用真实串口服务 + `sim://echo` 集成验证 |
 
 ## 性能设计
 
@@ -108,7 +108,8 @@ cpp/
 ├── tools/firmware/      domain（ELF/map/diff）/ application（worker）/ infrastructure（文件）/ presentation
 ├── tools/hci/           domain（btsnoop/H4）/ application（worker）/ infrastructure（文件）/ presentation
 ├── tools/rtt/           domain（RSP/控制块/环）/ application（rtt-worker）/ infrastructure（GDB socket）/ presentation
-├── tests/               tst_core / tst_serial / tst_plot / tst_heatmap / tst_crc / tst_shell / tst_app / tst_ppk2 / tst_socket / tst_firmware / tst_hci / tst_rtt
+├── tools/autotest/      domain（计划/变量/匹配/报告）/ application（worker）/ infrastructure（报告/串口适配）/ presentation（编辑器）
+├── tests/               tst_core / tst_serial / tst_plot / tst_heatmap / tst_crc / tst_shell / tst_app / tst_ppk2 / tst_socket / tst_firmware / tst_hci / tst_rtt / tst_autotest
 └── scripts/build.sh
 ```
 
