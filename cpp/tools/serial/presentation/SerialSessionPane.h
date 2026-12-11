@@ -20,6 +20,9 @@ public:
     SerialSessionPane(SerialService *service, const SessionSnapshot &snapshot,
                       Settings *settings, QWidget *parent = nullptr);
 
+    bool highlightAt(qint64 timestampNs);
+    void clearHighlight();
+
 private:
     SerialService *m_service = nullptr;
     QString m_sessionId;

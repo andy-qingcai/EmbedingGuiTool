@@ -4,6 +4,7 @@
 #include "tools/serial/domain/SerialConfig.h"
 
 #include <QCheckBox>
+#include <QColor>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -16,8 +17,15 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QTextBlock>
 #include <QTextCursor>
+#include <QTextDocument>
+#include <QTimer>
+#include <QTextEdit>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
 
 namespace egt::serial {
 
@@ -145,11 +153,8 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
     });
 }
 
-void SerialSessionView::appendPlainText(const QString &text)
+QString SerialSessionView::chunkedForDisplay(const QString &text)
 {
-    if (text.isEmpty()) {
-        return;
-    }
     // A single giant block makes QPlainTextEdit lay out the whole string on
     // every change. Split into bounded lines; long payloads are display-only
     // anyway and the exact bytes remain in the capture file.
@@ -161,13 +166,30 @@ void SerialSessionView::appendPlainText(const QString &text)
         }
         chunked.append(text.mid(offset, 200));
     }
+    return chunked;
+}
+
+void SerialSessionView::insertDisplayText(const QString &chunked)
+{
+    if (chunked.isEmpty()) {
+        return;
+    }
     QTextCursor cursor = m_view->textCursor();
-    const bool atEnd = m_view->verticalScrollBar()->value() >= m_view->verticalScrollBar()->maximum();
+    const bool atEnd =
+        m_view->verticalScrollBar()->value() >= m_view->verticalScrollBar()->maximum();
     cursor.movePosition(QTextCursor::End);
     cursor.insertText(chunked);
     if (atEnd) {
         m_view->verticalScrollBar()->setValue(m_view->verticalScrollBar()->maximum());
     }
+}
+
+void SerialSessionView::appendPlainText(const QString &text)
+{
+    if (text.isEmpty()) {
+        return;
+    }
+    insertDisplayText(chunkedForDisplay(text));
 }
 
 void SerialSessionView::appendHexRecord(const StreamRecord &record)
@@ -199,6 +221,14 @@ void SerialSessionView::appendRecords(const QList<StreamRecord> &records)
     // its capture file keep every byte; the widget must never try to render
     // megabytes of text at once.
     constexpr int kBatchBudget = 8192;
+    constexpr size_t kMaxAnchors = 2000;
+    struct PendingAnchor {
+        qint64 timestampNs = 0;
+        int startOffset = 0;
+        int blocks = 1;
+    };
+    int addedBlocks = 0;
+    QList<PendingAnchor> pending;
     QString output;
     for (const StreamRecord &record : records) {
         if (record.sessionId != m_sessionId) {
@@ -230,17 +260,113 @@ void SerialSessionView::appendRecords(const QList<StreamRecord> &records)
         } else {
             piece = record.text;
         }
-        if (output.size() + piece.size() > kBatchBudget) {
+        const QString shown = chunkedForDisplay(piece);
+        if (output.size() + shown.size() > kBatchBudget) {
             const int room = kBatchBudget - output.size();
             if (room > 0) {
-                output += piece.left(room);
+                output += shown.left(room);
             }
             output += QStringLiteral("\n… 本批剩余显示已省略（数据已落盘）\n");
             break;
         }
-        output += piece;
+        const int blocks = shown.count(QLatin1Char('\n'));
+        if (blocks > 0 && record.direction == Direction::Rx
+            && record.kind != RecordKind::Notice && record.timestampNs > 0) {
+            pending.append({record.timestampNs, addedBlocks, blocks});
+        }
+        output += shown;
+        addedBlocks += blocks;
     }
-    appendPlainText(output);
+    if (!output.isEmpty()) {
+        insertDisplayText(output);
+    }
+    // A record's start block is stored as a distance from the document end:
+    // later appends and front eviction do not invalidate it.
+    for (const PendingAnchor &anchor : pending) {
+        m_textAnchors.push_back(
+            {anchor.timestampNs, addedBlocks - anchor.startOffset, anchor.blocks});
+    }
+    while (m_textAnchors.size() > kMaxAnchors) {
+        m_textAnchors.pop_front();
+    }
+}
+
+bool SerialSessionView::highlightAt(qint64 timestampNs)
+{
+    if (m_view == nullptr || m_textAnchors.empty()) {
+        return false;
+    }
+    auto it = std::lower_bound(m_textAnchors.cbegin(), m_textAnchors.cend(), timestampNs,
+                               [](const TextAnchor &anchor, qint64 value) {
+                                   return anchor.timestampNs < value;
+                               });
+    if (it == m_textAnchors.cend()) {
+        --it;
+    } else if (it != m_textAnchors.cbegin()) {
+        const auto previous = it - 1;
+        if (timestampNs - previous->timestampNs <= it->timestampNs - timestampNs) {
+            it = previous;
+        }
+    }
+    const int blockCount = m_view->blockCount();
+    // distanceFromEnd counts paragraph breaks after the record's first line;
+    // the last existing block is blockCount - 1.
+    const int firstNumber = blockCount - 1 - it->distanceFromEnd;
+    if (firstNumber < 0 || firstNumber >= blockCount) {
+        return false; // the record was evicted with the oldest blocks
+    }
+    const int lastNumber = std::min(firstNumber + std::max(1, it->blocks) - 1,
+                                    blockCount - 1);
+    QTextDocument *document = m_view->document();
+    const QTextBlock first = document->findBlockByNumber(firstNumber);
+    const QTextBlock last = document->findBlockByNumber(lastNumber);
+    if (!first.isValid() || !last.isValid()) {
+        return false;
+    }
+    QTextCursor cursor(first);
+    cursor.movePosition(QTextCursor::StartOfBlock);
+    QTextCursor end = QTextCursor(last);
+    end.movePosition(QTextCursor::EndOfBlock);
+    if (end.position() > cursor.position()) {
+        cursor.setPosition(end.position(), QTextCursor::KeepAnchor);
+    }
+    if (!m_highlightActive) {
+        // Remember the normal "following the newest line" state only when a
+        // new hover starts, not on every mouse move within the same highlight.
+        m_restoreToEndOnClear =
+            m_view->verticalScrollBar()->value() >= m_view->verticalScrollBar()->maximum();
+        m_highlightActive = true;
+    }
+    m_view->setTextCursor(cursor);
+    m_view->centerCursor();
+    QTextEdit::ExtraSelection selection;
+    selection.cursor = cursor;
+    selection.format.setBackground(QColor(0xFF, 0xD5, 0x4F));
+    selection.format.setForeground(QColor(0x1A, 0x1A, 0x1A));
+    m_view->setExtraSelections({selection});
+    if (m_highlightTimer == nullptr) {
+        m_highlightTimer = new QTimer(this);
+        m_highlightTimer->setSingleShot(true);
+        connect(m_highlightTimer, &QTimer::timeout, this,
+                [this]() { m_view->setExtraSelections({}); });
+    }
+    m_highlightTimer->start(1400);
+    return true;
+}
+
+void SerialSessionView::clearHighlight()
+{
+    if (m_highlightTimer != nullptr) {
+        m_highlightTimer->stop();
+    }
+    if (m_view != nullptr) {
+        m_view->setExtraSelections({});
+        if (m_restoreToEndOnClear) {
+            m_view->verticalScrollBar()->setValue(m_view->verticalScrollBar()->maximum());
+        }
+    }
+    m_restoreToEndOnClear = false;
+    m_highlightActive = false;
 }
 
 void SerialSessionView::appendNotice(const QString &text)
@@ -250,6 +376,10 @@ void SerialSessionView::appendNotice(const QString &text)
 
 void SerialSessionView::applySnapshot(const SessionSnapshot &snapshot)
 {
+    if (snapshot.state == SessionState::Closed || snapshot.state == SessionState::Error) {
+        m_textAnchors.clear();
+        clearHighlight();
+    }
     m_header->setText(QStringLiteral("%1 · %2 · %3")
                           .arg(snapshot.config.displayName(), snapshot.config.describe(),
                                sessionStateText(snapshot.state)));

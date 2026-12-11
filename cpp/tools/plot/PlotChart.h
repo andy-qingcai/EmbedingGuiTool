@@ -48,6 +48,10 @@ public:
 
 signals:
     void painted(qint64 elapsedMs, int bucketsDrawn);
+    /// Nearest visible curve under the pointer. `series` is -1 when the
+    /// pointer left the plot or no curve is close enough. Consumers use it to
+    /// reveal the producer's text record for that x.
+    void hovered(int series, double x, double y, bool inside);
 
 protected:
     bool event(QEvent *event) override;
@@ -65,6 +69,7 @@ protected:
 private:
     QRect plotRect() const;
     void drawHover(QPainter &painter, const QRect &plot, bool dark);
+    void emitHoverSignal();
 
     struct BucketCache {
         quint64 revision = ~quint64(0);

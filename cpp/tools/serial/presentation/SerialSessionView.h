@@ -4,6 +4,7 @@
 
 #include <QWidget>
 
+#include <deque>
 #include <functional>
 
 class QCheckBox;
@@ -12,6 +13,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QTimer;
 class Settings;
 
 namespace egt::serial {
@@ -35,8 +37,16 @@ public:
     void appendNotice(const QString &text);
     void applySnapshot(const SessionSnapshot &snapshot);
 
+    /// Reveal the record nearest `timestampNs`: select it, scroll it to the
+    /// centre and paint a temporary highlight. False when that record is not
+    /// retained any more.
+    bool highlightAt(qint64 timestampNs);
+    void clearHighlight();
+
 private:
     void appendPlainText(const QString &text);
+    static QString chunkedForDisplay(const QString &text);
+    void insertDisplayText(const QString &chunked);
     void appendHexRecord(const StreamRecord &record);
     void sendCurrent();
     void sendPayload(const QString &text, bool hex);
@@ -46,6 +56,15 @@ private:
     void loadQuickCommands();
     void persistQuickCommands();
     void updateQuickButtons();
+
+    struct TextAnchor {
+        qint64 timestampNs = 0;
+        /// Paragraph blocks between the record's first line and the document
+        /// end at append time; stays valid when max-block eviction drops older
+        /// records from the front.
+        int distanceFromEnd = 0;
+        int blocks = 1;
+    };
 
     QString m_sessionId;
     SerialConfig m_config;
@@ -68,6 +87,10 @@ private:
     QPushButton *m_closeButton = nullptr;
     QLineEdit *m_sendEdit = nullptr;
     QPlainTextEdit *m_view = nullptr;
+    QTimer *m_highlightTimer = nullptr;
+    std::deque<TextAnchor> m_textAnchors;
+    bool m_restoreToEndOnClear = false;
+    bool m_highlightActive = false;
     QLabel *m_header = nullptr;
     QLabel *m_stats = nullptr;
     bool m_hex = false;

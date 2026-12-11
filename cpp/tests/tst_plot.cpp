@@ -1,12 +1,16 @@
 #include "core/SeriesBuffer.h"
+#include "platform/RecordHighlighter.h"
 #include "tools/plot/PlotChart.h"
 #include "tools/plot/domain/LineParser.h"
 #include "tools/plot/domain/ParserSpec.h"
 #include "tools/plot/PlotPane.h"
 #include "tools/plot/PlotChart.h"
 #include "tools/serial/application/SerialService.h"
+#include "tools/serial/presentation/SerialSessionView.h"
 #include "tools/plot/infrastructure/NetworkSource.h"
+#include <QPlainTextEdit>
 #include <QTcpServer>
+#include <QTextBlock>
 #include <QTcpSocket>
 #include <QComboBox>
 #include <QPushButton>
@@ -40,9 +44,32 @@ private slots:
     void hiddenSeriesDoesNotDriveTheView();
     void idleRepaintsReuseTheBucketCache();
     void paneShowsSerialAndNetworkSourcesTogether();
+    void paneClosesTheSessionItOpenedWhenDetached();
+    void paneLeavesAnExternallyOpenedSessionAlive();
+    void serialViewHighlightsTheRecordNearestATimestamp();
+    void chartEmitsTheNearestCurveOnHover();
+    void paneForwardsAHoverToTheSerialHighlighter();
 };
 
 namespace {
+class RecordingHighlighter final : public egt::IRecordHighlighter {
+public:
+    bool highlightAt(const QString &sessionId, qint64 timestampNs) override
+    {
+        session = sessionId;
+        timestamp = timestampNs;
+        ++calls;
+        return true;
+    }
+
+    void clearHighlight(const QString &) override { ++clears; }
+
+    QString session;
+    qint64 timestamp = 0;
+    int calls = 0;
+    int clears = 0;
+};
+
 bool isSeriesBlue(const QColor &color)
 {
     return color.blue() > 150 && color.blue() > color.red() + 40
@@ -430,6 +457,179 @@ void TestPlot::networkSourceReadsLoopbackTcp()
     QCOMPARE(source.sourceSessions().size(), 1);
     source.closeSession(id);
     source.shutdown();
+}
+
+void TestPlot::paneClosesTheSessionItOpenedWhenDetached()
+{
+    QTemporaryDir dir;
+    egt::serial::SerialService serial(dir.path());
+    PlotPane pane(&serial, nullptr, nullptr);
+    pane.show();
+    auto *combo = pane.findChild<QComboBox *>(QStringLiteral("plot.source"));
+    auto *openButton = pane.findChild<QPushButton *>(QStringLiteral("plot.openSerial"));
+    auto *detachButton = pane.findChild<QPushButton *>(QStringLiteral("plot.detach"));
+    QVERIFY(combo != nullptr);
+    QVERIFY(openButton != nullptr);
+    QVERIFY(detachButton != nullptr);
+    combo->setEditText(QStringLiteral("sim://sensor"));
+    openButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        serial.sessions().size() == 1
+            && serial.sessions().first().state == egt::serial::SessionState::Open,
+        3000);
+    QTRY_VERIFY_WITH_TIMEOUT(pane.findChild<PlotChart *>()->series(0)->size() > 0, 4000);
+
+    detachButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        ([&serial]() {
+            const auto sessions = serial.sessions();
+            return sessions.isEmpty()
+                || std::all_of(sessions.cbegin(), sessions.cend(),
+                               [](const egt::serial::SessionSnapshot &snapshot) {
+                                   return snapshot.state == egt::serial::SessionState::Closed;
+                               });
+        }()),
+        3000);
+    pane.shutdown();
+    serial.shutdown();
+}
+
+void TestPlot::paneLeavesAnExternallyOpenedSessionAlive()
+{
+    QTemporaryDir dir;
+    egt::serial::SerialService serial(dir.path());
+    QString error;
+    const QString sessionId = serial.openSession(
+        egt::SourceOpenRequest{QStringLiteral("sim://sensor"), 115200, false}, &error);
+    QVERIFY2(!sessionId.isEmpty(), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        serial.sessions().size() == 1
+            && serial.sessions().first().state == egt::serial::SessionState::Open,
+        3000);
+
+    PlotPane pane(&serial, nullptr, nullptr);
+    pane.show();
+    auto *combo = pane.findChild<QComboBox *>(QStringLiteral("plot.source"));
+    auto *attachButton = pane.findChild<QPushButton *>(QStringLiteral("plot.attach"));
+    auto *detachButton = pane.findChild<QPushButton *>(QStringLiteral("plot.detach"));
+    QVERIFY(combo != nullptr);
+    QVERIFY(attachButton != nullptr);
+    QVERIFY(detachButton != nullptr);
+    const int index = combo->findData(QStringLiteral("serial|") + sessionId);
+    QVERIFY(index >= 0);
+    combo->setCurrentIndex(index);
+    attachButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(pane.findChild<PlotChart *>()->series(0)->size() > 0, 4000);
+
+    detachButton->click();
+    QTest::qWait(200);
+    bool stillOpen = false;
+    for (const egt::serial::SessionSnapshot &snapshot : serial.sessions()) {
+        if (snapshot.id == sessionId
+            && snapshot.state == egt::serial::SessionState::Open) {
+            stillOpen = true;
+        }
+    }
+    QVERIFY(stillOpen);
+    serial.closeSession(sessionId);
+    pane.shutdown();
+    serial.shutdown();
+}
+
+void TestPlot::serialViewHighlightsTheRecordNearestATimestamp()
+{
+    egt::serial::SerialSessionView view(
+        QStringLiteral("s1"), egt::serial::SerialConfig{QStringLiteral("sim://sensor")},
+        egt::serial::FramingMode::Line, [](egt::serial::FramingMode) {},
+        [](const QByteArray &) {}, []() {}, [](bool) {}, nullptr);
+    QList<egt::serial::StreamRecord> records;
+    for (int i = 0; i < 10; ++i) {
+        egt::serial::StreamRecord record;
+        record.sessionId = QStringLiteral("s1");
+        record.direction = egt::serial::Direction::Rx;
+        record.kind = egt::serial::RecordKind::Line;
+        record.timestampNs = (i + 1) * 1000;
+        record.text = QStringLiteral("line %1\n").arg(i);
+        records.append(record);
+    }
+    view.appendRecords(records);
+    auto *edit = view.findChild<QPlainTextEdit *>();
+    QVERIFY(edit != nullptr);
+    QVERIFY(view.highlightAt(5500));
+    QCOMPARE(edit->textCursor().block().text(), QStringLiteral("line 4"));
+    QCOMPARE(edit->extraSelections().size(), 1);
+    view.clearHighlight();
+    QVERIFY(edit->extraSelections().isEmpty());
+}
+
+void TestPlot::chartEmitsTheNearestCurveOnHover()
+{
+    PlotChart chart;
+    chart.resize(600, 300);
+    chart.setSeriesCount(1);
+    std::vector<PlotPoint> points;
+    for (int i = 0; i <= 100; ++i) {
+        points.push_back({static_cast<double>(i), 0.0});
+    }
+    chart.series(0)->append(points.data(), static_cast<qsizetype>(points.size()));
+    chart.resetView();
+    chart.show();
+    QCoreApplication::processEvents();
+    QSignalSpy spy(&chart, &PlotChart::hovered);
+    QTest::mouseMove(&chart, QPoint(chart.width() / 2, chart.height() / 2));
+    QVERIFY(spy.count() > 0);
+    const QList<QVariant> args = spy.last();
+    QCOMPARE(args.at(0).toInt(), 0);
+    QVERIFY(args.at(3).toBool());
+}
+
+void TestPlot::paneForwardsAHoverToTheSerialHighlighter()
+{
+    QTemporaryDir dir;
+    egt::serial::SerialService serial(dir.path());
+    QString error;
+    const QString sessionId = serial.openSession(
+        egt::SourceOpenRequest{QStringLiteral("sim://sensor"), 115200, false}, &error);
+    QVERIFY2(!sessionId.isEmpty(), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        serial.sessions().size() == 1
+            && serial.sessions().first().state == egt::serial::SessionState::Open,
+        3000);
+
+    PlotPane pane(&serial, nullptr, nullptr);
+    pane.resize(900, 600);
+    pane.show();
+    RecordingHighlighter highlighter;
+    pane.setRecordHighlighter(&highlighter);
+    auto *combo = pane.findChild<QComboBox *>(QStringLiteral("plot.source"));
+    auto *attachButton = pane.findChild<QPushButton *>(QStringLiteral("plot.attach"));
+    auto *chart = pane.findChild<PlotChart *>();
+    QVERIFY(combo != nullptr);
+    QVERIFY(attachButton != nullptr);
+    QVERIFY(chart != nullptr);
+    const int index = combo->findData(QStringLiteral("serial|") + sessionId);
+    QVERIFY(index >= 0);
+    combo->setCurrentIndex(index);
+    attachButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(chart->series(0)->size() > 0, 4000);
+
+    chart->setXRange(0.0, 2.0);
+    QTRY_VERIFY_WITH_TIMEOUT(chart->series(0)->valueAt(0.4).has, 4000);
+    chart->grab();
+    const SeriesValueAtX value = chart->series(0)->valueAt(0.4);
+    const QRectF view = chart->xRange();
+    const QRect plot(40, 12, chart->width() - 48, chart->height() - 38);
+    const int mouseX = static_cast<int>(
+        plot.left() + (0.4 - view.left()) / view.width() * plot.width());
+    const int mouseY = static_cast<int>(
+        plot.bottom() - (value.y - view.top()) / view.height() * plot.height());
+    QTest::mouseMove(chart, QPoint(mouseX, mouseY));
+    QTRY_VERIFY_WITH_TIMEOUT(highlighter.timestamp > 0, 2000);
+    QCOMPARE(highlighter.session, sessionId);
+
+    serial.closeSession(sessionId);
+    pane.shutdown();
+    serial.shutdown();
 }
 
 QTEST_MAIN(TestPlot)

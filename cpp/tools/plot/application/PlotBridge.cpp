@@ -29,7 +29,9 @@ PlotBridge::~PlotBridge()
 
 qint64 PlotBridge::estimatedBytes(const SeriesBatch &batch)
 {
-    return static_cast<qint64>(batch.samples.size()) * kBytesPerSample;
+    return static_cast<qint64>(batch.samples.size()) * kBytesPerSample
+        + static_cast<qint64>(batch.anchors.size())
+            * static_cast<qint64>(sizeof(TextAnchor));
 }
 
 int PlotBridge::queuedBatches() const

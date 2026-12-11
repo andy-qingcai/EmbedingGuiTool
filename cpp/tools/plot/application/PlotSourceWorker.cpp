@@ -111,6 +111,7 @@ void PlotSourceWorker::drain()
     const bool batchGap = m_gapPending.exchange(false);
 
     QMap<int, QList<Sample>> series;
+    QList<TextAnchor> anchors;
     int lines = 0;
     for (const egt::RawChunk &chunk : chunks) {
         ++m_chunks;
@@ -138,6 +139,7 @@ void PlotSourceWorker::drain()
             }
             const ParsedRow row = parseRow(capture.text, m_spec, m_rowIndex);
             if (!row.values.isEmpty()) {
+                anchors.append(TextAnchor{row.x, chunk.monotonicNs});
                 for (const auto &entry : row.values) {
                     int index = m_seriesByName.value(entry.first, -1);
                     if (index < 0 && m_nextSeries < 8) {
@@ -173,6 +175,7 @@ void PlotSourceWorker::drain()
         }
     }
     if (!batches.isEmpty()) {
+        batches.first().anchors = anchors;
         emit batchReady(batches);
     }
     emit sourceStatus(m_chunks, m_points, m_droppedBytes, queuedBytes);

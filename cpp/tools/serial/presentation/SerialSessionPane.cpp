@@ -61,4 +61,16 @@ SerialSessionPane::SerialSessionPane(SerialService *service, const SessionSnapsh
             });
 }
 
+bool SerialSessionPane::highlightAt(qint64 timestampNs)
+{
+    return m_view != nullptr && m_view->highlightAt(timestampNs);
+}
+
+void SerialSessionPane::clearHighlight()
+{
+    if (m_view != nullptr) {
+        m_view->clearHighlight();
+    }
+}
+
 } // namespace egt::serial

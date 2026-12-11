@@ -427,6 +427,7 @@ void PlotChart::leaveEvent(QEvent *event)
 {
     m_mouseInside = false;
     setCursor(Qt::ArrowCursor);
+    emit hovered(-1, 0, 0, false);
     update();
     QWidget::leaveEvent(event);
 }
@@ -587,6 +588,7 @@ void PlotChart::mouseMoveEvent(QMouseEvent *event)
     // even when no new samples arrive.
     update();
     if (!m_dragging) {
+        emitHoverSignal();
         return;
     }
     const double span = m_dragXMax - m_dragXMin;
@@ -596,6 +598,41 @@ void PlotChart::mouseMoveEvent(QMouseEvent *event)
     m_xMax = m_dragXMax + shift;
     clampViewToZero(&m_xMin, &m_xMax);
     update();
+    emitHoverSignal();
+}
+
+void PlotChart::emitHoverSignal()
+{
+    const QRect plot = plotRect();
+    if (!m_mouseInside || !plot.contains(m_mousePos.toPoint())) {
+        emit hovered(-1, 0, 0, false);
+        return;
+    }
+    const double dataX =
+        m_xMin + (m_mousePos.x() - plot.left()) / plot.width() * (m_xMax - m_xMin);
+    const double yRange = std::max(1e-9, m_yMax - m_yMin);
+    int nearest = -1;
+    double nearestY = 0;
+    double nearestDistance = 28.0;
+    for (int index = 0; index < seriesCount(); ++index) {
+        if (!seriesVisible(index)) {
+            continue;
+        }
+        const SeriesValueAtX value = m_series[index]->valueAt(dataX);
+        if (!value.has) {
+            continue;
+        }
+        const double y = value.summarized ? (value.min + value.max) / 2.0 : value.y;
+        const double pixelY =
+            plot.bottom() - (y - m_yMin) / yRange * plot.height();
+        const double distance = std::abs(pixelY - m_mousePos.y());
+        if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearest = index;
+            nearestY = y;
+        }
+    }
+    emit hovered(nearest, dataX, nearestY, true);
 }
 
 void PlotChart::mouseReleaseEvent(QMouseEvent *event)

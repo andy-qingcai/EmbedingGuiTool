@@ -9,7 +9,12 @@
 
 #include <QElapsedTimer>
 #include <QHash>
+#include <QSet>
 #include <QWidget>
+
+namespace egt {
+class IRecordHighlighter;
+}
 
 class PlotChart;
 class QComboBox;
@@ -38,6 +43,9 @@ public:
     ~PlotPane() override;
     void startDemo();
     void shutdown();
+    /// Optional cross-tool navigation: a hover over a curve reveals the text
+    /// record that produced the sample in the serial session window.
+    void setRecordHighlighter(egt::IRecordHighlighter *highlighter);
 
 private slots:
     void start();
@@ -56,6 +64,7 @@ private slots:
     void detachSource();
     void onBatches(const QList<egt::plot::SeriesBatch> &batches);
     void onBatchesReady(const QList<egt::plot::SeriesBatch> &batches, int droppedSinceLast);
+    void onChartHovered(int series, double x, double y, bool inside);
     void onFileFinished(bool ok, const QString &message, quint64 lines, quint64 points);
 
 private:
@@ -68,6 +77,7 @@ private:
                            quint64 droppedBytes, int queuedBytes);
     void stopFileLoader();
     void applyStoredTransforms();
+    void clearTextHighlight();
     egt::plot::ParserSpec editorSpec() const;
     void loadParserForSelection();
     void persistParserEditor(const egt::plot::ParserSpec &spec);
@@ -107,9 +117,17 @@ private:
         egt::IRawSource *source = nullptr;
         QThread *thread = nullptr;
         egt::plot::PlotSourceWorker *worker = nullptr;
+        /// Opened by this pane (not merely attached): detach closes it.
+        bool owned = false;
     };
     QList<SourceRuntime> m_runtimes;
+    QSet<QString> m_ownedKeys;
     egt::plot::SeriesCatalog m_catalog;
+    QHash<QString, QList<egt::plot::TextAnchor>> m_textAnchors;
+    egt::IRecordHighlighter *m_highlighter = nullptr;
+    QString m_highlightedSession;
+    qint64 m_lastHighlightNs = 0;
+    QElapsedTimer m_highlightClock;
     QThread *m_fileThread = nullptr;
     egt::plot::PlotFileWorker *m_fileWorker = nullptr;
     egt::plot::ParserRegistry m_parserRegistry;

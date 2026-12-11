@@ -1,6 +1,7 @@
 #include "tools/serial/module.h"
 
 #include "core/Settings.h"
+#include "platform/RecordHighlighter.h"
 #include "platform/ServiceRegistry.h"
 
 #include "tools/serial/application/SerialService.h"
@@ -12,6 +13,42 @@
 
 namespace egt {
 namespace {
+
+/// Routes a plot hover (session id + timestamp) to the session's visible text
+/// pane. The map is GUI-thread only; a closed pane is dropped by QPointer.
+class SerialHighlightRouter final : public IRecordHighlighter {
+public:
+    void addView(const QString &sessionId, serial::SerialSessionPane *pane)
+    {
+        if (!sessionId.isEmpty() && pane != nullptr) {
+            m_views.insert(sessionId, pane);
+        }
+    }
+
+    void removeView(const QString &sessionId)
+    {
+        m_views.remove(sessionId);
+    }
+
+    void clearViews() { m_views.clear(); }
+
+    bool highlightAt(const QString &sessionId, qint64 timestampNs) override
+    {
+        const QPointer<serial::SerialSessionPane> pane = m_views.value(sessionId);
+        return !pane.isNull() && pane->highlightAt(timestampNs);
+    }
+
+    void clearHighlight(const QString &sessionId) override
+    {
+        const QPointer<serial::SerialSessionPane> pane = m_views.value(sessionId);
+        if (!pane.isNull()) {
+            pane->clearHighlight();
+        }
+    }
+
+private:
+    QHash<QString, QPointer<serial::SerialSessionPane>> m_views;
+};
 
 class SerialModule final : public IToolModule {
 public:
@@ -34,6 +71,9 @@ public:
         host.services().add<serial::ISerialApi>(
             std::static_pointer_cast<serial::ISerialApi>(m_service));
         host.services().add<IRawSource>(std::static_pointer_cast<IRawSource>(m_service));
+        m_highlighter = std::make_shared<SerialHighlightRouter>();
+        host.services().add<IRecordHighlighter>(
+            std::static_pointer_cast<IRecordHighlighter>(m_highlighter));
         host.addPane({QStringLiteral("serial.main"), QStringLiteral("串口调试"),
                       [this](QWidget *parent) -> QWidget * {
                           auto *pane = new serial::SerialPane(m_service.get(), m_settings.get(),
@@ -60,6 +100,10 @@ public:
                                                         sessionPane->setMinimumHeight(340);
                                                         m_sessionPanes.insert(sessionId,
                                                                               sessionPane);
+                                                        if (m_highlighter) {
+                                                            m_highlighter->addView(sessionId,
+                                                                                  sessionPane);
+                                                        }
                                                         return sessionPane;
                                                     },
                                                     PaneSpec::Placement::Split});
@@ -67,6 +111,9 @@ public:
                           QObject::connect(pane, &serial::SerialPane::sessionPaneClosed, pane,
                                            [this](const QString &sessionId) {
                                                m_sessionPanes.remove(sessionId);
+                                               if (m_highlighter) {
+                                                   m_highlighter->removeView(sessionId);
+                                               }
                                                if (m_host != nullptr) {
                                                    m_host->removePane(
                                                        QStringLiteral("serial.session.%1")
@@ -88,6 +135,9 @@ public:
             }
         }
         m_sessionPanes.clear();
+        if (m_highlighter) {
+            m_highlighter->clearViews();
+        }
         m_pane = nullptr;
         m_host = nullptr;
     }
@@ -103,6 +153,7 @@ private:
     QString m_workspace;
     std::shared_ptr<Settings> m_settings;
     std::shared_ptr<serial::SerialService> m_service;
+    std::shared_ptr<SerialHighlightRouter> m_highlighter;
     IToolHost *m_host = nullptr;
     QPointer<serial::SerialPane> m_pane;
     QHash<QString, QPointer<serial::SerialSessionPane>> m_sessionPanes;

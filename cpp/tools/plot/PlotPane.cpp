@@ -2,6 +2,7 @@
 
 #include "core/SeriesBuffer.h"
 #include "core/Settings.h"
+#include "platform/RecordHighlighter.h"
 #include "tools/plot/PlotChart.h"
 #include "tools/plot/application/PlotFileWorker.h"
 #include "tools/plot/application/PlotSourceWorker.h"
@@ -167,6 +168,7 @@ PlotPane::PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource
     connect(resetButton, &QPushButton::clicked, m_chart, &PlotChart::resetView);
     connect(benchButton, &QPushButton::clicked, this, &PlotPane::benchmark);
     connect(m_chart, &PlotChart::painted, this, &PlotPane::onPainted);
+    connect(m_chart, &PlotChart::hovered, this, &PlotPane::onChartHovered);
     connect(m_seriesSpin, qOverload<int>(&QSpinBox::valueChanged), this, [this](int count) {
         if (!m_runtimes.isEmpty() && count < m_chart->seriesCount()) {
             m_sourceStatus->setText(QStringLiteral("运行中不能减少曲线槽；请先断开数据源"));
@@ -270,6 +272,11 @@ PlotPane::~PlotPane()
     shutdown();
 }
 
+void PlotPane::setRecordHighlighter(egt::IRecordHighlighter *highlighter)
+{
+    m_highlighter = highlighter;
+}
+
 void PlotPane::refreshSources()
 {
     const QString current = m_sourceCombo->currentData().toString();
@@ -364,7 +371,9 @@ void PlotPane::openFile()
     m_stopButton->setEnabled(false);
     m_chart->setSeriesCount(2);
     m_chart->clear();
+    clearTextHighlight();
     m_catalog.clear();
+    m_textAnchors.clear();
     m_samplesGenerated = 0;
     m_fileThread = new QThread(this);
     m_fileThread->setObjectName(QStringLiteral("plot-file"));
@@ -409,6 +418,11 @@ void PlotPane::stopFileLoader()
 
 void PlotPane::openSerialSource()
 {
+    if (!m_pendingAttachKey.isEmpty()) {
+        // The previous open never attached; do not keep its ownership marker.
+        m_ownedKeys.remove(m_pendingAttachKey);
+        m_pendingAttachKey.clear();
+    }
     const int index = m_sourceCombo->currentIndex();
     const QString data = m_sourceCombo->currentData().toString();
     const QString text = m_sourceCombo->currentText().trimmed();
@@ -439,6 +453,7 @@ void PlotPane::openSerialSource()
     }
     m_pendingAttachKey = QString(network ? QStringLiteral("net|") : QStringLiteral("serial|"))
         + sessionId;
+    m_ownedKeys.insert(m_pendingAttachKey);
     m_attachRetries = 30;
     m_sourceStatus->setText(QStringLiteral("正在打开 %1…").arg(text));
     tryAttachPending();
@@ -475,12 +490,14 @@ void PlotPane::tryAttachPending()
         }
         if (session.state == egt::SourceState::Error) {
             m_sourceStatus->setText(session.error);
+            m_ownedKeys.remove(m_pendingAttachKey);
             m_pendingAttachKey.clear();
             return;
         }
     }
     if (m_attachRetries-- <= 0) {
         m_sourceStatus->setText(QStringLiteral("等待数据源打开超时"));
+        m_ownedKeys.remove(m_pendingAttachKey);
         m_pendingAttachKey.clear();
         return;
     }
@@ -630,8 +647,10 @@ void PlotPane::applyParser()
         // Local series indices restart with the new parser. Keeping the old
         // global mapping would append unrelated values to an existing curve,
         // so drop the plotted points and let every live source map again.
+        clearTextHighlight();
         m_chart->clear();
         m_catalog.clear();
+        m_textAnchors.clear();
         m_samplesGenerated = 0;
     }
     const QString scope = key.isEmpty() ? QStringLiteral("默认") : key;
@@ -652,10 +671,14 @@ bool PlotPane::hasRuntime(const QString &key) const
 
 void PlotPane::detachRuntime(const QString &key)
 {
+    int closedSessions = 0;
     for (int index = m_runtimes.size() - 1; index >= 0; --index) {
         SourceRuntime runtime = m_runtimes.at(index);
         if (!key.isEmpty() && runtime.key != key) {
             continue;
+        }
+        if (m_highlightedSession == runtime.sessionId) {
+            clearTextHighlight();
         }
         if (runtime.worker != nullptr) {
             QMetaObject::invokeMethod(runtime.worker, "stop", Qt::BlockingQueuedConnection);
@@ -673,11 +696,19 @@ void PlotPane::detachRuntime(const QString &key)
         }
         delete runtime.worker;
         delete runtime.thread;
+        if (runtime.owned && runtime.source != nullptr) {
+            // The pane opened this session; detaching must also release the
+            // port/connection instead of leaving it open in the background.
+            runtime.source->closeSession(runtime.sessionId);
+            m_ownedKeys.remove(runtime.key);
+            ++closedSessions;
+        }
+        m_textAnchors.remove(runtime.sessionId);
         m_runtimes.removeAt(index);
         // Detaching is an explicit release: clear the source's points and
         // return its slots so the next source can reuse them.
         const QList<egt::plot::SeriesMeta> entries =
-            m_catalog.slotsForSource(runtime.key);
+            m_catalog.slotsForSource(runtime.sessionId);
         for (const egt::plot::SeriesMeta &meta : entries) {
             if (SeriesBuffer *buffer = m_chart->series(meta.slot)) {
                 buffer->clear();
@@ -689,7 +720,14 @@ void PlotPane::detachRuntime(const QString &key)
     m_attachButton->setEnabled(m_source != nullptr || m_networkSource != nullptr);
     m_detachButton->setEnabled(!m_runtimes.isEmpty());
     m_detachAllButton->setEnabled(!m_runtimes.isEmpty());
-    m_sourceStatus->setText(QStringLiteral("已接入 %1 个数据源").arg(m_runtimes.size()));
+    if (closedSessions > 0) {
+        m_sourceStatus->setText(
+            QStringLiteral("已断开并关闭 %1 个自打开的会话；剩余 %2 个数据源")
+                .arg(closedSessions)
+                .arg(m_runtimes.size()));
+    } else {
+        m_sourceStatus->setText(QStringLiteral("已接入 %1 个数据源").arg(m_runtimes.size()));
+    }
 }
 
 void PlotPane::detachAllRuntimes()
@@ -710,7 +748,9 @@ void PlotPane::attachSource()
     }
     const bool firstSource = m_runtimes.isEmpty();
     if (firstSource) {
+        clearTextHighlight();
         m_catalog.clear();
+        m_textAnchors.clear();
         m_timer->stop();
         m_startButton->setEnabled(true);
         m_stopButton->setEnabled(false);
@@ -732,6 +772,7 @@ void PlotPane::attachSource()
     runtime.key = key;
     runtime.sessionId = parts.at(1);
     runtime.source = source;
+    runtime.owned = m_ownedKeys.contains(key);
     runtime.thread = new QThread(this);
     runtime.thread->setObjectName(QStringLiteral("plot-source"));
     runtime.worker = new egt::plot::PlotSourceWorker(source, runtime.sessionId);
@@ -762,6 +803,62 @@ void PlotPane::detachSource()
 {
     detachRuntime(m_sourceCombo->currentData().toString());
 }
+void PlotPane::clearTextHighlight()
+{
+    if (m_highlighter != nullptr && !m_highlightedSession.isEmpty()) {
+        m_highlighter->clearHighlight(m_highlightedSession);
+    }
+    m_highlightedSession.clear();
+    m_lastHighlightNs = 0;
+}
+
+void PlotPane::onChartHovered(int series, double x, double y, bool inside)
+{
+    Q_UNUSED(y);
+    if (!inside || series < 0 || m_highlighter == nullptr) {
+        clearTextHighlight();
+        return;
+    }
+    const egt::plot::SeriesMeta meta = m_catalog.meta(series);
+    if (meta.sourceId.isEmpty()) {
+        clearTextHighlight();
+        return;
+    }
+    const auto found = m_textAnchors.constFind(meta.sourceId);
+    if (found == m_textAnchors.constEnd() || found->isEmpty()) {
+        clearTextHighlight();
+        return;
+    }
+    const QList<egt::plot::TextAnchor> &anchors = found.value();
+    auto at = std::lower_bound(anchors.cbegin(), anchors.cend(), x,
+                               [](const egt::plot::TextAnchor &anchor, double value) {
+                                   return anchor.x < value;
+                               });
+    if (at == anchors.cend()) {
+        --at;
+    } else if (at != anchors.cbegin()) {
+        const auto previous = at - 1;
+        if (x - previous->x <= at->x - x) {
+            at = previous;
+        }
+    }
+    if (m_highlightedSession == meta.sourceId && m_lastHighlightNs == at->timestampNs) {
+        return;
+    }
+    if (m_highlightedSession == meta.sourceId && m_highlightClock.isValid()
+        && m_highlightClock.elapsed() < 30) {
+        return; // one selection per frame is enough while the mouse sweeps
+    }
+    if (!m_highlightedSession.isEmpty() && m_highlightedSession != meta.sourceId) {
+        m_highlighter->clearHighlight(m_highlightedSession);
+    }
+    if (m_highlighter->highlightAt(meta.sourceId, at->timestampNs)) {
+        m_highlightedSession = meta.sourceId;
+        m_lastHighlightNs = at->timestampNs;
+        m_highlightClock.restart();
+    }
+}
+
 void PlotPane::onBatchesReady(const QList<egt::plot::SeriesBatch> &batches,
                               int droppedSinceLast)
 {
@@ -786,7 +883,15 @@ void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
     QList<Mapped> mapped;
     int highest = m_chart->seriesCount() - 1;
     bool full = false;
+    constexpr int kMaxTextAnchors = 200000;
     for (const egt::plot::SeriesBatch &batch : batches) {
+        if (!batch.anchors.isEmpty()) {
+            QList<egt::plot::TextAnchor> &anchors = m_textAnchors[batch.sourceId];
+            anchors.append(batch.anchors);
+            while (anchors.size() > kMaxTextAnchors) {
+                anchors.removeFirst();
+            }
+        }
         const bool existed = m_catalog.contains(batch.sourceId, batch.series);
         const int slot = m_catalog.slotFor(batch.sourceId, batch.series, batch.name);
         if (slot == egt::plot::SeriesCatalog::kInvalidSlot) {
@@ -878,8 +983,10 @@ void PlotPane::stop()
 
 void PlotPane::clear()
 {
+    clearTextHighlight();
     m_chart->clear();
     m_catalog.clear();
+    m_textAnchors.clear();
     m_samplesGenerated = 0;
 }
 
