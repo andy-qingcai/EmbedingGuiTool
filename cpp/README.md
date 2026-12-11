@@ -72,11 +72,15 @@ cmake --build cpp\build --parallel
 ctest --test-dir cpp\build --output-on-failure
 ```
 
+`egt_cpp` 在 Windows 上是 GUI 子系统程序，双击 `egt_cpp.exe` 不会弹出控制台
+窗口；日志在工作台底部的日志面板里。`egt_bench` 仍是控制台程序（基准输出要可见）。
+
 ## 运行 / 基准
 
 ```bash
 ./cpp/scripts/package_macos.sh              # 构建 .app + zip（macOS）
-./cpp/build/egt_cpp                         # 工作台
+open cpp/dist/EGT-CPP.app                   # 双击 .app：不经过 Terminal
+./cpp/build/egt_cpp                         # 终端里启动（stdout 留在当前终端）
 ./cpp/build/egt_cpp --demo                  # 串口模拟源 + 绘图 + 热图
 ./cpp/build/egt_cpp --demo --tab 1          # 直接看绘图
 QT_QPA_PLATFORM=offscreen ./cpp/build/egt_bench

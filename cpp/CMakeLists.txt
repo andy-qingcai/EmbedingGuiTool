@@ -88,8 +88,12 @@ target_link_libraries(egt_ui PUBLIC egt_core egt_plot_domain egt_tool_serial
 
 add_subdirectory(tools)
 
-add_executable(egt_cpp app/main.cpp)
+# GUI subsystem on Windows: double-clicking egt_cpp.exe must not open a console
+# window. Qt's entry-point library supplies WinMain; logs go to the log dock.
+# The benchmark stays a console program so its output remains visible.
+add_executable(egt_cpp WIN32 app/main.cpp)
 target_link_libraries(egt_cpp PRIVATE egt_ui egt_tools)
+set_target_properties(egt_cpp PROPERTIES WIN32_EXECUTABLE TRUE)
 
 add_executable(egt_bench app/benchmark.cpp)
 target_link_libraries(egt_bench PRIVATE egt_ui Qt6::Widgets)

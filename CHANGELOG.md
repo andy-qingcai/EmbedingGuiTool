@@ -45,6 +45,11 @@
 - **源目录铺路**：`egt_sources` + `SourceHub` / `FileSourceProvider` /
   `SerialSourceProvider` 与 18 个契约测试；工具界面尚未接线。
 
+### 修复
+
+- C++ Windows 版 `egt_cpp.exe` 改为 GUI 子系统：双击启动不再弹出黑色控制台窗口；
+  日志仍写入工作台日志面板。`egt_bench` 保持控制台程序。
+
 ### 说明
 
 - C++ 版仍在补齐：PPK2、网络、固件、RTT、HCI、产测在独立 worktree 移植，合并后再登记。
