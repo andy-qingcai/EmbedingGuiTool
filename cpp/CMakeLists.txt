@@ -48,6 +48,7 @@ add_library(egt_ui STATIC
     tools/plot/domain/ParserSpec.cpp
     tools/plot/application/PlotSourceWorker.cpp
     tools/plot/application/PlotFileWorker.cpp
+    tools/plot/application/ParserRegistry.cpp
     tools/plot/infrastructure/NetworkSource.cpp
     tools/plot/infrastructure/NetworkWorker.cpp
     tools/plot/module.cpp
@@ -81,6 +82,12 @@ add_executable(tst_plot tests/tst_plot.cpp)
 target_link_libraries(tst_plot PRIVATE egt_ui Qt6::Test)
 add_test(NAME tst_plot COMMAND tst_plot)
 set_tests_properties(tst_plot PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(tst_plot_parser_registry tests/tst_plot_parser_registry.cpp)
+target_link_libraries(tst_plot_parser_registry PRIVATE egt_ui Qt6::Test)
+add_test(NAME tst_plot_parser_registry COMMAND tst_plot_parser_registry)
+set_tests_properties(tst_plot_parser_registry PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(tst_app tests/tst_app.cpp)
 target_link_libraries(tst_app PRIVATE egt_ui egt_tools Qt6::Test)

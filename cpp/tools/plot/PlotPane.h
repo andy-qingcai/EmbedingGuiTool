@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/RawSource.h"
+#include "tools/plot/application/ParserRegistry.h"
 #include "tools/plot/domain/ParserSpec.h"
 #include "tools/plot/domain/Sample.h"
 
@@ -64,6 +65,9 @@ private:
                            quint64 droppedBytes, int queuedBytes);
     void stopFileLoader();
     void applyStoredTransforms();
+    egt::plot::ParserSpec editorSpec() const;
+    void loadParserForSelection();
+    void persistParserEditor(const egt::plot::ParserSpec &spec);
 
     egt::IRawSource *m_source = nullptr;
     egt::IRawSource *m_networkSource = nullptr;
@@ -104,7 +108,7 @@ private:
     int m_nextChartSeries = 0;
     QThread *m_fileThread = nullptr;
     egt::plot::PlotFileWorker *m_fileWorker = nullptr;
-    egt::plot::ParserSpec m_parserSpec;
+    egt::plot::ParserRegistry m_parserRegistry;
     QElapsedTimer m_clock;
     qint64 m_lastTickMs = 0;
     quint64 m_samplesGenerated = 0;

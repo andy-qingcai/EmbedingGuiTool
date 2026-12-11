@@ -105,10 +105,10 @@ PlotPane::PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource
     sourceRow->addWidget(m_detachButton);
     sourceRow->addWidget(m_detachAllButton);
     sourceRow->addWidget(m_sourceStatus, 1);
-    if (m_source == nullptr) {
+    if (m_source == nullptr && m_networkSource == nullptr) {
         m_sourceCombo->setEnabled(false);
         m_attachButton->setEnabled(false);
-        m_sourceStatus->setText(QStringLiteral("数据源：串口服务不可用"));
+        m_sourceStatus->setText(QStringLiteral("数据源：串口与网络服务都不可用"));
     }
 
     m_parseKindCombo = new QComboBox(this);
@@ -179,6 +179,9 @@ PlotPane::PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource
     connect(m_attachButton, &QPushButton::clicked, this, &PlotPane::attachSource);
     connect(m_detachButton, &QPushButton::clicked, this, &PlotPane::detachSource);
     connect(m_detachAllButton, &QPushButton::clicked, this, &PlotPane::detachAllRuntimes);
+    connect(m_sourceCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this]() {
+        loadParserForSelection();
+    });
     if (m_settings != nullptr) {
         m_seriesSpin->setValue(m_settings->intValue(QStringLiteral("plot/series"), 3));
         m_rateSpin->setValue(m_settings->intValue(QStringLiteral("plot/rate"), 60000));
@@ -195,12 +198,59 @@ PlotPane::PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource
         m_delimiterEdit->setText(
             m_settings->stringValue(QStringLiteral("plot/delimiter")));
         m_patternEdit->setPlainText(m_settings->stringValue(QStringLiteral("plot/pattern")));
-        m_parserSpec.kind = static_cast<egt::plot::ParseKind>(kind);
-        m_parserSpec.delimiter = m_delimiterEdit->text();
-        m_parserSpec.pattern = m_patternEdit->toPlainText();
+        egt::plot::ParserSpec fallback;
+        fallback.kind = static_cast<egt::plot::ParseKind>(kind);
+        fallback.delimiter = m_delimiterEdit->text();
+        if (fallback.delimiter == QStringLiteral("\\t")) {
+            fallback.delimiter = QStringLiteral("\t");
+        }
+        fallback.pattern = m_patternEdit->toPlainText();
+        QString ignored;
+        m_parserRegistry.setDefaultSpec(fallback, &ignored);
     }
     applyStoredTransforms();
     refreshSources();
+    loadParserForSelection();
+}
+
+egt::plot::ParserSpec PlotPane::editorSpec() const
+{
+    egt::plot::ParserSpec spec;
+    spec.kind = static_cast<egt::plot::ParseKind>(m_parseKindCombo->currentData().toInt());
+    spec.delimiter = m_delimiterEdit->text();
+    if (spec.delimiter == QStringLiteral("\\t")) {
+        spec.delimiter = QStringLiteral("\t");
+    }
+    spec.pattern = m_patternEdit->toPlainText();
+    return spec;
+}
+
+void PlotPane::loadParserForSelection()
+{
+    const QString key = m_sourceCombo->currentData().toString();
+    const egt::plot::ParserSpec spec = m_parserRegistry.spec(key);
+    const int kindIndex = m_parseKindCombo->findData(static_cast<int>(spec.kind));
+    if (kindIndex >= 0) {
+        m_parseKindCombo->setCurrentIndex(kindIndex);
+    }
+    m_delimiterEdit->setText(spec.delimiter == QStringLiteral("\t")
+                                 ? QStringLiteral("\\t")
+                                 : spec.delimiter);
+    m_patternEdit->setPlainText(spec.pattern);
+    const QString scope = key.isEmpty()
+        ? QStringLiteral("默认（未接入的数据源与文件）")
+        : key;
+    m_parserStatus->setText(QStringLiteral("%1：%2").arg(scope, spec.describe()));
+}
+
+void PlotPane::persistParserEditor(const egt::plot::ParserSpec &spec)
+{
+    if (m_settings == nullptr) {
+        return;
+    }
+    m_settings->setValue(QStringLiteral("plot/parserKind"), static_cast<int>(spec.kind));
+    m_settings->setValue(QStringLiteral("plot/delimiter"), spec.delimiter);
+    m_settings->setValue(QStringLiteral("plot/pattern"), spec.pattern);
 }
 
 PlotPane::~PlotPane()
@@ -312,8 +362,9 @@ void PlotPane::openFile()
             &PlotPane::onFileFinished);
     m_fileThread->start();
     m_sourceStatus->setText(QStringLiteral("正在载入 %1…").arg(path));
+    const egt::plot::ParserSpec spec = m_parserRegistry.defaultSpec();
     QMetaObject::invokeMethod(
-        m_fileWorker, [worker = m_fileWorker, path, spec = m_parserSpec]() { worker->load(path, spec); },
+        m_fileWorker, [worker = m_fileWorker, path, spec]() { worker->load(path, spec); },
         Qt::QueuedConnection);
 }
 
@@ -344,9 +395,6 @@ void PlotPane::stopFileLoader()
 
 void PlotPane::openSerialSource()
 {
-    if (m_source == nullptr) {
-        return;
-    }
     const int index = m_sourceCombo->currentIndex();
     const QString data = m_sourceCombo->currentData().toString();
     const QString text = m_sourceCombo->currentText().trimmed();
@@ -497,37 +545,44 @@ void PlotPane::applyStoredTransforms()
 
 void PlotPane::applyParser()
 {
-    egt::plot::ParserSpec spec;
-    spec.kind = static_cast<egt::plot::ParseKind>(m_parseKindCombo->currentData().toInt());
-    spec.delimiter = m_delimiterEdit->text();
-    if (spec.delimiter == QStringLiteral("\\t")) {
-        spec.delimiter = QStringLiteral("\t");
-    }
-    spec.pattern = m_patternEdit->toPlainText();
+    const egt::plot::ParserSpec spec = editorSpec();
+    const QString key = m_sourceCombo->currentData().toString();
     QString error;
-    if (!spec.validate(&error)) {
+    const bool stored = key.isEmpty()
+        ? m_parserRegistry.setDefaultSpec(spec, &error)
+        : m_parserRegistry.setSpec(key, spec, &error);
+    if (!stored) {
         m_parserStatus->setText(error);
         return;
     }
-    m_parserSpec = spec;
-    m_parserStatus->setText(QStringLiteral("解析：%1").arg(spec.describe()));
-    if (m_settings != nullptr) {
-        m_settings->setValue(QStringLiteral("plot/parserKind"),
-                             static_cast<int>(spec.kind));
-        m_settings->setValue(QStringLiteral("plot/delimiter"), spec.delimiter);
-        m_settings->setValue(QStringLiteral("plot/pattern"), spec.pattern);
-    }
-    m_chart->clear();
-    m_samplesGenerated = 0;
+    persistParserEditor(spec);
+    bool live = false;
     for (const SourceRuntime &runtime : m_runtimes) {
+        if (!key.isEmpty() && runtime.key != key) {
+            continue;
+        }
+        live = true;
         if (runtime.worker != nullptr) {
             QMetaObject::invokeMethod(
                 runtime.worker, [worker = runtime.worker, spec]() { worker->setSpec(spec); },
                 Qt::QueuedConnection);
         }
     }
-    m_sourceStatus->setText(QStringLiteral("解析方式已切换为 %1；已有曲线已清空")
-                                .arg(spec.describe()));
+    if (live) {
+        // Local series indices restart with the new parser. Keeping the old
+        // global mapping would append unrelated values to an existing curve,
+        // so drop the plotted points and let every live source map again.
+        m_chart->clear();
+        m_seriesBySource.clear();
+        m_nextChartSeries = 0;
+        m_samplesGenerated = 0;
+    }
+    const QString scope = key.isEmpty() ? QStringLiteral("默认") : key;
+    m_parserStatus->setText(QStringLiteral("%1：%2").arg(scope, spec.describe()));
+    m_sourceStatus->setText(
+        live
+            ? QStringLiteral("解析方式已应用到 %1；已有曲线已清空").arg(scope)
+            : QStringLiteral("解析方式已保存到 %1；接入后生效").arg(scope));
 }
 
 bool PlotPane::hasRuntime(const QString &key) const
@@ -557,7 +612,7 @@ void PlotPane::detachRuntime(const QString &key)
         delete runtime.thread;
         m_runtimes.removeAt(index);
     }
-    m_attachButton->setEnabled(m_source != nullptr);
+    m_attachButton->setEnabled(m_source != nullptr || m_networkSource != nullptr);
     m_detachButton->setEnabled(!m_runtimes.isEmpty());
     m_detachAllButton->setEnabled(!m_runtimes.isEmpty());
     m_sourceStatus->setText(QStringLiteral("已接入 %1 个数据源").arg(m_runtimes.size()));
@@ -570,9 +625,6 @@ void PlotPane::detachAllRuntimes()
 
 void PlotPane::attachSource()
 {
-    if (m_source == nullptr) {
-        return;
-    }
     const QString key = m_sourceCombo->currentData().toString();
     if (key.isEmpty()) {
         m_sourceStatus->setText(QStringLiteral("请先打开一个数据源"));
@@ -620,9 +672,10 @@ void PlotPane::attachSource()
             });
     runtime.thread->start();
     runtime.worker->attach();
+    const egt::plot::ParserSpec spec = m_parserRegistry.spec(key);
     QMetaObject::invokeMethod(
         runtime.worker,
-        [worker = runtime.worker, spec = m_parserSpec]() { worker->setSpec(spec); },
+        [worker = runtime.worker, spec]() { worker->setSpec(spec); },
         Qt::QueuedConnection);
     QMetaObject::invokeMethod(runtime.worker, "start", Qt::QueuedConnection);
     m_runtimes.append(runtime);
