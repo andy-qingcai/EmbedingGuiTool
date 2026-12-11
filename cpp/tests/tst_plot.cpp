@@ -11,6 +11,7 @@
 #include <QComboBox>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <QApplication>
 #include <QImage>
@@ -37,6 +38,7 @@ private slots:
     void followLatestTracksTheNewestData();
     void chartSupportsMoreThanEightSeries();
     void hiddenSeriesDoesNotDriveTheView();
+    void paneShowsSerialAndNetworkSourcesTogether();
 };
 
 namespace {
@@ -283,6 +285,72 @@ void TestPlot::hiddenSeriesDoesNotDriveTheView()
     chart.grab(); // force a paint that recomputes the y range
     QVERIFY(chart.xRange().top() > -10.0);
     QVERIFY(chart.xRange().bottom() < 10.0);
+}
+
+void TestPlot::paneShowsSerialAndNetworkSourcesTogether()
+{
+    QTemporaryDir dir;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    egt::serial::SerialService serial(dir.path());
+    egt::plot::NetworkSource network;
+    PlotPane pane(&serial, &network, nullptr);
+    pane.resize(900, 600);
+    pane.show();
+    auto *combo = pane.findChild<QComboBox *>(QStringLiteral("plot.source"));
+    auto *openButton = pane.findChild<QPushButton *>(QStringLiteral("plot.openSerial"));
+    auto *chart = pane.findChild<PlotChart *>();
+    QVERIFY(combo != nullptr);
+    QVERIFY(openButton != nullptr);
+    QVERIFY(chart != nullptr);
+
+    // First source: the simulated serial sensor, attached through the real
+    // open path (DTR/RTS do not exist on sim://).
+    combo->setEditText(QStringLiteral("sim://sensor"));
+    openButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!serial.sessions().isEmpty(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        serial.sessions().first().state == egt::serial::SessionState::Open, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(chart->series(0)->size() > 0, 4000);
+
+    // Second source: loopback TCP text lines. It must get its own parser and
+    // its own chart slots while the first source keeps plotting.
+    combo->setEditText(QStringLiteral("tcp://127.0.0.1:%1").arg(server.serverPort()));
+    openButton->click();
+    QVERIFY(QTest::qWaitFor([&server]() { return server.hasPendingConnections(); }, 3000));
+    QTcpSocket *socket = server.nextPendingConnection();
+    QVERIFY(socket != nullptr);
+    // The pane attaches only after the session turns Open; a socket does not
+    // replay bytes that arrived before a listener existed, so keep feeding.
+    QTimer feeder;
+    int line = 0;
+    connect(&feeder, &QTimer::timeout, socket, [socket, &line]() {
+        socket->write(QByteArray::number(line) + " "
+                      + QByteArray::number(line * 2) + "\n");
+        socket->flush();
+        ++line;
+    });
+    feeder.start(20);
+
+    QTRY_VERIFY_WITH_TIMEOUT(chart->seriesCount() >= 3, 4000);
+    // The first source's earlier names were written when it was alone; wait
+    // for its next batch to pick up the source prefix as well.
+    QTRY_VERIFY_WITH_TIMEOUT(
+        ([&]() {
+            bool serialNamed = false;
+            bool networkNamed = false;
+            for (int index = 0; index < chart->seriesCount(); ++index) {
+                const QString name = chart->seriesName(index);
+                serialNamed = serialNamed || name.contains(QStringLiteral("serial-1."));
+                networkNamed = networkNamed || name.contains(QStringLiteral("net-1."));
+            }
+            return serialNamed && networkNamed;
+        }()),
+        4000);
+    feeder.stop();
+    pane.shutdown();
+    serial.shutdown();
+    network.shutdown();
 }
 
 void TestPlot::printfRulesSplitDifferentMessages()
