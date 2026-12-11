@@ -31,6 +31,14 @@ PlotChart::PlotChart(QWidget *parent) : QWidget(parent)
     setSeriesCount(3);
 }
 
+PlotChart::~PlotChart()
+{
+    for (SeriesBuffer *buffer : m_series) {
+        delete buffer;
+    }
+    m_series.clear();
+}
+
 int PlotChart::seriesCount() const
 {
     return static_cast<int>(m_series.size());

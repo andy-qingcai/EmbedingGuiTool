@@ -16,6 +16,7 @@ class PlotChart : public QWidget {
     Q_OBJECT
 public:
     explicit PlotChart(QWidget *parent = nullptr);
+    ~PlotChart() override;
 
     int seriesCount() const;
     void setSeriesCount(int count);
