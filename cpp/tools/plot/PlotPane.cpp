@@ -825,11 +825,11 @@ void PlotPane::onChartHovered(int series, double x, double y, bool inside)
         return;
     }
     const auto found = m_textAnchors.constFind(meta.sourceId);
-    if (found == m_textAnchors.constEnd() || found->isEmpty()) {
+    if (found == m_textAnchors.constEnd() || found->empty()) {
         clearTextHighlight();
         return;
     }
-    const QList<egt::plot::TextAnchor> &anchors = found.value();
+    const std::deque<egt::plot::TextAnchor> &anchors = found.value();
     auto at = std::lower_bound(anchors.cbegin(), anchors.cend(), x,
                                [](const egt::plot::TextAnchor &anchor, double value) {
                                    return anchor.x < value;
@@ -886,10 +886,12 @@ void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
     constexpr int kMaxTextAnchors = 200000;
     for (const egt::plot::SeriesBatch &batch : batches) {
         if (!batch.anchors.isEmpty()) {
-            QList<egt::plot::TextAnchor> &anchors = m_textAnchors[batch.sourceId];
-            anchors.append(batch.anchors);
-            while (anchors.size() > kMaxTextAnchors) {
-                anchors.removeFirst();
+            std::deque<egt::plot::TextAnchor> &anchors = m_textAnchors[batch.sourceId];
+            for (const egt::plot::TextAnchor &anchor : batch.anchors) {
+                anchors.push_back(anchor);
+            }
+            while (static_cast<int>(anchors.size()) > kMaxTextAnchors) {
+                anchors.pop_front();
             }
         }
         const bool existed = m_catalog.contains(batch.sourceId, batch.series);

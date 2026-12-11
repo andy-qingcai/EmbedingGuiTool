@@ -12,6 +12,8 @@
 #include <QSet>
 #include <QWidget>
 
+#include <deque>
+
 namespace egt {
 class IRecordHighlighter;
 }
@@ -123,7 +125,7 @@ private:
     QList<SourceRuntime> m_runtimes;
     QSet<QString> m_ownedKeys;
     egt::plot::SeriesCatalog m_catalog;
-    QHash<QString, QList<egt::plot::TextAnchor>> m_textAnchors;
+    QHash<QString, std::deque<egt::plot::TextAnchor>> m_textAnchors;
     egt::IRecordHighlighter *m_highlighter = nullptr;
     QString m_highlightedSession;
     qint64 m_lastHighlightNs = 0;
