@@ -3,7 +3,7 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。每一条都写清"做了什么"与"为什么"。
 
-## [未发布] - 2026-12-10
+## [未发布] - 2026-12-12
 
 ### 新增
 
@@ -15,8 +15,8 @@
   确认/NPZ）；网络调试（TCP 客户端/服务端、UDP 回环）；固件 ELF/map；HCI btsnoop；RTT；
   产测自动化（JSON/变量/条件/循环/可视化流程/报告）；浅色/深色/跟随系统主题与设置持久化；
   macOS `.app` 打包。修复大绘图缩放后旧区间不渲染：淘汰点折成有界 min/max 历史，不再丢失。
-  macOS arm64 构建、13 个 QtTest 与 offscreen 冒烟通过；基准 1M 点追加 0.26 ms、折 1200 桶
-  中位 1.98 ms、8×200k 点全范围绘制中位 4.19 ms。
+  macOS arm64 构建、17 个 QtTest 与 offscreen 冒烟通过；基准 1M 点追加 0.26 ms、折 1200 桶
+  中位 1.92 ms、8×200k 点全范围绘制中位 4.14 ms。
 - `.github/workflows/cpp.yml`：C++ 工程的 macOS/Windows/Linux 构建 + 测试 + 基准（仓库无 remote，
   尚未在 Actions 执行）。
 
@@ -28,6 +28,20 @@
 - HCI 日志增加摘要/正则/HEX/地址搜索、文件夹多文件合并、文件列、CSV 导出和双击包分段详情。
 - 绘图支持一个字节流里的 printf 多格式规则、每曲线增益/偏移、多串口并行接入，以及
   `tcp://` / `telnet://` / `udp://` 网络字节源。
+
+### C++ 绘图 P0/P1 优化
+
+- **可见窗口二分索引**：原始环按 x 定位视口首尾，历史块 `lower_bound` + 提前结束；
+  8×1M 点、0.1% 视口的折叠从 ~3.9 ms 降到 ~0.013 ms。`SeriesBuffer::revision()` 为
+  后续渲染缓存提供版本号。
+- **有界 `PlotBridge`**：源 worker 与文件 worker 的批次先进入 512 批 / 16 MiB 队列，
+  40 ms 排空；溢出丢最旧、计数并在下一批标 `gap`，GUI 卡顿不再让 Qt 事件队列无界增长。
+- **缺口断线**：`gap` 标到下一像素列，中心折线在缺口处断开，不会跨丢失数据连线。
+- **`SeriesCatalog`**：`(sourceId, localIndex)` 按需分配 ≤32 个稳定 slot，保留名称、
+  颜色、显示开关、增益与偏移；曲线对话框可编辑全部字段，断开源时只释放该源的 slot。
+- **每源 `ParserRegistry`**：不同串口/网络会话可配置不同解析方式，接入时各用各的配置。
+- **源目录铺路**：`egt_sources` + `SourceHub` / `FileSourceProvider` /
+  `SerialSourceProvider` 与 18 个契约测试；工具界面尚未接线。
 
 ### 说明
 

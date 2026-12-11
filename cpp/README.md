@@ -10,7 +10,7 @@
 |---|---|---|
 | 工作台 shell | 可用 | `IToolModule` / `IToolHost` / `ServiceRegistry` 静态模块；活动栏 + **可拖动/拆分/浮动/上下左右嵌入的 QDockWidget 面板**，当前面板可最大化/还原，日志也是 dock；浅色/深色/跟随系统主题与布局持久化 |
 | 串口调试 | 可用 | 多会话服务（每会话一条 worker）；**每个会话一个独立 dock**，可同时可见/拖动；完整串口参数、按块/按行分帧、文本/HEX、独立发送方式、快捷指令保存/发送、每会话落盘开关；`EGTS` binlog + 可读 `.log`；`sim://perf/echo/sensor/binary/matrix`；绘图可直接用 `tcp://`/`telnet://`/`udp://` 网络字节流 |
-| 绘图 | 可用 | 合成 1M 点基准；**可同时接入多个串口/网络会话或文本日志**；解析方式：自动、key=value、分隔符、正则命名分组、**printf 多格式规则**（一条流里识别多种消息）；每条曲线可设乘性增益/加性偏移；原始环 + 多分辨率历史；每像素 min/max 包络 + 中心连线；固定 60/30 Hz 重绘（与数据到达频率解耦，慢数据也平滑）；鼠标悬停十字线与 x/y/各曲线读数（历史区间标注汇总）；左滑缩小/右滑放大（也支持滚轮/捏合）、拖动平移、双击恢复跟随最新；x<0 不显示 |
+| 绘图 | 可用 | 合成 1M 点基准；**可同时接入多个串口/网络会话或文本日志**；解析方式按数据源分别配置：自动、key=value、分隔符、正则命名分组、**printf 多格式规则**（一条流里识别多种消息）；每条曲线有独立 slot（最多 32）、颜色、显示开关、乘性增益/加性偏移；原始环 + 多分辨率历史；可见窗口二分索引 + 每像素 min/max 包络 + 中心连线，数据缺口处断线；固定 60/30 Hz 重绘（与数据到达频率解耦）；鼠标悬停十字线与 x/y/各曲线读数；左滑缩小/右滑放大（也支持滚轮/捏合）、拖动平移、双击恢复跟随最新；x<0 不显示 |
 | 热图 | 可用 | 接入串口二进制定长帧（帧头/行列/格式/字节序/偏移/帧长可配）；火焰/灰度/Viridis；回放/暂停/逐帧/进度条/跟随最新/帧率 |
 | CRC 计算 | 可用 | 7 个 RevEng 目录模型，检查值 `123456789` 已钉住；HEX 输入与复制 |
 | PPK2 功耗分析 | 可用 | 协议/转换/统计移植、单 probe 线程、上电/调压确认守卫、实时电流曲线、捕获落盘（NPZ 存储式 ZIP + npy v1，numpy 可读）；只在 fake/mock 端口验证 |
@@ -26,8 +26,13 @@
   ring 满时丢最旧字节并计数（界面显示“丢弃”），而不是让内存无限增长。
 * **显示按帧批量**：16 ms 定时器一次最多取 64 KiB；高吞吐时允许显示落后，
   采集线程不受影响。
-* **绘图不在 paint 里遍历百万点**：`SeriesBuffer::minMaxBuckets` 在锁内把可见窗口
-  折成“每像素一个 min/max”，paint 画包络竖线加中心连线；滚轮/拖动只改 x 范围。
+* **绘图不在 paint 里遍历百万点**：`SeriesBuffer::minMaxBuckets` 先把原始环按 x
+  二分定位到可见区间、历史块用 `lower_bound` 跳过窗口外数据，再折成“每像素一个
+  min/max”；paint 画包络竖线加中心连线，滚轮/拖动只改 x 范围。窄视口查询从
+  ~3.9 ms 降到 ~0.013 ms（8×1M 点，0.1% 窗口）。
+* **worker → GUI 有界桥**：绘图批文先进入 512 批 / 16 MiB 的 `PlotBridge`，40 ms
+  排空；溢出丢最旧并计账，下一批标 `gap`，中心线在缺口处断开。GUI 卡顿不会让 Qt
+  事件队列无界增长。
 * **旧数据不丢**：原始环淘汰的点按 256 点一块折成 min/max 历史，历史超过 8192 块
   再两两合并。缩放到任意旧区间仍有包络；状态行区分“共生成”与“已汇总”。内存上限
   是原始环 + 8192 个块的固定开销，不随运行时长增长。
@@ -85,6 +90,7 @@ QT_QPA_PLATFORM=offscreen ./cpp/build/egt_bench
 | 1,000,000 点折成 1200 个像素桶 | 中位 1.98 ms，p95 2.13 ms |
 | 绘制 8 条 × 200,000 点 @1400×700（全范围） | 中位 4.19 ms，p95 4.29 ms |
 | 1,200,000 点 → 100 万原始 + 20 万汇总，全范围 1200 桶 | 中位 1.93 ms，p95 1.98 ms |
+| 8×1,000,000 点，视口占 x 范围 0.1%，1200 桶 | 中位 0.013 ms，p95 0.013 ms |
 
 这些是 C++ 路径的基准，不等于所有工具都已优化；串口真实高波特率、Windows 原生构建、
 真实矩阵/绘图数据仍需实测。
@@ -96,11 +102,11 @@ cpp/
 ├── CMakeLists.txt
 ├── ARCHITECTURE.md      目标形态、依赖方向、线程与 worktree 计划
 ├── platform/            ToolModule / ToolHost / ServiceRegistry / ToolRegistry
-├── core/                RingBuffer、SeriesBuffer、RawSource DTO、LogBus、Settings
+├── core/                RingBuffer、SeriesBuffer、RawSource DTO、SourceHub 源目录、LogBus、Settings
 ├── shell/               MainWindow（主题/布局/模块注册）
 ├── app/                 main + BuiltinTools + benchmark
 ├── tools/serial/        domain（配置/分帧）/ application（门面/服务）/ infrastructure（worker）/ presentation
-├── tools/plot/          domain（数值行）/ application（源 worker）/ presentation（chart/pane）
+├── tools/plot/          domain（数值行/SeriesCatalog）/ application（源 worker/Bridge/ParserRegistry）/ presentation（chart/pane）
 ├── tools/heatmap/       domain（FrameSpec/解码）/ application（源 worker）/ presentation（网格/回放）
 ├── tools/crc/           domain / presentation / module
 ├── tools/ppk2/          domain（协议/转换/统计）/ application（probe 线程）/ infrastructure（QSerialPort/mock/NPZ）/ presentation
@@ -109,7 +115,7 @@ cpp/
 ├── tools/hci/           domain（btsnoop/H4）/ application（worker）/ infrastructure（文件）/ presentation
 ├── tools/rtt/           domain（RSP/控制块/环）/ application（rtt-worker）/ infrastructure（GDB socket）/ presentation
 ├── tools/autotest/      domain（计划/变量/匹配/报告）/ application（worker）/ infrastructure（报告/串口适配）/ presentation（编辑器）
-├── tests/               tst_core / tst_serial / tst_plot / tst_heatmap / tst_crc / tst_shell / tst_app / tst_ppk2 / tst_socket / tst_firmware / tst_hci / tst_rtt / tst_autotest
+├── tests/               17 个测试目标：core / serial / plot / plot_bridge / plot_parser_registry / series_catalog / sources / heatmap / crc / shell / app / ppk2 / socket / firmware / hci / rtt / autotest
 └── scripts/build.sh
 ```
 
@@ -142,7 +148,10 @@ Python 版的行为、领域问题和测试是规格来源；不要照搬它的�
 * 未在真实串口/PPK2 上验证；串口路径只跑过 `sim://` 模拟端点。
 * 没有动态插件加载（静态注册）、i18n；设置与布局只覆盖主题与窗口几何。
 * 绘图支持文本行（自动/key=value/分隔符/正则），仍没有 Python 的二进制 struct 规格、
-  光标与导出。
+  光标与导出。`SeriesBuffer::revision()` 已提供，但按 revision 跳过重复聚合的渲染缓存
+  尚未接入；固定 60/30 Hz 仍会重算可见桶。
+* `SourceHub` / `FileSourceProvider` / `SerialSourceProvider` 已编译并有契约测试，
+  但绘图、热图、产测仍直接使用 `IRawSource` / 各自的文件 worker，跨工具源目录尚未接线。
 * 热图帧历史在 GUI 侧（上限 5000 帧 / 64 MiB），尚未像 Python 版那样由 worker 独占。
 * 只在 macOS arm64 构建过；Windows/Linux 需要对应 Qt 工具链与 CI 验证。
 * Qt 6 使用 LGPLv3/GPL/商业授权；闭源分发需按 LGPL 动态链接或购买商业授权。

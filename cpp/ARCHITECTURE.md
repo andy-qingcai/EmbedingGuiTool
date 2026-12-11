@@ -82,9 +82,14 @@ import 工具；每个消费者都要同一个文件源，不能为此链接串�
 
 ## 4. 绘图/热图
 
-* 渲染在 `QPainter`，列聚合在 worker/查询层；GUI 只画 ≤ 屏幕宽度的桶。
+* 渲染在 `QPainter`，列聚合在 GUI 查询层；GUI 只画 ≤ 屏幕宽度的桶。
 * 原始环 + 多分辨率 min/max 历史（淘汰点不丢旧区间）；超过块上限两两合并。
-* 桶携带 first/last 与中心线，保证放大/平移时列间连续。
+* 可见窗口用二分索引：原始环按 x 定位首尾，历史块 `lower_bound` + 提前结束。
+* 桶携带 first/last 与中心线，保证放大/平移时列间连续；gap 在桶上标
+  `gapBefore`，中心折线在此断开。
+* `SeriesCatalog` 按 `(sourceId, localIndex)` 分配稳定 slot（≤32），带颜色/
+  可见性/增益/偏移；`SeriesBuffer::revision()` 供后续渲染缓存。
+* worker → GUI 经 `PlotBridge`（512 批 / 16 MiB / 40 ms），溢出丢最旧并标 gap。
 * 未来换 `QOpenGLWidget`/QRhi 只改 `ISeriesRenderer` 实现，不动数据层。
 
 ## 5. 分层门禁
@@ -101,7 +106,7 @@ P0 平台契约（本文件）→ P1 串口（含 `IRawSource` 实现，最重�
 P1' 绘图/热图接真实源（可先用 FakeRawSource 并行）→ P2 网络/固件/HCI（独立并行）→
 P3 RTT/PPK2 → P4 产测（依赖串口与运行时）→ P5 主题/设置/布局/打包。
 
-当前状态（2026-12-10）：P0/P1/P1'/P2/P3 已完成并合入；P4 产测在独立 worktree 开发；
-P5 已有主题、设置持久化与 macOS `.app` 打包，Windows 部署与签名未做。
-P1 源目录（`egt_sources` + `SerialSourceProvider`）已在独立 worktree 编译并测试通过，
-工具接线未做。
+当前状态（2026-12-12）：P0/P1/P1'/P2/P3/P4 已完成并合入；P5 已有主题、设置持久化
+与 macOS `.app` 打包，Windows 部署与签名未做。绘图 P0 优化（可见区间索引、
+有界桥、gap 断线）与 P1（SeriesCatalog、每源 ParserRegistry）已合入并有测试；
+`egt_sources` 源目录库与契约测试已合入，工具界面尚未接线。
