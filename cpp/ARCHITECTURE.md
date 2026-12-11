@@ -88,7 +88,7 @@ import 工具；每个消费者都要同一个文件源，不能为此链接串�
 * 桶携带 first/last 与中心线，保证放大/平移时列间连续；gap 在桶上标
   `gapBefore`，中心折线在此断开。
 * `SeriesCatalog` 按 `(sourceId, localIndex)` 分配稳定 slot（≤32），带颜色/
-  可见性/增益/偏移；`SeriesBuffer::revision()` 供后续渲染缓存。
+  可见性/增益/偏移；`PlotChart` 按 `SeriesBuffer::revision()` 与视口缓存桶数组。
 * worker → GUI 经 `PlotBridge`（512 批 / 16 MiB / 40 ms），溢出丢最旧并标 gap。
 * 未来换 `QOpenGLWidget`/QRhi 只改 `ISeriesRenderer` 实现，不动数据层。
 

@@ -148,8 +148,7 @@ Python 版的行为、领域问题和测试是规格来源；不要照搬它的�
 * 未在真实串口/PPK2 上验证；串口路径只跑过 `sim://` 模拟端点。
 * 没有动态插件加载（静态注册）、i18n；设置与布局只覆盖主题与窗口几何。
 * 绘图支持文本行（自动/key=value/分隔符/正则），仍没有 Python 的二进制 struct 规格、
-  光标与导出。`SeriesBuffer::revision()` 已提供，但按 revision 跳过重复聚合的渲染缓存
-  尚未接入；固定 60/30 Hz 仍会重算可见桶。
+  光标与导出。空闲重绘已按 revision 复用桶缓存，但视口一变仍需重新折叠可见窗口。
 * `SourceHub` / `FileSourceProvider` / `SerialSourceProvider` 已编译并有契约测试，
   但绘图、热图、产测仍直接使用 `IRawSource` / 各自的文件 worker，跨工具源目录尚未接线。
 * 热图帧历史在 GUI 侧（上限 5000 帧 / 64 MiB），尚未像 Python 版那样由 worker 独占。

@@ -99,8 +99,8 @@ file worker ───┘                  │  bounded queue 256 chunks / 8 MiB
 - 可见窗口查询已经是索引的：原始环二分、历史块 lower_bound，0.1% 视口约
   0.013 ms（8×1M 点）；全范围查询仍是 O(可见原始点)，约 1.9 ms/1M 点。
 - `valueAt()` 对原始环是二分查找，hover 很便宜。
-- 60/30 Hz 固定重绘与数据频率解耦；数据静态时仍会重绘。`revision()` 已就绪，
-  但 render cache 尚未接入。
+- 60/30 Hz 固定重绘与数据频率解耦；`PlotChart` 按 `(revision, xMin, xMax, 像素宽)`
+  缓存每曲线桶数组，静态画面只重画、不重新折叠。32 条曲线、1400 px 时缓存约 1 MB。
 - 每源一个线程/定时器，源多时线程数线性增长。
 
 ## 6. 已完成 / 待做
@@ -108,7 +108,8 @@ file worker ───┘                  │  bounded queue 256 chunks / 8 MiB
 ### 已完成（P0）
 
 1. **可见区间索引**：原始环二分、历史块 lower_bound/提前结束。
-2. **revision**：追加/清空/变换/gap 递增；渲染缓存留给后续。
+2. **revision + 渲染缓存**：追加/清空/变换/gap 递增；`PlotChart` 按 revision 与
+   视口缓存每曲线桶数组，空闲重绘不重新聚合。
 3. **有界 PlotBridge**：512 批 / 16 MiB，40 ms 排空，溢出丢最旧并标 gap；
    源 worker 与文件 worker 都走它。
 4. **gap 进入绘制**：中心折线在缺口处断开，状态栏显示桥丢弃批数。
@@ -125,8 +126,7 @@ file worker ───┘                  │  bounded queue 256 chunks / 8 MiB
 ### 待做（P1/P2）
 
 1. 把绘图/热图/产测的源接入 `SourceHub`；多文件源、源断开自动收敛、按源暂停。
-2. 用 `revision` 做渲染缓存，静态画面跳过重复聚合。
-3. 把 8×1M 窄视口基准纳入 CI 阈值；补多源/桥溢出的长时间压力测试。
+2. 把 8×1M 窄视口基准纳入 CI 阈值；补多源/桥溢出的长时间压力测试。
 4. 解析长行/正则复杂度上限、pattern cache 上限。
 5. 可选把聚合移到独立 plot store 线程，GUI 只画不可变 RenderFrame。
 
