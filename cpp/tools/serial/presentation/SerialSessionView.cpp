@@ -45,6 +45,7 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
     m_header = new QLabel(this);
     m_header->setText(QStringLiteral("%1 · %2").arg(m_config.displayName(), m_config.describe()));
     m_closeButton = new QPushButton(QStringLiteral("关闭"), this);
+    m_closeButton->setObjectName(QStringLiteral("serial.close"));
     m_framingCombo = new QComboBox(this);
     m_framingCombo->addItem(QStringLiteral("按块"), static_cast<int>(FramingMode::Chunk));
     m_framingCombo->addItem(QStringLiteral("按行"), static_cast<int>(FramingMode::Line));
@@ -55,6 +56,11 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
     m_captureCheck = new QCheckBox(QStringLiteral("本会话落盘"), this);
     m_captureCheck->setObjectName(QStringLiteral("serial.capture"));
     m_captureCheck->setToolTip(QStringLiteral("本会话的原始字节与收发日志写入 sessions/"));
+    m_pauseButton = new QPushButton(QStringLiteral("暂停"), this);
+    m_pauseButton->setObjectName(QStringLiteral("serial.pause"));
+    m_pauseButton->setCheckable(true);
+    m_pauseButton->setToolTip(
+        QStringLiteral("只暂停文本显示；串口继续接收并落盘，便于滚动查看已有数据"));
 
     auto *head = new QHBoxLayout();
     head->addWidget(m_header, 1);
@@ -62,6 +68,7 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
     head->addWidget(m_framingCombo);
     head->addWidget(m_modeCombo);
     head->addWidget(m_captureCheck);
+    head->addWidget(m_pauseButton);
     head->addWidget(m_closeButton);
 
     m_view = new QPlainTextEdit(this);
@@ -109,6 +116,8 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
     layout->addLayout(quickRow);
     layout->addWidget(m_stats);
 
+    connect(m_pauseButton, &QPushButton::toggled, this,
+            [this](bool paused) { setPaused(paused); });
     connect(m_closeButton, &QPushButton::clicked, this, [this]() {
         if (m_onClose) {
             m_onClose();
@@ -215,6 +224,35 @@ void SerialSessionView::appendHexRecord(const StreamRecord &record)
     appendPlainText(line);
 }
 
+void SerialSessionView::setPaused(bool paused)
+{
+    if (m_paused == paused) {
+        return;
+    }
+    m_paused = paused;
+    if (paused) {
+        m_pausedRecords = 0;
+        m_pausedBytes = 0;
+        appendNotice(QStringLiteral("显示已暂停；串口仍在接收并落盘"));
+    } else {
+        appendNotice(QStringLiteral("显示已恢复；暂停期间 %1 条 / %2 B 未显示（已落盘）")
+                         .arg(m_pausedRecords)
+                         .arg(m_pausedBytes));
+    }
+    updatePauseButton();
+}
+
+void SerialSessionView::updatePauseButton()
+{
+    if (m_pauseButton == nullptr) {
+        return;
+    }
+    const QSignalBlocker blocker(m_pauseButton);
+    m_pauseButton->setChecked(m_paused);
+    m_pauseButton->setText(m_paused ? QStringLiteral("继续") : QStringLiteral("暂停"));
+    m_pauseButton->setEnabled(!m_sessionClosed);
+}
+
 void SerialSessionView::appendRecords(const QList<StreamRecord> &records)
 {
     // Display budget per worker batch (roughly 16 ms). The serial worker and
@@ -222,6 +260,15 @@ void SerialSessionView::appendRecords(const QList<StreamRecord> &records)
     // megabytes of text at once.
     constexpr int kBatchBudget = 8192;
     constexpr size_t kMaxAnchors = 2000;
+    if (m_paused) {
+        for (const StreamRecord &record : records) {
+            if (record.sessionId == m_sessionId) {
+                ++m_pausedRecords;
+                m_pausedBytes += static_cast<quint64>(std::max(0, record.length()));
+            }
+        }
+        return;
+    }
     struct PendingAnchor {
         qint64 timestampNs = 0;
         int startOffset = 0;
@@ -376,10 +423,14 @@ void SerialSessionView::appendNotice(const QString &text)
 
 void SerialSessionView::applySnapshot(const SessionSnapshot &snapshot)
 {
-    if (snapshot.state == SessionState::Closed || snapshot.state == SessionState::Error) {
-        m_textAnchors.clear();
+    m_sessionClosed =
+        snapshot.state == SessionState::Closed || snapshot.state == SessionState::Error;
+    if (m_sessionClosed) {
         clearHighlight();
     }
+    m_closeButton->setText(m_sessionClosed ? QStringLiteral("关闭面板")
+                                           : QStringLiteral("关闭"));
+    updatePauseButton();
     m_header->setText(QStringLiteral("%1 · %2 · %3")
                           .arg(snapshot.config.displayName(), snapshot.config.describe(),
                                sessionStateText(snapshot.state)));

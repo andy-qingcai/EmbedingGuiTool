@@ -49,6 +49,8 @@ private slots:
     void serialViewHighlightsTheRecordNearestATimestamp();
     void chartEmitsTheNearestCurveOnHover();
     void paneForwardsAHoverToTheSerialHighlighter();
+    void serialViewPausesOnlyTheDisplay();
+    void serialViewKeepsTextAfterTheSessionCloses();
 };
 
 namespace {
@@ -630,6 +632,84 @@ void TestPlot::paneForwardsAHoverToTheSerialHighlighter()
     serial.closeSession(sessionId);
     pane.shutdown();
     serial.shutdown();
+}
+
+void TestPlot::serialViewPausesOnlyTheDisplay()
+{
+    egt::serial::SerialSessionView view(
+        QStringLiteral("s1"), egt::serial::SerialConfig{QStringLiteral("sim://sensor")},
+        egt::serial::FramingMode::Line, [](egt::serial::FramingMode) {},
+        [](const QByteArray &) {}, []() {}, [](bool) {}, nullptr);
+    auto *pause = view.findChild<QPushButton *>(QStringLiteral("serial.pause"));
+    auto *edit = view.findChild<QPlainTextEdit *>();
+    QVERIFY(pause != nullptr);
+    QVERIFY(edit != nullptr);
+
+    auto makeRecord = [](int index) {
+        egt::serial::StreamRecord record;
+        record.sessionId = QStringLiteral("s1");
+        record.direction = egt::serial::Direction::Rx;
+        record.kind = egt::serial::RecordKind::Line;
+        record.timestampNs = (index + 1) * 1000;
+        record.text = QStringLiteral("line %1\n").arg(index);
+        return record;
+    };
+    view.appendRecords({makeRecord(0)});
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("line 0")));
+
+    pause->click();
+    QVERIFY(view.isPaused());
+    QCOMPARE(pause->text(), QStringLiteral("继续"));
+    view.appendRecords({makeRecord(1), makeRecord(2), makeRecord(3)});
+    QVERIFY(!edit->toPlainText().contains(QStringLiteral("line 1")));
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("显示已暂停")));
+
+    pause->click();
+    QVERIFY(!view.isPaused());
+    QCOMPARE(pause->text(), QStringLiteral("暂停"));
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("显示已恢复")));
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("line 0")));
+    view.appendRecords({makeRecord(4)});
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("line 4")));
+    QVERIFY(!edit->toPlainText().contains(QStringLiteral("line 1")));
+}
+
+void TestPlot::serialViewKeepsTextAfterTheSessionCloses()
+{
+    egt::serial::SerialSessionView view(
+        QStringLiteral("s1"), egt::serial::SerialConfig{QStringLiteral("sim://sensor")},
+        egt::serial::FramingMode::Line, [](egt::serial::FramingMode) {},
+        [](const QByteArray &) {}, []() {}, [](bool) {}, nullptr);
+    QList<egt::serial::StreamRecord> records;
+    for (int i = 0; i < 3; ++i) {
+        egt::serial::StreamRecord record;
+        record.sessionId = QStringLiteral("s1");
+        record.direction = egt::serial::Direction::Rx;
+        record.kind = egt::serial::RecordKind::Line;
+        record.timestampNs = (i + 1) * 1000;
+        record.text = QStringLiteral("kept %1\n").arg(i);
+        records.append(record);
+    }
+    view.appendRecords(records);
+    egt::serial::SessionSnapshot snapshot;
+    snapshot.id = QStringLiteral("s1");
+    snapshot.config = egt::serial::SerialConfig{QStringLiteral("sim://sensor")};
+    snapshot.state = egt::serial::SessionState::Closed;
+    view.applySnapshot(snapshot);
+
+    auto *edit = view.findChild<QPlainTextEdit *>();
+    auto *close = view.findChild<QPushButton *>(QStringLiteral("serial.close"));
+    auto *pause = view.findChild<QPushButton *>(QStringLiteral("serial.pause"));
+    QVERIFY(edit != nullptr);
+    QVERIFY(close != nullptr);
+    QVERIFY(pause != nullptr);
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("kept 2")));
+    QCOMPARE(close->text(), QStringLiteral("关闭面板"));
+    QVERIFY(!pause->isEnabled());
+    // The retained records keep their anchors, so hovering the old curve can
+    // still reveal them after the port is closed.
+    QVERIFY(view.highlightAt(2500));
+    QCOMPARE(edit->textCursor().block().text(), QStringLiteral("kept 1"));
 }
 
 QTEST_MAIN(TestPlot)

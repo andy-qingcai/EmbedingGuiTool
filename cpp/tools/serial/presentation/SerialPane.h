@@ -29,7 +29,6 @@ public:
 
 signals:
     void sessionPaneRequested(const QString &sessionId, const egt::serial::SessionSnapshot &snapshot);
-    void sessionPaneClosed(const QString &sessionId);
 
 private slots:
     void refreshPorts();

@@ -23,9 +23,15 @@ public:
     bool highlightAt(qint64 timestampNs);
     void clearHighlight();
 
+signals:
+    /// The user asked to remove this dock after its session had already
+    /// closed. The pane keeps the received text for analysis until then.
+    void paneCloseRequested(const QString &sessionId);
+
 private:
     SerialService *m_service = nullptr;
     QString m_sessionId;
+    SessionState m_state = SessionState::Closed;
     SerialSessionView *m_view = nullptr;
 };
 

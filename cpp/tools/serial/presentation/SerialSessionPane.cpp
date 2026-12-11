@@ -10,7 +10,7 @@ namespace egt::serial {
 
 SerialSessionPane::SerialSessionPane(SerialService *service, const SessionSnapshot &snapshot,
                                      Settings *settings, QWidget *parent)
-    : QWidget(parent), m_service(service), m_sessionId(snapshot.id)
+    : QWidget(parent), m_service(service), m_sessionId(snapshot.id), m_state(snapshot.state)
 {
     const FramingMode initialFraming = settings != nullptr
         ? static_cast<FramingMode>(settings->intValue(QStringLiteral("serial/framing"), 0))
@@ -33,7 +33,15 @@ SerialSessionPane::SerialSessionPane(SerialService *service, const SessionSnapsh
                 m_view->appendNotice(error);
             }
         },
-        [this]() { m_service->closeSession(m_sessionId); },
+        [this]() {
+            if (m_state == SessionState::Closed || m_state == SessionState::Error) {
+                // The port is already closed; the first click closed it and
+                // kept this pane so the text could still be analysed.
+                emit paneCloseRequested(m_sessionId);
+            } else {
+                m_service->closeSession(m_sessionId);
+            }
+        },
         [this](bool enabled) { m_service->setCapture(m_sessionId, enabled); },
         settings, this);
     m_view->applySnapshot(snapshot);
@@ -50,6 +58,7 @@ SerialSessionPane::SerialSessionPane(SerialService *service, const SessionSnapsh
     connect(m_service, &SerialService::sessionChanged, this,
             [this](const SessionSnapshot &changed) {
                 if (changed.id == m_sessionId) {
+                    m_state = changed.state;
                     m_view->applySnapshot(changed);
                 }
             });

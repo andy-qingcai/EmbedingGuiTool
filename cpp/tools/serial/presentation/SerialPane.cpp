@@ -268,9 +268,11 @@ void SerialPane::closeAllSessions()
 void SerialPane::onSessionChanged(const SessionSnapshot &snapshot)
 {
     if (snapshot.state == SessionState::Closed) {
-        emit sessionPaneClosed(snapshot.id);
+        // Keep the pane: its received text is often the only thing left to
+        // analyse after a port closes. The user removes it with its button.
         m_ownedSessions.removeAll(snapshot.id);
-        m_status->setText(QStringLiteral("会话已关闭"));
+        m_status->setText(QStringLiteral("会话已关闭；文本保留，可继续查看/复制"));
+        emit sessionPaneRequested(snapshot.id, snapshot);
         return;
     }
     emit sessionPaneRequested(snapshot.id, snapshot);

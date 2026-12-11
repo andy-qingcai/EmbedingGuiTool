@@ -36,6 +36,11 @@ public:
     void appendRecords(const QList<StreamRecord> &records);
     void appendNotice(const QString &text);
     void applySnapshot(const SessionSnapshot &snapshot);
+    /// Freeze only the display; the port keeps receiving and the capture file
+    /// keeps recording. Records that arrive while paused are counted, not
+    /// buffered, so the widget stays bounded.
+    void setPaused(bool paused);
+    bool isPaused() const { return m_paused; }
 
     /// Reveal the record nearest `timestampNs`: select it, scroll it to the
     /// centre and paint a temporary highlight. False when that record is not
@@ -56,6 +61,7 @@ private:
     void loadQuickCommands();
     void persistQuickCommands();
     void updateQuickButtons();
+    void updatePauseButton();
 
     struct TextAnchor {
         qint64 timestampNs = 0;
@@ -84,6 +90,7 @@ private:
     QPushButton *m_deleteCommandButton = nullptr;
     QCheckBox *m_enterCheck = nullptr;
     QPushButton *m_sendButton = nullptr;
+    QPushButton *m_pauseButton = nullptr;
     QPushButton *m_closeButton = nullptr;
     QLineEdit *m_sendEdit = nullptr;
     QPlainTextEdit *m_view = nullptr;
@@ -94,6 +101,10 @@ private:
     QLabel *m_header = nullptr;
     QLabel *m_stats = nullptr;
     bool m_hex = false;
+    bool m_paused = false;
+    bool m_sessionClosed = false;
+    quint64 m_pausedRecords = 0;
+    quint64 m_pausedBytes = 0;
 };
 
 } // namespace egt::serial

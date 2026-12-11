@@ -82,8 +82,11 @@ public:
                           QObject::connect(pane, &serial::SerialPane::sessionPaneRequested, pane,
                                            [this](const QString &sessionId,
                                                   const serial::SessionSnapshot &snapshot) {
-                                               if (m_sessionPanes.contains(sessionId)
-                                                   || m_host == nullptr) {
+                                               const auto existing =
+                                                   m_sessionPanes.constFind(sessionId);
+                                               if (m_host == nullptr
+                                                   || (existing != m_sessionPanes.cend()
+                                                       && !existing.value().isNull())) {
                                                    return;
                                                }
                                                const QString paneId =
@@ -104,21 +107,27 @@ public:
                                                             m_highlighter->addView(sessionId,
                                                                                   sessionPane);
                                                         }
+                                                        QObject::connect(
+                                                            sessionPane,
+                                                            &serial::SerialSessionPane::
+                                                                paneCloseRequested,
+                                                            sessionPane,
+                                                            [this](const QString &closedId) {
+                                                                m_sessionPanes.remove(closedId);
+                                                                if (m_highlighter) {
+                                                                    m_highlighter->removeView(
+                                                                        closedId);
+                                                                }
+                                                                if (m_host != nullptr) {
+                                                                    m_host->removePane(
+                                                                        QStringLiteral(
+                                                                            "serial.session.%1")
+                                                                            .arg(closedId));
+                                                                }
+                                                            });
                                                         return sessionPane;
                                                     },
                                                     PaneSpec::Placement::Split});
-                                           });
-                          QObject::connect(pane, &serial::SerialPane::sessionPaneClosed, pane,
-                                           [this](const QString &sessionId) {
-                                               m_sessionPanes.remove(sessionId);
-                                               if (m_highlighter) {
-                                                   m_highlighter->removeView(sessionId);
-                                               }
-                                               if (m_host != nullptr) {
-                                                   m_host->removePane(
-                                                       QStringLiteral("serial.session.%1")
-                                                           .arg(sessionId));
-                                               }
                                            });
                           return pane;
                       }});
