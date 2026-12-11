@@ -38,6 +38,7 @@ private slots:
     void followLatestTracksTheNewestData();
     void chartSupportsMoreThanEightSeries();
     void hiddenSeriesDoesNotDriveTheView();
+    void idleRepaintsReuseTheBucketCache();
     void paneShowsSerialAndNetworkSourcesTogether();
 };
 
@@ -285,6 +286,36 @@ void TestPlot::hiddenSeriesDoesNotDriveTheView()
     chart.grab(); // force a paint that recomputes the y range
     QVERIFY(chart.xRange().top() > -10.0);
     QVERIFY(chart.xRange().bottom() < 10.0);
+}
+
+void TestPlot::idleRepaintsReuseTheBucketCache()
+{
+    PlotChart chart;
+    chart.resize(400, 240);
+    chart.setSeriesCount(2);
+    chart.setXRange(0, 10);
+    for (int i = 0; i < 10; ++i) {
+        chart.series(0)->append(i * 0.5, std::sin(i * 0.3));
+        chart.series(1)->append(i * 0.5, std::cos(i * 0.3));
+    }
+    chart.grab();
+    const quint64 first = chart.bucketRebuildCount();
+    QVERIFY(first >= 1);
+    chart.grab();
+    QCOMPARE(chart.bucketRebuildCount(), first);
+
+    // New data changes the buffer revision and must refold both series.
+    chart.series(0)->append(5.5, 0.25);
+    chart.grab();
+    QVERIFY(chart.bucketRebuildCount() > first);
+    const quint64 afterAppend = chart.bucketRebuildCount();
+    chart.grab();
+    QCOMPARE(chart.bucketRebuildCount(), afterAppend);
+
+    // A viewport change (here a resize) also invalidates the cache.
+    chart.resize(520, 240);
+    chart.grab();
+    QVERIFY(chart.bucketRebuildCount() > afterAppend);
 }
 
 void TestPlot::paneShowsSerialAndNetworkSourcesTogether()

@@ -1,12 +1,13 @@
 #pragma once
 
+#include "core/SeriesBuffer.h"
+
 #include <QColor>
 #include <QPointF>
 #include <QStringList>
 #include <QWidget>
 #include <vector>
 
-class SeriesBuffer;
 class QTimer;
 
 /// A QPainter chart built for large series: it never walks a million points at
@@ -41,6 +42,9 @@ public:
     void setFollowLatest(bool follow);
     void setRefreshIntervalMs(int intervalMs);
     int refreshIntervalMs() const;
+    /// Number of times a visible series had to fold its data. Stays flat
+    /// across idle repaints of an unchanged view.
+    quint64 bucketRebuildCount() const;
 
 signals:
     void painted(qint64 elapsedMs, int bucketsDrawn);
@@ -62,10 +66,20 @@ private:
     QRect plotRect() const;
     void drawHover(QPainter &painter, const QRect &plot, bool dark);
 
+    struct BucketCache {
+        quint64 revision = ~quint64(0);
+        double xMin = 0;
+        double xMax = 0;
+        int pixels = 0;
+        std::vector<PlotBucket> buckets;
+    };
+
     std::vector<SeriesBuffer *> m_series;
+    std::vector<BucketCache> m_bucketCache;
     std::vector<int> m_colorIndexes;
     std::vector<bool> m_visible;
     QStringList m_names;
+    quint64 m_bucketRebuilds = 0;
     QPointF m_mousePos;
     bool m_mouseInside = false;
     QTimer *m_refreshTimer = nullptr;

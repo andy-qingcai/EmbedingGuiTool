@@ -52,8 +52,12 @@ void PlotChart::setSeriesCount(int count)
     while (static_cast<int>(m_series.size()) < count) {
         const int index = static_cast<int>(m_series.size());
         m_series.push_back(new SeriesBuffer(1024 * 1024));
+        m_bucketCache.emplace_back();
         m_colorIndexes.push_back(index);
         m_visible.push_back(true);
+    }
+    while (static_cast<int>(m_bucketCache.size()) > count) {
+        m_bucketCache.pop_back();
     }
     while (static_cast<int>(m_colorIndexes.size()) > count) {
         m_colorIndexes.pop_back();
@@ -185,6 +189,11 @@ int PlotChart::refreshIntervalMs() const
     return m_refreshTimer->interval();
 }
 
+quint64 PlotChart::bucketRebuildCount() const
+{
+    return m_bucketRebuilds;
+}
+
 namespace {
 void clampViewToZero(double *xMin, double *xMax)
 {
@@ -278,24 +287,36 @@ void PlotChart::paintEvent(QPaintEvent *)
     const int width = std::max(1, this->width());
     const QRect plot = plotRect();
     const int plotWidth = plot.width();
-    std::vector<std::vector<PlotBucket>> buckets;
+    static const std::vector<PlotBucket> kNoBuckets;
+    std::vector<const std::vector<PlotBucket> *> buckets;
     buckets.reserve(m_series.size());
     double yMin = 1e300;
     double yMax = -1e300;
     for (int index = 0; index < seriesCount(); ++index) {
         if (!seriesVisible(index)) {
-            buckets.emplace_back(static_cast<size_t>(plotWidth));
+            buckets.push_back(&kNoBuckets);
             continue;
         }
-        std::vector<PlotBucket> folded =
-            m_series[index]->minMaxBuckets(m_xMin, m_xMax, plotWidth);
+        SeriesBuffer *buffer = m_series[index];
+        BucketCache &cache = m_bucketCache[static_cast<size_t>(index)];
+        const quint64 revision = buffer->revision();
+        if (cache.revision != revision || cache.xMin != m_xMin || cache.xMax != m_xMax
+            || cache.pixels != plotWidth) {
+            cache.buckets = buffer->minMaxBuckets(m_xMin, m_xMax, plotWidth);
+            cache.revision = revision;
+            cache.xMin = m_xMin;
+            cache.xMax = m_xMax;
+            cache.pixels = plotWidth;
+            ++m_bucketRebuilds;
+        }
+        const std::vector<PlotBucket> &folded = cache.buckets;
         for (const PlotBucket &bucket : folded) {
             if (bucket.has) {
                 yMin = std::min(yMin, bucket.min);
                 yMax = std::max(yMax, bucket.max);
             }
         }
-        buckets.push_back(std::move(folded));
+        buckets.push_back(&folded);
     }
     if (yMin > yMax) {
         yMin = -1;
@@ -325,7 +346,7 @@ void PlotChart::paintEvent(QPaintEvent *)
     const double yRange = m_yMax - m_yMin;
     int drawn = 0;
     for (size_t s = 0; s < buckets.size(); ++s) {
-        const std::vector<PlotBucket> &folded = buckets[s];
+        const std::vector<PlotBucket> &folded = *buckets[s];
         if (!m_visible[s]) {
             continue;
         }
