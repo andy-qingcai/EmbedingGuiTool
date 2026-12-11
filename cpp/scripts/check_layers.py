@@ -63,6 +63,10 @@ def main() -> int:
                     problems.append(f"{rel}: transport include outside infrastructure: {include}")
         if rel.parts[0] == "platform" and any(i.startswith("tools/") for i in includes):
             problems.append(f"{rel}: platform imports a tool")
+        # The kernel is the shared vocabulary (the source catalogue lives
+        # there), so it must never learn about a tool.
+        if rel.parts[0] == "core" and any(i.startswith("tools/") for i in includes):
+            problems.append(f"{rel}: core imports a tool")
     if problems:
         print("\n".join(problems))
         return 1

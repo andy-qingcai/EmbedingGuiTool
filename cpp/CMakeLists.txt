@@ -18,6 +18,16 @@ add_library(egt_core STATIC
 target_include_directories(egt_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(egt_core PUBLIC Qt6::Core Qt6::SerialPort)
 
+# Workbench source catalogue: provider-neutral source metadata, push/pull
+# attach points and the built-in file source. QtCore only, no Widgets and no
+# tool headers. Tool-specific providers live with their tool.
+add_library(egt_sources STATIC
+    core/source/SourceHub.cpp
+    core/source/FileSourceProvider.cpp
+)
+target_include_directories(egt_sources PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(egt_sources PUBLIC Qt6::Core)
+
 # Plot domain: pure QtCore, no widgets. The catalog owns series identity and
 # display metadata; the chart consumes it through plain slot numbers.
 add_library(egt_plot_domain STATIC
@@ -39,9 +49,10 @@ add_library(egt_tool_serial STATIC
     tools/serial/domain/Framing.cpp
     tools/serial/application/SerialApi.cpp
     tools/serial/application/SerialService.cpp
+    tools/serial/application/SerialSourceProvider.cpp
     tools/serial/infrastructure/SerialWorker.cpp
 )
-target_link_libraries(egt_tool_serial PUBLIC egt_platform Qt6::SerialPort)
+target_link_libraries(egt_tool_serial PUBLIC egt_platform egt_sources Qt6::SerialPort)
 
 add_library(egt_ui STATIC
     shell/MainWindow.cpp
@@ -133,6 +144,14 @@ add_test(NAME tst_heatmap COMMAND tst_heatmap)
 add_executable(tst_serial tests/tst_serial.cpp)
 target_link_libraries(tst_serial PRIVATE egt_tool_serial Qt6::Test)
 add_test(NAME tst_serial COMMAND tst_serial)
+
+# egt_sources comes in through egt_tool_serial's PUBLIC link; naming it here
+# too only produces a duplicate-library warning.
+add_executable(tst_sources tests/tst_sources.cpp)
+target_link_libraries(tst_sources PRIVATE egt_tool_serial Qt6::Test)
+add_test(NAME tst_sources COMMAND tst_sources)
+set_tests_properties(tst_sources PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 foreach(_egt_tool_test hci firmware socket rtt ppk2 autotest)
     if(TARGET tst_${_egt_tool_test} AND NOT TEST tst_${_egt_tool_test})
         add_test(NAME tst_${_egt_tool_test} COMMAND tst_${_egt_tool_test})

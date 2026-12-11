@@ -9,7 +9,7 @@
 app (composition root: CLI, 注册模块, 关机)
  └─ shell (MainWindow: 页签/活动栏/日志/状态栏)
      └─ platform (IToolModule / IToolHost / ServiceRegistry)
-         └─ core (RingBuffer / SeriesBuffer / RawSource DTO / LogBus)
+         └─ core (SourceHub 源目录 / RingBuffer / SeriesBuffer / RawSource DTO / LogBus)
              └─ Qt Core
 
 tools/<x> (静态库)
@@ -20,7 +20,7 @@ tools/<x> (静态库)
 
 tools 之间：只经对方发布的 application 接口（当前是 `egt::IRawSource`）；
 消费者在己方 infrastructure 写适配器。domain/application 不 import 别的工具。
-平台永不 import 工具。
+平台与 core 永不 import 工具。`core/source` 的源目录是 P1 铺路，尚未接线（见 §3.1）。
 ```
 
 每个工具的目标名固定为 `egt_tool_<id>`，对外只暴露模块工厂：
@@ -56,6 +56,30 @@ source worker (串口/FILE/socket)
 * 锁内不调监听器、不进上游 source；回调只做入队。
 * 关机顺序固定：绘图 → 热图 → 产测 → 网络 → 串口 → PPK2（按依赖调整）。
 
+### 3.1 源目录（SourceHub，P1 铺路，尚未接线）
+
+`core/source/SourceHub` 把"谁能喂数据"从具体工具里拿出来：生产者注册
+`ISourceProvider`，发布 `SourceInfo`（带 provider 命名空间的 `id`、原生 `sessionId`、
+kind、标题、时基、投递方式、能力、状态、说明）；消费者按 id 接入，不需要知道
+字节来自串口、socket、RTT 还是文件。
+
+* **Push**：实时通道在**自己的 worker 线程**上回调监听器，消费者只入有界队列并
+  接受丢弃；**Pull**：消费者在自己的 worker 上 `read()`，有限文件因此无损。
+* 打开硬件/连接是独立的 `ISourceOpener`，只读的消费者不可能顺手把端口打开。
+* `id` 与 `RawChunk::sessionId` 分开：`id` 是目录内的唯一名（`serial:serial-1`），
+  `sessionId` 是生产者自己的名字，消费者按它过滤。
+* 目录只保存 provider、转发调用；"`unsubscribe` 返回后不再有回调"由每个 provider
+  自己保证（串口适配器在自己的锁内 fan-out）。
+* 现在的接入顺序：组合根创建 hub → 注册 `FileSourceProvider` 与
+  `SerialSourceProvider` → 串口模块把 `sessionChanged` 连到
+  `SourceHub::notifySourcesChanged()` → 绘图/热图/产测的 worker 改用
+  `SourceInfo` + `attach`/`read`。本次只落地库与测试，未改任何工具界面。
+
+`FileSourceProvider` 带文件 I/O，却放在 core：它只依赖 QtCore，而 core 不允许
+import 工具；每个消费者都要同一个文件源，不能为此链接串口工具。若文件源以后长出
+真正的 infrastructure（跟随增长文件、监听目录、远端路径），把它移进独立的
+`egt_source_file` 库即可，调用方只认 `ISourceProvider` / `ISourceReader`。
+
 ## 4. 绘图/热图
 
 * 渲染在 `QPainter`，列聚合在 worker/查询层；GUI 只画 ≤ 屏幕宽度的桶。
@@ -79,3 +103,5 @@ P3 RTT/PPK2 → P4 产测（依赖串口与运行时）→ P5 主题/设置/布�
 
 当前状态（2026-12-10）：P0/P1/P1'/P2/P3 已完成并合入；P4 产测在独立 worktree 开发；
 P5 已有主题、设置持久化与 macOS `.app` 打包，Windows 部署与签名未做。
+P1 源目录（`egt_sources` + `SerialSourceProvider`）已在独立 worktree 编译并测试通过，
+工具接线未做。
