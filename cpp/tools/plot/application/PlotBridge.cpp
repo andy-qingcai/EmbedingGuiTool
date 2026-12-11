@@ -123,6 +123,14 @@ void PlotBridge::stop()
     deliver();
 }
 
+void PlotBridge::clear()
+{
+    QMutexLocker locker(&m_mutex);
+    m_queue.clear();
+    m_queuedBytes = 0;
+    m_gapPending = true;
+}
+
 void PlotBridge::onTimeout()
 {
     {

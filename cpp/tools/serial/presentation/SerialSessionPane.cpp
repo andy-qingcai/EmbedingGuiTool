@@ -1,6 +1,7 @@
 #include "tools/serial/presentation/SerialSessionPane.h"
 
 #include "core/Settings.h"
+#include "platform/StreamPause.h"
 #include "tools/serial/application/SerialService.h"
 #include "tools/serial/presentation/SerialSessionView.h"
 
@@ -9,8 +10,10 @@
 namespace egt::serial {
 
 SerialSessionPane::SerialSessionPane(SerialService *service, const SessionSnapshot &snapshot,
+                                     egt::IStreamPauseController *pauseController,
                                      Settings *settings, QWidget *parent)
-    : QWidget(parent), m_service(service), m_sessionId(snapshot.id), m_state(snapshot.state)
+    : QWidget(parent), m_service(service), m_pauseController(pauseController),
+      m_sessionId(snapshot.id), m_state(snapshot.state)
 {
     const FramingMode initialFraming = settings != nullptr
         ? static_cast<FramingMode>(settings->intValue(QStringLiteral("serial/framing"), 0))
@@ -44,6 +47,11 @@ SerialSessionPane::SerialSessionPane(SerialService *service, const SessionSnapsh
         },
         [this](bool enabled) { m_service->setCapture(m_sessionId, enabled); },
         settings, this);
+    m_view->setPauseCallback([this](bool paused) {
+        if (m_pauseController != nullptr) {
+            m_pauseController->setPaused(m_sessionId, paused);
+        }
+    });
     m_view->applySnapshot(snapshot);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -59,6 +67,13 @@ SerialSessionPane::SerialSessionPane(SerialService *service, const SessionSnapsh
             [this](const SessionSnapshot &changed) {
                 if (changed.id == m_sessionId) {
                     m_state = changed.state;
+                    if ((changed.state == SessionState::Closed
+                         || changed.state == SessionState::Error)
+                        && m_view->isPaused()) {
+                        // A closed session cannot be resumed from this pane;
+                        // unfreeze the plot so it does not stay stuck.
+                        m_view->setPaused(false);
+                    }
                     m_view->applySnapshot(changed);
                 }
             });

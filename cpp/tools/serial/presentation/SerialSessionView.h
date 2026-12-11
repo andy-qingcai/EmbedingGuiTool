@@ -41,6 +41,9 @@ public:
     /// buffered, so the widget stays bounded.
     void setPaused(bool paused);
     bool isPaused() const { return m_paused; }
+    /// Called after the local pause state changes, so the owning module can
+    /// freeze cooperating views (the plot) too.
+    void setPauseCallback(std::function<void(bool)> callback);
 
     /// Reveal the record nearest `timestampNs`: select it, scroll it to the
     /// centre and paint a temporary highlight. False when that record is not
@@ -65,10 +68,9 @@ private:
 
     struct TextAnchor {
         qint64 timestampNs = 0;
-        /// Paragraph blocks between the record's first line and the document
-        /// end at append time; stays valid when max-block eviction drops older
-        /// records from the front.
-        int distanceFromEnd = 0;
+        /// Block number in the never-evicted coordinate space. Subtracting
+        /// m_totalEvicted gives the current document block.
+        quint64 absoluteBlock = 0;
         int blocks = 1;
     };
 
@@ -78,6 +80,7 @@ private:
     SendCallback m_onSend;
     CloseCallback m_onClose;
     CaptureCallback m_onCapture;
+    std::function<void(bool)> m_onPause;
     Settings *m_settings = nullptr;
 
     QComboBox *m_framingCombo = nullptr;
@@ -96,6 +99,9 @@ private:
     QPlainTextEdit *m_view = nullptr;
     QTimer *m_highlightTimer = nullptr;
     std::deque<TextAnchor> m_textAnchors;
+    /// Newlines ever inserted (the document's never-evicted block coordinate).
+    quint64 m_totalInsertedBlocks = 0;
+    quint64 m_totalEvicted = 0;
     bool m_restoreToEndOnClear = false;
     bool m_highlightActive = false;
     QLabel *m_header = nullptr;

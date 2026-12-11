@@ -72,9 +72,35 @@ void PlotSourceWorker::setSpec(const ParserSpec &spec)
     m_textBuffer.clear();
 }
 
+void PlotSourceWorker::setPaused(bool paused)
+{
+    if (m_paused.exchange(paused) == paused) {
+        return;
+    }
+    m_gapPending.store(true);
+    if (!paused) {
+        return;
+    }
+    QMutexLocker locker(&m_mutex);
+    while (!m_queue.isEmpty()) {
+        const egt::RawChunk dropped = m_queue.dequeue();
+        m_droppedBytes += static_cast<quint64>(dropped.bytes.size());
+    }
+    m_queuedBytes = 0;
+    m_textBuffer.clear();
+}
+
 void PlotSourceWorker::onRawChunk(const egt::RawChunk &chunk)
 {
     if (chunk.sessionId != m_sessionId || chunk.bytes.isEmpty()) {
+        return;
+    }
+    if (m_paused.load()) {
+        // The display is frozen for analysis. Keep the capture path untouched
+        // (the producer owns it) and account for what the plot did not see.
+        QMutexLocker locker(&m_mutex);
+        m_droppedBytes += static_cast<quint64>(chunk.bytes.size());
+        m_gapPending.store(true);
         return;
     }
     if (chunk.gap) {
@@ -102,6 +128,13 @@ void PlotSourceWorker::drain()
         queuedBytes = m_queuedBytes;
         m_queuedBytes = 0;
         dropped = m_droppedBytes;
+    }
+    if (m_paused.load()) {
+        for (const egt::RawChunk &chunk : chunks) {
+            m_droppedBytes += static_cast<quint64>(chunk.bytes.size());
+        }
+        m_gapPending.store(true);
+        return;
     }
     if (chunks.isEmpty()) {
         // No new bytes: do not churn the GUI label at 60 Hz just to say

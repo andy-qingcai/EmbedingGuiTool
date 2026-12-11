@@ -6,6 +6,10 @@
 
 class Settings;
 
+namespace egt {
+class IStreamPauseController;
+}
+
 namespace egt::serial {
 
 class SerialService;
@@ -18,7 +22,8 @@ class SerialSessionPane : public QWidget {
     Q_OBJECT
 public:
     SerialSessionPane(SerialService *service, const SessionSnapshot &snapshot,
-                      Settings *settings, QWidget *parent = nullptr);
+                      egt::IStreamPauseController *pauseController, Settings *settings,
+                      QWidget *parent = nullptr);
 
     bool highlightAt(qint64 timestampNs);
     void clearHighlight();
@@ -30,6 +35,7 @@ signals:
 
 private:
     SerialService *m_service = nullptr;
+    egt::IStreamPauseController *m_pauseController = nullptr;
     QString m_sessionId;
     SessionState m_state = SessionState::Closed;
     SerialSessionView *m_view = nullptr;

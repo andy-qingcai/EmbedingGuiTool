@@ -277,6 +277,66 @@ void PlotPane::setRecordHighlighter(egt::IRecordHighlighter *highlighter)
     m_highlighter = highlighter;
 }
 
+void PlotPane::setPauseController(egt::IStreamPauseController *controller)
+{
+    if (m_pauseController == controller) {
+        return;
+    }
+    if (m_pauseController != nullptr) {
+        m_pauseController->removeListener(this);
+    }
+    m_pauseController = controller;
+    if (m_pauseController != nullptr) {
+        m_pauseController->addListener(this);
+    }
+}
+
+void PlotPane::onStreamPaused(const QString &sessionId, bool paused)
+{
+    const bool plotted = std::any_of(
+        m_runtimes.cbegin(), m_runtimes.cend(),
+        [&sessionId](const SourceRuntime &runtime) { return runtime.sessionId == sessionId; });
+    if (!plotted) {
+        return;
+    }
+    if (paused) {
+        if (m_pausedSessions.contains(sessionId)) {
+            return;
+        }
+        if (m_pausedSessions.isEmpty()) {
+            m_followBeforePause = m_chart->isFollowingLatest();
+            m_chart->setFollowLatest(false);
+            m_bridge->clear();
+            for (const SourceRuntime &runtime : m_runtimes) {
+                if (runtime.worker != nullptr) {
+                    QMetaObject::invokeMethod(runtime.worker, "setPaused",
+                                              Qt::QueuedConnection, Q_ARG(bool, true));
+                }
+            }
+            m_analysisPaused = true;
+            m_sourceStatus->setText(
+                QStringLiteral("分析暂停：绘图与串口显示已冻结；串口仍在接收并落盘"));
+        }
+        m_pausedSessions.insert(sessionId);
+        return;
+    }
+    m_pausedSessions.remove(sessionId);
+    if (!m_pausedSessions.isEmpty() || !m_analysisPaused) {
+        return;
+    }
+    // Drop anything that raced with the freeze before accepting new data.
+    m_bridge->clear();
+    for (const SourceRuntime &runtime : m_runtimes) {
+        if (runtime.worker != nullptr) {
+            QMetaObject::invokeMethod(runtime.worker, "setPaused", Qt::QueuedConnection,
+                                      Q_ARG(bool, false));
+        }
+    }
+    m_analysisPaused = false;
+    m_chart->setFollowLatest(m_followBeforePause);
+    m_sourceStatus->setText(QStringLiteral("分析恢复：绘图继续接收数据"));
+}
+
 void PlotPane::refreshSources()
 {
     const QString current = m_sourceCombo->currentData().toString();
@@ -704,7 +764,18 @@ void PlotPane::detachRuntime(const QString &key)
             ++closedSessions;
         }
         m_textAnchors.remove(runtime.sessionId);
+        m_pausedSessions.remove(runtime.sessionId);
         m_runtimes.removeAt(index);
+        if (m_pausedSessions.isEmpty() && m_analysisPaused) {
+            m_analysisPaused = false;
+            m_chart->setFollowLatest(m_followBeforePause);
+            for (const SourceRuntime &remaining : m_runtimes) {
+                if (remaining.worker != nullptr) {
+                    QMetaObject::invokeMethod(remaining.worker, "setPaused",
+                                              Qt::QueuedConnection, Q_ARG(bool, false));
+                }
+            }
+        }
         // Detaching is an explicit release: clear the source's points and
         // return its slots so the next source can reuse them.
         const QList<egt::plot::SeriesMeta> entries =
@@ -793,6 +864,9 @@ void PlotPane::attachSource()
         Qt::QueuedConnection);
     QMetaObject::invokeMethod(runtime.worker, "start", Qt::QueuedConnection);
     m_runtimes.append(runtime);
+    if (m_pauseController != nullptr && m_pauseController->isPaused(runtime.sessionId)) {
+        onStreamPaused(runtime.sessionId, true);
+    }
     m_attachButton->setEnabled(true);
     m_detachButton->setEnabled(true);
     m_detachAllButton->setEnabled(true);
@@ -874,6 +948,9 @@ void PlotPane::onBatchesReady(const QList<egt::plot::SeriesBatch> &batches,
 
 void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
 {
+    if (m_analysisPaused) {
+        return;
+    }
     struct Mapped {
         int chartSeries = 0;
         QString name;
@@ -1075,6 +1152,11 @@ void PlotPane::onPainted(qint64 elapsedMs, int buckets)
 
 void PlotPane::shutdown()
 {
+    if (m_shutdownDone) {
+        return;
+    }
+    m_shutdownDone = true;
+    setPauseController(nullptr);
     m_timer->stop();
     detachAllRuntimes();
     stopFileLoader();

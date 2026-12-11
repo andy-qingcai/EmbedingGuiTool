@@ -77,9 +77,15 @@ file worker ───┘                  │  bounded queue 256 chunks / 8 MiB
 `SeriesBatch` 过桥。`PlotPane` 按源保留有界锚点（20 万条）。`PlotChart` 在鼠标移动时
 选出离指针最近的可见曲线并发出 `hovered(slot, x, y, inside)`；`PlotPane` 用 slot 找到
 源，二分锚点得到时间戳，再经 `platform/IRecordHighlighter` 请求串口工具定位。串口
-`SerialSessionView` 只保留最近 2000 条记录的“距文档末尾块数”，因此前面的最大块数淘汰
-不会让锚点失效；命中后选中记录、`centerCursor()` 滚动并加 1.4 s 高亮。鼠标离开图表时
-清除高亮，并在原本跟随最新行的情况下滚回底部。
+`SerialSessionView` 只保留最近 2000 条记录，并把每条记录存成**从未淘汰坐标系的绝对块号**；
+查询时减去累计淘汰块数。新批次继续追加或前面的最大块数淘汰都不会让旧锚点漂移。
+命中后选中记录、`centerCursor()` 滚动并加 1.4 s 高亮。鼠标离开图表时清除高亮，并在
+原本跟随最新行的情况下滚回底部。
+
+串口视图的暂停会经 `platform/StreamPause.h` 通知所有消费者：绘图停止追加、关闭
+跟随最新并清空 `PlotBridge` 队列，x 轴不再随新数据移动；串口 worker 丢弃暂停期间的
+chunk 并标 gap，恢复后从新数据继续。这样悬停 x、串口文本和高亮在暂停期间完全静止，
+可以逐点比对。
 
 ## 3. 有界预算
 

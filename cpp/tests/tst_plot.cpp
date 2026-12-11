@@ -11,6 +11,7 @@
 #include <QPlainTextEdit>
 #include <QTcpServer>
 #include <QTextBlock>
+#include <QTextDocument>
 #include <QTcpSocket>
 #include <QComboBox>
 #include <QPushButton>
@@ -51,9 +52,47 @@ private slots:
     void paneForwardsAHoverToTheSerialHighlighter();
     void serialViewPausesOnlyTheDisplay();
     void serialViewKeepsTextAfterTheSessionCloses();
+    void serialViewKeepsAnchorsCorrectAsLaterBatchesArrive();
+    void serialViewShiftsAnchorsWhenOldBlocksEvict();
+    void paneFreezesWhenItsSerialSessionIsPaused();
 };
 
 namespace {
+class TestPauseController final : public egt::IStreamPauseController {
+public:
+    void setPaused(const QString &sessionId, bool paused) override
+    {
+        if (m_paused.value(sessionId, false) == paused) {
+            return;
+        }
+        m_paused.insert(sessionId, paused);
+        for (egt::IStreamPauseListener *listener : m_listeners) {
+            listener->onStreamPaused(sessionId, paused);
+        }
+    }
+
+    bool isPaused(const QString &sessionId) const override
+    {
+        return m_paused.value(sessionId, false);
+    }
+
+    void addListener(egt::IStreamPauseListener *listener) override
+    {
+        if (!m_listeners.contains(listener)) {
+            m_listeners.append(listener);
+        }
+    }
+
+    void removeListener(egt::IStreamPauseListener *listener) override
+    {
+        m_listeners.removeAll(listener);
+    }
+
+private:
+    QHash<QString, bool> m_paused;
+    QList<egt::IStreamPauseListener *> m_listeners;
+};
+
 class RecordingHighlighter final : public egt::IRecordHighlighter {
 public:
     bool highlightAt(const QString &sessionId, qint64 timestampNs) override
@@ -654,11 +693,19 @@ void TestPlot::serialViewPausesOnlyTheDisplay()
         record.text = QStringLiteral("line %1\n").arg(index);
         return record;
     };
+    bool lastCallback = false;
+    int callbackCount = 0;
+    view.setPauseCallback([&](bool paused) {
+        lastCallback = paused;
+        ++callbackCount;
+    });
     view.appendRecords({makeRecord(0)});
     QVERIFY(edit->toPlainText().contains(QStringLiteral("line 0")));
 
     pause->click();
     QVERIFY(view.isPaused());
+    QVERIFY(lastCallback);
+    QCOMPARE(callbackCount, 1);
     QCOMPARE(pause->text(), QStringLiteral("继续"));
     view.appendRecords({makeRecord(1), makeRecord(2), makeRecord(3)});
     QVERIFY(!edit->toPlainText().contains(QStringLiteral("line 1")));
@@ -666,6 +713,8 @@ void TestPlot::serialViewPausesOnlyTheDisplay()
 
     pause->click();
     QVERIFY(!view.isPaused());
+    QVERIFY(!lastCallback);
+    QCOMPARE(callbackCount, 2);
     QCOMPARE(pause->text(), QStringLiteral("暂停"));
     QVERIFY(edit->toPlainText().contains(QStringLiteral("显示已恢复")));
     QVERIFY(edit->toPlainText().contains(QStringLiteral("line 0")));
@@ -710,6 +759,117 @@ void TestPlot::serialViewKeepsTextAfterTheSessionCloses()
     // still reveal them after the port is closed.
     QVERIFY(view.highlightAt(2500));
     QCOMPARE(edit->textCursor().block().text(), QStringLiteral("kept 1"));
+}
+
+void TestPlot::serialViewKeepsAnchorsCorrectAsLaterBatchesArrive()
+{
+    egt::serial::SerialSessionView view(
+        QStringLiteral("s1"), egt::serial::SerialConfig{QStringLiteral("sim://sensor")},
+        egt::serial::FramingMode::Line, [](egt::serial::FramingMode) {},
+        [](const QByteArray &) {}, []() {}, [](bool) {}, nullptr);
+    auto *edit = view.findChild<QPlainTextEdit *>();
+    QVERIFY(edit != nullptr);
+    auto makeRecord = [](int index) {
+        egt::serial::StreamRecord record;
+        record.sessionId = QStringLiteral("s1");
+        record.direction = egt::serial::Direction::Rx;
+        record.kind = egt::serial::RecordKind::Line;
+        record.timestampNs = (index + 1) * 1000;
+        record.text = QStringLiteral("stream %1\n").arg(index);
+        return record;
+    };
+    view.appendRecords({makeRecord(0)});
+    view.appendRecords({makeRecord(1)});
+    QVERIFY(view.highlightAt(2000));
+    QCOMPARE(edit->textCursor().block().text(), QStringLiteral("stream 1"));
+
+    // New batches append after the anchor. Old distance-from-end bookkeeping
+    // pointed at the newer lines; absolute block numbers must not move.
+    view.appendRecords({makeRecord(2), makeRecord(3), makeRecord(4)});
+    QVERIFY(view.highlightAt(2000));
+    QCOMPARE(edit->textCursor().block().text(), QStringLiteral("stream 1"));
+    QVERIFY(view.highlightAt(5000));
+    QCOMPARE(edit->textCursor().block().text(), QStringLiteral("stream 4"));
+}
+
+void TestPlot::serialViewShiftsAnchorsWhenOldBlocksEvict()
+{
+    egt::serial::SerialSessionView view(
+        QStringLiteral("s1"), egt::serial::SerialConfig{QStringLiteral("sim://sensor")},
+        egt::serial::FramingMode::Line, [](egt::serial::FramingMode) {},
+        [](const QByteArray &) {}, []() {}, [](bool) {}, nullptr);
+    auto *edit = view.findChild<QPlainTextEdit *>();
+    QVERIFY(edit != nullptr);
+    auto makeRecord = [](int index) {
+        egt::serial::StreamRecord record;
+        record.sessionId = QStringLiteral("s1");
+        record.direction = egt::serial::Direction::Rx;
+        record.kind = egt::serial::RecordKind::Line;
+        record.timestampNs = static_cast<qint64>(index + 1) * 1000;
+        record.text = QStringLiteral("evt %1\n").arg(index);
+        return record;
+    };
+    constexpr int kCount = 5100;
+    for (int start = 0; start < kCount; start += 500) {
+        QList<egt::serial::StreamRecord> batch;
+        const int end = std::min(kCount, start + 500);
+        for (int index = start; index < end; ++index) {
+            batch.append(makeRecord(index));
+        }
+        view.appendRecords(batch);
+    }
+    QCOMPARE(edit->blockCount(), 5000);
+    // 5100 lines were inserted, so 100 old blocks were evicted. A retained
+    // record's absolute block number must shift by exactly that amount.
+    QVERIFY(view.highlightAt(4001 * 1000));
+    QCOMPARE(edit->textCursor().block().text(), QStringLiteral("evt 4000"));
+}
+
+void TestPlot::paneFreezesWhenItsSerialSessionIsPaused()
+{
+    QTemporaryDir dir;
+    egt::serial::SerialService serial(dir.path());
+    QString error;
+    const QString sessionId = serial.openSession(
+        egt::SourceOpenRequest{QStringLiteral("sim://sensor"), 115200, false}, &error);
+    QVERIFY2(!sessionId.isEmpty(), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        serial.sessions().size() == 1
+            && serial.sessions().first().state == egt::serial::SessionState::Open,
+        3000);
+
+    PlotPane pane(&serial, nullptr, nullptr);
+    TestPauseController pause;
+    pane.setPauseController(&pause);
+    pane.resize(900, 600);
+    pane.show();
+    auto *combo = pane.findChild<QComboBox *>(QStringLiteral("plot.source"));
+    auto *attachButton = pane.findChild<QPushButton *>(QStringLiteral("plot.attach"));
+    auto *chart = pane.findChild<PlotChart *>();
+    QVERIFY(combo != nullptr);
+    QVERIFY(attachButton != nullptr);
+    QVERIFY(chart != nullptr);
+    const int index = combo->findData(QStringLiteral("serial|") + sessionId);
+    QVERIFY(index >= 0);
+    combo->setCurrentIndex(index);
+    attachButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(chart->series(0)->size() > 0, 4000);
+    QVERIFY(chart->isFollowingLatest());
+
+    pause.setPaused(sessionId, true);
+    QVERIFY(!chart->isFollowingLatest());
+    QTest::qWait(120);
+    const qsizetype frozen = chart->series(0)->size();
+    QTest::qWait(500);
+    QCOMPARE(chart->series(0)->size(), frozen);
+
+    pause.setPaused(sessionId, false);
+    QVERIFY(chart->isFollowingLatest());
+    QTRY_VERIFY_WITH_TIMEOUT(chart->series(0)->size() > frozen, 4000);
+
+    serial.closeSession(sessionId);
+    pane.shutdown();
+    serial.shutdown();
 }
 
 QTEST_MAIN(TestPlot)

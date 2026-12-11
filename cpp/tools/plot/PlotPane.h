@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/RawSource.h"
+#include "platform/StreamPause.h"
 #include "tools/plot/application/ParserRegistry.h"
 #include "tools/plot/application/PlotBridge.h"
 #include "tools/plot/domain/ParserSpec.h"
@@ -37,7 +38,7 @@ class PlotSourceWorker;
 /// Plot demo + live-source page. Synthetic generation and source parsing are
 /// separate: the worker parses raw chunks off the GUI thread and only bounded
 /// point batches reach the chart.
-class PlotPane : public QWidget {
+class PlotPane : public QWidget, public egt::IStreamPauseListener {
     Q_OBJECT
 public:
     explicit PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource,
@@ -48,6 +49,12 @@ public:
     /// Optional cross-tool navigation: a hover over a curve reveals the text
     /// record that produced the sample in the serial session window.
     void setRecordHighlighter(egt::IRecordHighlighter *highlighter);
+    /// Subscribe to the serial tool's analysis pause. Pausing a session this
+    /// pane displays freezes the chart's data and x axis as well.
+    void setPauseController(egt::IStreamPauseController *controller);
+
+    // egt::IStreamPauseListener
+    void onStreamPaused(const QString &sessionId, bool paused) override;
 
 private slots:
     void start();
@@ -127,6 +134,11 @@ private:
     egt::plot::SeriesCatalog m_catalog;
     QHash<QString, std::deque<egt::plot::TextAnchor>> m_textAnchors;
     egt::IRecordHighlighter *m_highlighter = nullptr;
+    egt::IStreamPauseController *m_pauseController = nullptr;
+    QSet<QString> m_pausedSessions;
+    bool m_analysisPaused = false;
+    bool m_followBeforePause = true;
+    bool m_shutdownDone = false;
     QString m_highlightedSession;
     qint64 m_lastHighlightNs = 0;
     QElapsedTimer m_highlightClock;

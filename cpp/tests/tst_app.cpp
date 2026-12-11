@@ -1,4 +1,6 @@
 #include "app/BuiltinTools.h"
+#include "platform/RecordHighlighter.h"
+#include "platform/StreamPause.h"
 #include "shell/MainWindow.h"
 
 #include <QDockWidget>
@@ -19,6 +21,8 @@ void TestApp::builtinModulesActivateWithoutHardware()
     MainWindow window(dir.path(), tools);
     window.show();
     QVERIFY(!window.findChildren<QDockWidget *>().isEmpty());
+    QVERIFY(window.services().get<egt::IRecordHighlighter>() != nullptr);
+    QVERIFY(window.services().get<egt::IStreamPauseController>() != nullptr);
     window.startDemo();
     QTest::qWait(400);
     QList<QDockWidget *> sessionDocks;

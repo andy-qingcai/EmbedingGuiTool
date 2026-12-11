@@ -183,11 +183,23 @@ void SerialSessionView::insertDisplayText(const QString &chunked)
     if (chunked.isEmpty()) {
         return;
     }
+    const int before = m_view->blockCount();
+    const int added = chunked.count(QLatin1Char('\n'));
     QTextCursor cursor = m_view->textCursor();
     const bool atEnd =
         m_view->verticalScrollBar()->value() >= m_view->verticalScrollBar()->maximum();
     cursor.movePosition(QTextCursor::End);
     cursor.insertText(chunked);
+    const int after = m_view->blockCount();
+    m_totalInsertedBlocks += static_cast<quint64>(std::max(0, added));
+    // QPlainTextEdit's maximumBlockCount drops blocks from the front. Only
+    // count an eviction once the document was already at the cap: below it,
+    // a trailing newline may not increase blockCount() yet, which would look
+    // like a drop but is not one.
+    const int maxBlocks = m_view->maximumBlockCount();
+    if (maxBlocks > 0 && before + added > maxBlocks) {
+        m_totalEvicted += static_cast<quint64>(std::max(0, before + added - after));
+    }
     if (atEnd) {
         m_view->verticalScrollBar()->setValue(m_view->verticalScrollBar()->maximum());
     }
@@ -224,6 +236,11 @@ void SerialSessionView::appendHexRecord(const StreamRecord &record)
     appendPlainText(line);
 }
 
+void SerialSessionView::setPauseCallback(std::function<void(bool)> callback)
+{
+    m_onPause = std::move(callback);
+}
+
 void SerialSessionView::setPaused(bool paused)
 {
     if (m_paused == paused) {
@@ -233,13 +250,16 @@ void SerialSessionView::setPaused(bool paused)
     if (paused) {
         m_pausedRecords = 0;
         m_pausedBytes = 0;
-        appendNotice(QStringLiteral("显示已暂停；串口仍在接收并落盘"));
+        appendNotice(QStringLiteral("显示已暂停；串口仍在接收并落盘，绘图同时冻结"));
     } else {
         appendNotice(QStringLiteral("显示已恢复；暂停期间 %1 条 / %2 B 未显示（已落盘）")
                          .arg(m_pausedRecords)
                          .arg(m_pausedBytes));
     }
     updatePauseButton();
+    if (m_onPause) {
+        m_onPause(paused);
+    }
 }
 
 void SerialSessionView::updatePauseButton()
@@ -271,9 +291,10 @@ void SerialSessionView::appendRecords(const QList<StreamRecord> &records)
     }
     struct PendingAnchor {
         qint64 timestampNs = 0;
-        int startOffset = 0;
+        quint64 absoluteBlock = 0;
         int blocks = 1;
     };
+    const quint64 baseBlock = m_totalInsertedBlocks;
     int addedBlocks = 0;
     QList<PendingAnchor> pending;
     QString output;
@@ -319,7 +340,8 @@ void SerialSessionView::appendRecords(const QList<StreamRecord> &records)
         const int blocks = shown.count(QLatin1Char('\n'));
         if (blocks > 0 && record.direction == Direction::Rx
             && record.kind != RecordKind::Notice && record.timestampNs > 0) {
-            pending.append({record.timestampNs, addedBlocks, blocks});
+            pending.append({record.timestampNs,
+                            baseBlock + static_cast<quint64>(addedBlocks), blocks});
         }
         output += shown;
         addedBlocks += blocks;
@@ -327,11 +349,10 @@ void SerialSessionView::appendRecords(const QList<StreamRecord> &records)
     if (!output.isEmpty()) {
         insertDisplayText(output);
     }
-    // A record's start block is stored as a distance from the document end:
-    // later appends and front eviction do not invalidate it.
+    // Absolute block numbers survive later appends; m_totalEvicted (updated by
+    // insertDisplayText) shifts them when max-block eviction removes history.
     for (const PendingAnchor &anchor : pending) {
-        m_textAnchors.push_back(
-            {anchor.timestampNs, addedBlocks - anchor.startOffset, anchor.blocks});
+        m_textAnchors.push_back({anchor.timestampNs, anchor.absoluteBlock, anchor.blocks});
     }
     while (m_textAnchors.size() > kMaxAnchors) {
         m_textAnchors.pop_front();
@@ -356,12 +377,12 @@ bool SerialSessionView::highlightAt(qint64 timestampNs)
         }
     }
     const int blockCount = m_view->blockCount();
-    // distanceFromEnd counts paragraph breaks after the record's first line;
-    // the last existing block is blockCount - 1.
-    const int firstNumber = blockCount - 1 - it->distanceFromEnd;
-    if (firstNumber < 0 || firstNumber >= blockCount) {
+    const qint64 shifted =
+        static_cast<qint64>(it->absoluteBlock) - static_cast<qint64>(m_totalEvicted);
+    if (shifted < 0 || shifted >= blockCount) {
         return false; // the record was evicted with the oldest blocks
     }
+    const int firstNumber = static_cast<int>(shifted);
     const int lastNumber = std::min(firstNumber + std::max(1, it->blocks) - 1,
                                     blockCount - 1);
     QTextDocument *document = m_view->document();

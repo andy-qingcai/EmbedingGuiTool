@@ -40,6 +40,7 @@ public:
     void followLatest();
     void setXRange(double min, double max);
     void setFollowLatest(bool follow);
+    bool isFollowingLatest() const { return m_follow; }
     void setRefreshIntervalMs(int intervalMs);
     int refreshIntervalMs() const;
     /// Number of times a visible series had to fold its data. Stays flat

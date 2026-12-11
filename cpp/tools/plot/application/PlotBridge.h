@@ -80,6 +80,11 @@ public slots:
     /// moment in one emission.
     void stop();
 
+    /// Discard everything currently queued. Used when the pane freezes for
+    /// analysis: batches produced before the freeze must not be replayed on
+    /// resume, where they would append out of order.
+    void clear();
+
 signals:
     /// Emitted on the bridge's thread. batches are in submit order. batches
     /// may be empty only when droppedSinceLast > 0, which reports a drop that

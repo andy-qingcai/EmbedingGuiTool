@@ -3,6 +3,7 @@
 #include "core/Settings.h"
 #include "platform/RecordHighlighter.h"
 #include "platform/ServiceRegistry.h"
+#include "platform/StreamPause.h"
 
 #include "tools/serial/application/SerialService.h"
 #include "tools/serial/presentation/SerialPane.h"
@@ -13,6 +14,46 @@
 
 namespace egt {
 namespace {
+
+/// Per-session analysis pause shared with consumers. GUI-thread only.
+class StreamPauseController final : public IStreamPauseController {
+public:
+    void setPaused(const QString &sessionId, bool paused) override
+    {
+        if (sessionId.isEmpty() || m_paused.value(sessionId, false) == paused) {
+            return;
+        }
+        m_paused.insert(sessionId, paused);
+        for (IStreamPauseListener *listener : m_listeners) {
+            if (listener != nullptr) {
+                listener->onStreamPaused(sessionId, paused);
+            }
+        }
+    }
+
+    bool isPaused(const QString &sessionId) const override
+    {
+        return m_paused.value(sessionId, false);
+    }
+
+    void addListener(IStreamPauseListener *listener) override
+    {
+        if (listener != nullptr && !m_listeners.contains(listener)) {
+            m_listeners.append(listener);
+        }
+    }
+
+    void removeListener(IStreamPauseListener *listener) override
+    {
+        m_listeners.removeAll(listener);
+    }
+
+    void clear() { m_paused.clear(); }
+
+private:
+    QHash<QString, bool> m_paused;
+    QList<IStreamPauseListener *> m_listeners;
+};
 
 /// Routes a plot hover (session id + timestamp) to the session's visible text
 /// pane. The map is GUI-thread only; a closed pane is dropped by QPointer.
@@ -74,6 +115,9 @@ public:
         m_highlighter = std::make_shared<SerialHighlightRouter>();
         host.services().add<IRecordHighlighter>(
             std::static_pointer_cast<IRecordHighlighter>(m_highlighter));
+        m_pauseController = std::make_shared<StreamPauseController>();
+        host.services().add<IStreamPauseController>(
+            std::static_pointer_cast<IStreamPauseController>(m_pauseController));
         host.addPane({QStringLiteral("serial.main"), QStringLiteral("串口调试"),
                       [this](QWidget *parent) -> QWidget * {
                           auto *pane = new serial::SerialPane(m_service.get(), m_settings.get(),
@@ -99,6 +143,7 @@ public:
                                                         auto *sessionPane =
                                                             new serial::SerialSessionPane(
                                                                 m_service.get(), snapshot,
+                                                                m_pauseController.get(),
                                                                 m_settings.get(), parent);
                                                         sessionPane->setMinimumHeight(340);
                                                         m_sessionPanes.insert(sessionId,
@@ -163,6 +208,7 @@ private:
     std::shared_ptr<Settings> m_settings;
     std::shared_ptr<serial::SerialService> m_service;
     std::shared_ptr<SerialHighlightRouter> m_highlighter;
+    std::shared_ptr<StreamPauseController> m_pauseController;
     IToolHost *m_host = nullptr;
     QPointer<serial::SerialPane> m_pane;
     QHash<QString, QPointer<serial::SerialSessionPane>> m_sessionPanes;
