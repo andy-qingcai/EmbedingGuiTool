@@ -2,6 +2,7 @@
 
 #include "core/RawSource.h"
 #include "tools/plot/application/ParserRegistry.h"
+#include "tools/plot/application/PlotBridge.h"
 #include "tools/plot/domain/ParserSpec.h"
 #include "tools/plot/domain/Sample.h"
 #include "tools/plot/domain/SeriesCatalog.h"
@@ -54,6 +55,7 @@ private slots:
     void openCurveSettings();
     void detachSource();
     void onBatches(const QList<egt::plot::SeriesBatch> &batches);
+    void onBatchesReady(const QList<egt::plot::SeriesBatch> &batches, int droppedSinceLast);
     void onFileFinished(bool ok, const QString &message, quint64 lines, quint64 points);
 
 private:
@@ -74,6 +76,8 @@ private:
     egt::IRawSource *m_networkSource = nullptr;
     Settings *m_settings = nullptr;
     PlotChart *m_chart = nullptr;
+    egt::plot::PlotBridge *m_bridge = nullptr;
+    quint64 m_bridgeDropped = 0;
     QSpinBox *m_rateSpin = nullptr;
     QSpinBox *m_seriesSpin = nullptr;
     QComboBox *m_refreshCombo = nullptr;

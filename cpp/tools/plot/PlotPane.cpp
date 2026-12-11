@@ -39,6 +39,10 @@ PlotPane::PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource
       m_settings(settings)
 {
     m_chart = new PlotChart(this);
+    m_bridge = new egt::plot::PlotBridge(this);
+    connect(m_bridge, &egt::plot::PlotBridge::batchesReady, this,
+            &PlotPane::onBatchesReady);
+    m_bridge->start();
     m_rateSpin = new QSpinBox(this);
     m_rateSpin->setRange(1000, 500000);
     m_rateSpin->setSingleStep(10000);
@@ -366,7 +370,8 @@ void PlotPane::openFile()
     m_fileThread->setObjectName(QStringLiteral("plot-file"));
     m_fileWorker = new egt::plot::PlotFileWorker();
     m_fileWorker->moveToThread(m_fileThread);
-    connect(m_fileWorker, &egt::plot::PlotFileWorker::batchReady, this, &PlotPane::onBatches);
+    connect(m_fileWorker, &egt::plot::PlotFileWorker::batchReady,
+            m_bridge, &egt::plot::PlotBridge::submit, Qt::QueuedConnection);
     connect(m_fileWorker, &egt::plot::PlotFileWorker::finished, this,
             &PlotPane::onFileFinished);
     m_fileThread->start();
@@ -660,6 +665,12 @@ void PlotPane::detachRuntime(const QString &key)
             runtime.thread->quit();
             runtime.thread->wait(3000);
         }
+        // The worker has stopped, so flushing now cannot race with new
+        // submissions; the flush also keeps other sources' queued data.
+        if (m_bridge != nullptr && m_bridge->isRunning()) {
+            m_bridge->stop();
+            m_bridge->start();
+        }
         delete runtime.worker;
         delete runtime.thread;
         m_runtimes.removeAt(index);
@@ -725,8 +736,8 @@ void PlotPane::attachSource()
     runtime.thread->setObjectName(QStringLiteral("plot-source"));
     runtime.worker = new egt::plot::PlotSourceWorker(source, runtime.sessionId);
     runtime.worker->moveToThread(runtime.thread);
-    connect(runtime.worker, &egt::plot::PlotSourceWorker::batchReady, this,
-            &PlotPane::onBatches);
+    connect(runtime.worker, &egt::plot::PlotSourceWorker::batchReady,
+            m_bridge, &egt::plot::PlotBridge::submit, Qt::QueuedConnection);
     connect(runtime.worker, &egt::plot::PlotSourceWorker::sourceStatus, this,
             [this, key = key](quint64 chunks, quint64 points, quint64 droppedBytes,
                               int queuedBytes) {
@@ -751,6 +762,19 @@ void PlotPane::detachSource()
 {
     detachRuntime(m_sourceCombo->currentData().toString());
 }
+void PlotPane::onBatchesReady(const QList<egt::plot::SeriesBatch> &batches,
+                              int droppedSinceLast)
+{
+    if (droppedSinceLast > 0) {
+        m_bridgeDropped += static_cast<quint64>(droppedSinceLast);
+        m_sourceStatus->setText(
+            QStringLiteral("显示端处理不过来，已丢弃 %1 批（累计 %2）；曲线已标记空洞")
+                .arg(droppedSinceLast)
+                .arg(m_bridgeDropped));
+    }
+    onBatches(batches);
+}
+
 void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
 {
     struct Mapped {
@@ -831,12 +855,15 @@ void PlotPane::onSourceStatusFor(const QString &sessionId, quint64 chunks, quint
     if (!m_runtimes.isEmpty() && m_runtimes.first().worker == nullptr) {
         return;
     }
-    m_sourceStatus->setText(
-        QStringLiteral("源：%1 块 · %2 点 · 队列 %3 B · 丢弃 %4 B")
-            .arg(chunks)
-            .arg(points)
-            .arg(queuedBytes)
-            .arg(droppedBytes));
+    QString text = QStringLiteral("源：%1 块 · %2 点 · 队列 %3 B · 丢弃 %4 B")
+                       .arg(chunks)
+                       .arg(points)
+                       .arg(queuedBytes)
+                       .arg(droppedBytes);
+    if (m_bridgeDropped > 0) {
+        text += QStringLiteral(" · 显示端丢 %1 批").arg(m_bridgeDropped);
+    }
+    m_sourceStatus->setText(text);
     if (m_runtimes.size() > 0) {
         m_status->setText(QStringLiteral("数据源运行中 · %1 点").arg(points));
     }
@@ -942,6 +969,9 @@ void PlotPane::shutdown()
     m_timer->stop();
     detachAllRuntimes();
     stopFileLoader();
+    if (m_bridge != nullptr) {
+        m_bridge->stop();
+    }
     if (m_networkSource != nullptr) {
         m_networkSource->shutdown();
     }
