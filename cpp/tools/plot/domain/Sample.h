@@ -16,6 +16,9 @@ struct SeriesBatch {
     QList<Sample> samples;
     QString name;
     QString sourceId;
+    /// This batch starts after a known gap (queue/text-buffer overflow or a
+    /// source discontinuity). A consumer must break the line here.
+    bool gap = false;
 };
 
 } // namespace egt::plot
