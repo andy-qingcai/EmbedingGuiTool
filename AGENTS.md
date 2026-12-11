@@ -24,7 +24,8 @@ EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具�
 
 状态：十个工具均有 QtTest（17 个测试目标，含真实 `sim://`/loopback 集成）；绘图有
 每源解析配置、≤32 个 `SeriesCatalog` slot、有界 `PlotBridge`、可见窗口二分索引与
-gap 断线；`egt_sources` 源目录库已测试但工具界面尚未接线；只在
+gap 断线、悬停曲线联动串口文本高亮；绘图断开自开串口会关闭它；`egt_sources` 源目录库
+已测试但工具界面尚未接线；只在
 macOS arm64 构建过，Windows/Linux 由 `.github/workflows/cpp.yml` 准备但未执行；
 真实硬件（串口/PPK2/J-Link）未验证。`cpp/scripts/package_macos.sh` 产出 macOS `.app` + zip。
 改 C++ 侧先读 [cpp/README.md](cpp/README.md) 与 [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md)；

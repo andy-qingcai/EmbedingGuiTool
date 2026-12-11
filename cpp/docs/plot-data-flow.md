@@ -71,6 +71,16 @@ file worker ───┘                  │  bounded queue 256 chunks / 8 MiB
 `SeriesBuffer` 的 y 变换为 `y' = y * gain + offset`，原始点不改写。`revision()` 在
 追加、清空、接受变换与 gap 时递增，供后续渲染缓存使用。
 
+### 2.4 悬停联动串口文本
+
+`PlotSourceWorker` 在解析每行时记录 `TextAnchor{x, chunk.monotonicNs}`，随该轮第一条
+`SeriesBatch` 过桥。`PlotPane` 按源保留有界锚点（20 万条）。`PlotChart` 在鼠标移动时
+选出离指针最近的可见曲线并发出 `hovered(slot, x, y, inside)`；`PlotPane` 用 slot 找到
+源，二分锚点得到时间戳，再经 `platform/IRecordHighlighter` 请求串口工具定位。串口
+`SerialSessionView` 只保留最近 2000 条记录的“距文档末尾块数”，因此前面的最大块数淘汰
+不会让锚点失效；命中后选中记录、`centerCursor()` 滚动并加 1.4 s 高亮。鼠标离开图表时
+清除高亮，并在原本跟随最新行的情况下滚回底部。
+
 ## 3. 有界预算
 
 | 缓冲/集合 | 上限 | 超限行为 |

@@ -90,6 +90,11 @@ import 工具；每个消费者都要同一个文件源，不能为此链接串�
 * `SeriesCatalog` 按 `(sourceId, localIndex)` 分配稳定 slot（≤32），带颜色/
   可见性/增益/偏移；`PlotChart` 按 `SeriesBuffer::revision()` 与视口缓存桶数组。
 * worker → GUI 经 `PlotBridge`（512 批 / 16 MiB / 40 ms），溢出丢最旧并标 gap。
+* 绘图悬停经 `platform/RecordHighlighter.h` 跨工具导航：`PlotSourceWorker` 为每行数据
+  带一个 `(x, 源 chunk 时间戳)` 锚点，`PlotPane` 按最近 x 找到时间戳，串口工具注册的
+  `IRecordHighlighter` 在自己的文本视图里选中并滚动到最近记录。两边只认接口，不 import
+  对方的 presentation。
+* 绘图自己打开的串口/网络会话在断开时关闭；只接入（旁听）的会话保持原样。
 * 未来换 `QOpenGLWidget`/QRhi 只改 `ISeriesRenderer` 实现，不动数据层。
 
 ## 5. 分层门禁
