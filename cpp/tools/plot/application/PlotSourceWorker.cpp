@@ -77,11 +77,15 @@ void PlotSourceWorker::onRawChunk(const egt::RawChunk &chunk)
     if (chunk.sessionId != m_sessionId || chunk.bytes.isEmpty()) {
         return;
     }
+    if (chunk.gap) {
+        m_gapPending.store(true);
+    }
     QMutexLocker locker(&m_mutex);
     if (m_queue.size() >= kMaxQueuedChunks || m_queuedBytes + chunk.bytes.size() > kMaxQueuedBytes) {
         const egt::RawChunk dropped = m_queue.dequeue();
         m_queuedBytes -= dropped.bytes.size();
         m_droppedBytes += static_cast<quint64>(dropped.bytes.size());
+        m_gapPending.store(true);
     }
     m_queue.enqueue(chunk);
     m_queuedBytes += chunk.bytes.size();
@@ -104,6 +108,7 @@ void PlotSourceWorker::drain()
         // nothing changed. The last status remains valid.
         return;
     }
+    const bool batchGap = m_gapPending.exchange(false);
 
     QMap<int, QList<Sample>> series;
     int lines = 0;
@@ -114,6 +119,7 @@ void PlotSourceWorker::drain()
             const int excess = m_textBuffer.size() - kMaxTextBuffer;
             m_textBuffer.remove(0, excess);
             m_droppedBytes += static_cast<quint64>(excess);
+            m_gapPending.store(true);
         }
         int start = 0;
         while (true) {
@@ -158,10 +164,12 @@ void PlotSourceWorker::drain()
     QList<SeriesBatch> batches;
     for (auto it = series.cbegin(); it != series.cend(); ++it) {
         if (!it.value().isEmpty()) {
-            batches.append(SeriesBatch{it.key(), it.value(),
-                                      m_seriesNames.value(it.key(),
-                                                          QStringLiteral("ch%1").arg(it.key() + 1)),
-                                      m_sessionId});
+            SeriesBatch batch{it.key(), it.value(),
+                              m_seriesNames.value(it.key(),
+                                                  QStringLiteral("ch%1").arg(it.key() + 1)),
+                              m_sessionId};
+            batch.gap = batchGap;
+            batches.append(batch);
         }
     }
     if (!batches.isEmpty()) {

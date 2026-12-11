@@ -12,6 +12,8 @@
 #include <QQueue>
 #include <QString>
 
+#include <atomic>
+
 class QTimer;
 
 namespace egt::plot {
@@ -58,6 +60,7 @@ private:
     double m_rowIndex = 0;
     QTimer *m_timer = nullptr;
     bool m_attached = false;
+    std::atomic<bool> m_gapPending{false};
 };
 
 } // namespace egt::plot
