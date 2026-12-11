@@ -4,6 +4,7 @@
 #include "tools/plot/application/ParserRegistry.h"
 #include "tools/plot/domain/ParserSpec.h"
 #include "tools/plot/domain/Sample.h"
+#include "tools/plot/domain/SeriesCatalog.h"
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -104,8 +105,7 @@ private:
         egt::plot::PlotSourceWorker *worker = nullptr;
     };
     QList<SourceRuntime> m_runtimes;
-    QHash<QString, QHash<int, int>> m_seriesBySource;
-    int m_nextChartSeries = 0;
+    egt::plot::SeriesCatalog m_catalog;
     QThread *m_fileThread = nullptr;
     egt::plot::PlotFileWorker *m_fileWorker = nullptr;
     egt::plot::ParserRegistry m_parserRegistry;

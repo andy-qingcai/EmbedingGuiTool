@@ -6,9 +6,12 @@
 #include "tools/plot/application/PlotFileWorker.h"
 #include "tools/plot/application/PlotSourceWorker.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QHeaderView>
+#include <QIcon>
+#include <QPixmap>
 #include <QDoubleSpinBox>
 #include <QDialogButtonBox>
 #include <QTableWidget>
@@ -42,7 +45,7 @@ PlotPane::PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource
     m_rateSpin->setValue(60000);
     m_rateSpin->setSuffix(QStringLiteral(" 点/s/曲线"));
     m_seriesSpin = new QSpinBox(this);
-    m_seriesSpin->setRange(1, 8);
+    m_seriesSpin->setRange(1, PlotChart::kMaxSeries);
     m_seriesSpin->setValue(3);
     m_refreshCombo = new QComboBox(this);
     m_refreshCombo->addItem(QStringLiteral("60 Hz"), 60);
@@ -161,6 +164,11 @@ PlotPane::PlotPane(egt::IRawSource *serialSource, egt::IRawSource *networkSource
     connect(benchButton, &QPushButton::clicked, this, &PlotPane::benchmark);
     connect(m_chart, &PlotChart::painted, this, &PlotPane::onPainted);
     connect(m_seriesSpin, qOverload<int>(&QSpinBox::valueChanged), this, [this](int count) {
+        if (!m_runtimes.isEmpty() && count < m_chart->seriesCount()) {
+            m_sourceStatus->setText(QStringLiteral("运行中不能减少曲线槽；请先断开数据源"));
+            m_seriesSpin->setValue(m_chart->seriesCount());
+            return;
+        }
         m_chart->setSeriesCount(count);
     });
     connect(m_refreshCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this]() {
@@ -352,6 +360,7 @@ void PlotPane::openFile()
     m_stopButton->setEnabled(false);
     m_chart->setSeriesCount(2);
     m_chart->clear();
+    m_catalog.clear();
     m_samplesGenerated = 0;
     m_fileThread = new QThread(this);
     m_fileThread->setObjectName(QStringLiteral("plot-file"));
@@ -475,34 +484,66 @@ void PlotPane::tryAttachPending()
 
 void PlotPane::openCurveSettings()
 {
-    const int count = m_chart->seriesCount();
+    const QList<egt::plot::SeriesMeta> entries = m_catalog.allSlots();
+    if (entries.isEmpty()) {
+        m_sourceStatus->setText(QStringLiteral("还没有曲线；接入数据源后再设置"));
+        return;
+    }
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("曲线增益 / 偏移"));
-    dialog.resize(560, 60 + count * 40);
+    dialog.setWindowTitle(QStringLiteral("曲线显示 / 增益 / 偏移"));
+    dialog.resize(720, 60 + entries.size() * 40);
     auto *layout = new QVBoxLayout(&dialog);
-    auto *table = new QTableWidget(count, 3, &dialog);
-    table->setHorizontalHeaderLabels({QStringLiteral("曲线"), QStringLiteral("乘性增益"),
+    auto *table = new QTableWidget(entries.size(), 5, &dialog);
+    table->setHorizontalHeaderLabels({QStringLiteral("曲线"), QStringLiteral("显示"),
+                                      QStringLiteral("颜色"), QStringLiteral("乘性增益"),
                                       QStringLiteral("加性偏移")});
     table->verticalHeader()->setVisible(false);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    for (int column = 1; column < 5; ++column) {
+        table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    }
+    QVector<QCheckBox *> visible;
+    QVector<QComboBox *> colors;
     QVector<QDoubleSpinBox *> gains;
     QVector<QDoubleSpinBox *> offsets;
-    for (int index = 0; index < count; ++index) {
+    for (int row = 0; row < entries.size(); ++row) {
+        const egt::plot::SeriesMeta meta = entries.at(row);
+        QString label = m_chart->seriesName(meta.slot);
+        if (label.isEmpty()) {
+            label = meta.name;
+        }
+        if (!meta.sourceId.isEmpty()) {
+            label += QStringLiteral("（%1）").arg(meta.sourceId);
+        }
+        auto *shown = new QCheckBox(&dialog);
+        shown->setChecked(meta.visible);
+        auto *color = new QComboBox(&dialog);
+        for (int index = 0; index < PlotChart::kMaxSeries; ++index) {
+            QPixmap swatch(12, 12);
+            swatch.fill(PlotChart::paletteColor(index));
+            color->addItem(QIcon(swatch), QString::number(index + 1), index);
+        }
+        const int colorIndex = color->findData(meta.colorIndex);
+        if (colorIndex >= 0) {
+            color->setCurrentIndex(colorIndex);
+        }
         auto *gain = new QDoubleSpinBox(&dialog);
         gain->setRange(-1000.0, 1000.0);
         gain->setDecimals(6);
         gain->setSingleStep(0.1);
-        gain->setValue(m_chart->series(index)->gain());
+        gain->setValue(meta.gain);
         auto *offset = new QDoubleSpinBox(&dialog);
         offset->setRange(-1e9, 1e9);
         offset->setDecimals(6);
-        offset->setValue(m_chart->series(index)->offset());
-        table->setItem(index, 0, new QTableWidgetItem(m_chart->seriesName(index)));
-        table->setCellWidget(index, 1, gain);
-        table->setCellWidget(index, 2, offset);
+        offset->setValue(meta.offset);
+        table->setItem(row, 0, new QTableWidgetItem(label));
+        table->setCellWidget(row, 1, shown);
+        table->setCellWidget(row, 2, color);
+        table->setCellWidget(row, 3, gain);
+        table->setCellWidget(row, 4, offset);
+        visible.append(shown);
+        colors.append(color);
         gains.append(gain);
         offsets.append(offset);
     }
@@ -515,13 +556,24 @@ void PlotPane::openCurveSettings()
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    for (int index = 0; index < count; ++index) {
-        m_chart->series(index)->setTransform(gains[index]->value(), offsets[index]->value());
+    for (int row = 0; row < entries.size(); ++row) {
+        const int slot = entries.at(row).slot;
+        const int colorIndex = colors[row]->currentData().toInt();
+        const double gain = gains[row]->value();
+        const double offset = offsets[row]->value();
+        m_catalog.setVisible(slot, visible[row]->isChecked());
+        m_catalog.setColorIndex(slot, colorIndex);
+        m_catalog.setTransform(slot, gain, offset);
+        m_chart->setSeriesVisible(slot, visible[row]->isChecked());
+        m_chart->setSeriesColorIndex(slot, colorIndex);
+        if (SeriesBuffer *buffer = m_chart->series(slot)) {
+            buffer->setTransform(gain, offset);
+        }
         if (m_settings != nullptr) {
-            m_settings->setValue(QStringLiteral("plot/gain/%1").arg(index),
-                                 QString::number(gains[index]->value(), 'g', 12));
-            m_settings->setValue(QStringLiteral("plot/offset/%1").arg(index),
-                                 QString::number(offsets[index]->value(), 'g', 12));
+            m_settings->setValue(QStringLiteral("plot/gain/%1").arg(slot),
+                                 QString::number(gain, 'g', 12));
+            m_settings->setValue(QStringLiteral("plot/offset/%1").arg(slot),
+                                 QString::number(offset, 'g', 12));
         }
     }
     m_chart->update();
@@ -532,13 +584,14 @@ void PlotPane::applyStoredTransforms()
     if (m_settings == nullptr) {
         return;
     }
-    for (int index = 0; index < m_chart->seriesCount(); ++index) {
+    for (const egt::plot::SeriesMeta &meta : m_catalog.allSlots()) {
         const double gain = m_settings->stringValue(
-            QStringLiteral("plot/gain/%1").arg(index), QStringLiteral("1")).toDouble();
+            QStringLiteral("plot/gain/%1").arg(meta.slot), QStringLiteral("1")).toDouble();
         const double offset = m_settings->stringValue(
-            QStringLiteral("plot/offset/%1").arg(index), QStringLiteral("0")).toDouble();
-        if (m_chart->series(index) != nullptr) {
-            m_chart->series(index)->setTransform(gain, offset);
+            QStringLiteral("plot/offset/%1").arg(meta.slot), QStringLiteral("0")).toDouble();
+        m_catalog.setTransform(meta.slot, gain, offset);
+        if (SeriesBuffer *buffer = m_chart->series(meta.slot)) {
+            buffer->setTransform(gain, offset);
         }
     }
 }
@@ -573,8 +626,7 @@ void PlotPane::applyParser()
         // global mapping would append unrelated values to an existing curve,
         // so drop the plotted points and let every live source map again.
         m_chart->clear();
-        m_seriesBySource.clear();
-        m_nextChartSeries = 0;
+        m_catalog.clear();
         m_samplesGenerated = 0;
     }
     const QString scope = key.isEmpty() ? QStringLiteral("默认") : key;
@@ -611,6 +663,17 @@ void PlotPane::detachRuntime(const QString &key)
         delete runtime.worker;
         delete runtime.thread;
         m_runtimes.removeAt(index);
+        // Detaching is an explicit release: clear the source's points and
+        // return its slots so the next source can reuse them.
+        const QList<egt::plot::SeriesMeta> entries =
+            m_catalog.slotsForSource(runtime.key);
+        for (const egt::plot::SeriesMeta &meta : entries) {
+            if (SeriesBuffer *buffer = m_chart->series(meta.slot)) {
+                buffer->clear();
+            }
+            m_chart->setSeriesVisible(meta.slot, true);
+            m_catalog.removeSlot(meta.slot);
+        }
     }
     m_attachButton->setEnabled(m_source != nullptr || m_networkSource != nullptr);
     m_detachButton->setEnabled(!m_runtimes.isEmpty());
@@ -636,8 +699,7 @@ void PlotPane::attachSource()
     }
     const bool firstSource = m_runtimes.isEmpty();
     if (firstSource) {
-        m_seriesBySource.clear();
-        m_nextChartSeries = 0;
+        m_catalog.clear();
         m_timer->stop();
         m_startButton->setEnabled(true);
         m_stopButton->setEnabled(false);
@@ -695,35 +757,57 @@ void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
         int chartSeries = 0;
         QString name;
         QList<egt::plot::Sample> samples;
+        bool gap = false;
     };
     QList<Mapped> mapped;
     int highest = m_chart->seriesCount() - 1;
+    bool full = false;
     for (const egt::plot::SeriesBatch &batch : batches) {
-        QHash<int, int> &mapping = m_seriesBySource[batch.sourceId];
-        int chartSeries = mapping.value(batch.series, -1);
-        if (chartSeries < 0) {
-            if (m_nextChartSeries >= 8) {
-                continue;
-            }
-            chartSeries = m_nextChartSeries++;
-            mapping.insert(batch.series, chartSeries);
+        const bool existed = m_catalog.contains(batch.sourceId, batch.series);
+        const int slot = m_catalog.slotFor(batch.sourceId, batch.series, batch.name);
+        if (slot == egt::plot::SeriesCatalog::kInvalidSlot) {
+            full = true;
+            continue;
         }
-        QString name = batch.name;
+        if (!existed) {
+            // First sighting of this series: restore the user's per-slot
+            // display settings before showing its first samples.
+            const double gain = m_settings != nullptr
+                ? m_settings->stringValue(QStringLiteral("plot/gain/%1").arg(slot),
+                                          QStringLiteral("1")).toDouble()
+                : 1.0;
+            const double offset = m_settings != nullptr
+                ? m_settings->stringValue(QStringLiteral("plot/offset/%1").arg(slot),
+                                          QStringLiteral("0")).toDouble()
+                : 0.0;
+            m_catalog.setTransform(slot, gain, offset);
+            m_catalog.setColorIndex(slot, slot);
+        }
+        QString name = m_catalog.meta(slot).name;
+        if (name.isEmpty()) {
+            name = batch.name;
+        }
         if (m_runtimes.size() > 1 && !batch.sourceId.isEmpty() && !name.isEmpty()) {
             name = batch.sourceId + QLatin1Char('.') + name;
         }
-        mapped.append({chartSeries, name, batch.samples});
-        highest = std::max(highest, chartSeries);
+        mapped.append({slot, name, batch.samples, batch.gap});
+        highest = std::max(highest, slot);
     }
     if (highest + 1 > m_chart->seriesCount()) {
-        m_chart->setSeriesCount(std::min(8, highest + 1));
-        applyStoredTransforms();
+        m_chart->setSeriesCount(std::min(PlotChart::kMaxSeries, highest + 1));
     }
     for (const Mapped &batch : mapped) {
+        const egt::plot::SeriesMeta meta = m_catalog.meta(batch.chartSeries);
         m_chart->setSeriesName(batch.chartSeries, batch.name);
+        m_chart->setSeriesColorIndex(batch.chartSeries, meta.colorIndex);
+        m_chart->setSeriesVisible(batch.chartSeries, meta.visible);
         SeriesBuffer *buffer = m_chart->series(batch.chartSeries);
         if (buffer == nullptr) {
             continue;
+        }
+        buffer->setTransform(meta.gain, meta.offset);
+        if (batch.gap) {
+            buffer->appendGap();
         }
         std::vector<PlotPoint> points;
         points.reserve(static_cast<size_t>(batch.samples.size()));
@@ -732,6 +816,10 @@ void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
         }
         buffer->append(points.data(), static_cast<qsizetype>(points.size()));
         m_samplesGenerated += static_cast<quint64>(points.size());
+    }
+    if (full) {
+        m_sourceStatus->setText(
+            QStringLiteral("曲线槽已满（%1）；部分序列未显示").arg(PlotChart::kMaxSeries));
     }
     m_chart->update();
 }
@@ -764,6 +852,7 @@ void PlotPane::stop()
 void PlotPane::clear()
 {
     m_chart->clear();
+    m_catalog.clear();
     m_samplesGenerated = 0;
 }
 

@@ -18,11 +18,20 @@ public:
     explicit PlotChart(QWidget *parent = nullptr);
     ~PlotChart() override;
 
+    /// Hard upper bound shared with SeriesCatalog: one buffer per slot.
+    static constexpr int kMaxSeries = 32;
+
     int seriesCount() const;
     void setSeriesCount(int count);
     SeriesBuffer *series(int index);
     void setSeriesName(int index, const QString &name);
     QString seriesName(int index) const;
+    /// Palette index, not a QColor, so callers can persist metadata without QtGui.
+    void setSeriesColorIndex(int index, int colorIndex);
+    int seriesColorIndex(int index) const;
+    static QColor paletteColor(int colorIndex);
+    void setSeriesVisible(int index, bool visible);
+    bool seriesVisible(int index) const;
     void clear();
 
     QRectF xRange() const;
@@ -54,7 +63,8 @@ private:
     void drawHover(QPainter &painter, const QRect &plot, bool dark);
 
     std::vector<SeriesBuffer *> m_series;
-    std::vector<QColor> m_colors;
+    std::vector<int> m_colorIndexes;
+    std::vector<bool> m_visible;
     QStringList m_names;
     QPointF m_mousePos;
     bool m_mouseInside = false;

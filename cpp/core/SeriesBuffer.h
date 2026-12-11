@@ -13,6 +13,9 @@ struct PlotBucket {
     double min = 0;
     double max = 0;
     bool has = false;
+    /// A known data gap starts in this bucket; the centre line must not
+    /// connect the previous sample to the next one across it.
+    bool gapBefore = false;
 };
 
 /// A value readout for the hover crosshair. Recent raw points return the
@@ -37,6 +40,11 @@ public:
 
     void append(double x, double y);
     void append(const PlotPoint *points, qsizetype count);
+    /// Record a gap after the newest sample (or at x, for tests). The chart
+    /// breaks the centre line there instead of drawing through lost data.
+    void appendGap();
+    void appendGap(double x);
+    qsizetype gapCount() const;
     void clear();
     /// Display transform y' = y * gain + offset; raw samples stay untouched.
     void setTransform(double gain, double offset);
@@ -46,6 +54,11 @@ public:
     qsizetype size() const;
     qsizetype capacity() const;
     quint64 summarizedPoints() const;
+    /// Monotonic change counter for stored/display data. Appending points,
+    /// clearing and an accepted setTransform bump it; calls that leave the
+    /// data untouched (empty append, non-finite transform) do not. A render
+    /// cache can key on (revision, xMin, xMax, pixels).
+    quint64 revision() const;
     bool latest(PlotPoint *out) const;
     double firstX() const;
     double lastX() const;
@@ -72,7 +85,11 @@ private:
     qsizetype m_head = 0;
     qsizetype m_size = 0;
     std::deque<HistoryBlock> m_history;
+    /// Gap positions in x order. Bounded: when the cap is reached the oldest
+    /// gap is forgotten (a line may then bridge that old gap again).
+    std::deque<double> m_gaps;
     quint64 m_summarized = 0;
+    quint64 m_revision = 0;
     double m_gain = 1.0;
     double m_offset = 0.0;
 };

@@ -6,6 +6,7 @@
 namespace {
 constexpr qsizetype kBlockPoints = 256;
 constexpr qsizetype kMaxBlocks = 8192;
+constexpr qsizetype kMaxGaps = 4096;
 }
 
 SeriesBuffer::SeriesBuffer(qsizetype capacity)
@@ -40,6 +41,7 @@ void SeriesBuffer::append(const PlotPoint *points, qsizetype count)
         std::copy(points + prefix, points + count, m_points.begin());
         m_head = 0;
         m_size = cap;
+        ++m_revision;
         return;
     }
     const qsizetype free = cap - m_size;
@@ -59,6 +61,50 @@ void SeriesBuffer::append(const PlotPoint *points, qsizetype count)
         std::copy(points + first, points + count, m_points.begin());
     }
     m_size += count;
+    ++m_revision;
+}
+
+void SeriesBuffer::appendGap()
+{
+    QMutexLocker locker(&m_mutex);
+    double x = 0;
+    if (m_size > 0) {
+        const qsizetype cap = static_cast<qsizetype>(m_points.size());
+        x = m_points[(m_head + m_size - 1) % cap].x;
+    } else if (!m_history.empty()) {
+        x = m_history.back().x1;
+    }
+    if (!m_gaps.empty() && m_gaps.back() == x) {
+        return;
+    }
+    if (static_cast<qsizetype>(m_gaps.size()) >= kMaxGaps) {
+        m_gaps.pop_front();
+    }
+    m_gaps.push_back(x);
+    ++m_revision;
+}
+
+void SeriesBuffer::appendGap(double x)
+{
+    if (!std::isfinite(x)) {
+        return;
+    }
+    QMutexLocker locker(&m_mutex);
+    const auto at = std::upper_bound(m_gaps.begin(), m_gaps.end(), x);
+    if (at != m_gaps.begin() && *(at - 1) == x) {
+        return;
+    }
+    if (static_cast<qsizetype>(m_gaps.size()) >= kMaxGaps) {
+        m_gaps.pop_front();
+    }
+    m_gaps.insert(at, x);
+    ++m_revision;
+}
+
+qsizetype SeriesBuffer::gapCount() const
+{
+    QMutexLocker locker(&m_mutex);
+    return static_cast<qsizetype>(m_gaps.size());
 }
 
 void SeriesBuffer::foldPoint(const PlotPoint &point)
@@ -100,7 +146,9 @@ void SeriesBuffer::clear()
     m_head = 0;
     m_size = 0;
     m_history.clear();
+    m_gaps.clear();
     m_summarized = 0;
+    ++m_revision;
 }
 
 void SeriesBuffer::setTransform(double gain, double offset)
@@ -111,6 +159,7 @@ void SeriesBuffer::setTransform(double gain, double offset)
     }
     m_gain = gain;
     m_offset = offset;
+    ++m_revision;
 }
 
 double SeriesBuffer::gain() const
@@ -141,6 +190,12 @@ quint64 SeriesBuffer::summarizedPoints() const
 {
     QMutexLocker locker(&m_mutex);
     return m_summarized;
+}
+
+quint64 SeriesBuffer::revision() const
+{
+    QMutexLocker locker(&m_mutex);
+    return m_revision;
 }
 
 bool SeriesBuffer::latest(PlotPoint *out) const
@@ -254,27 +309,71 @@ std::vector<PlotBucket> SeriesBuffer::minMaxBuckets(
             bucket.max = std::max(bucket.max, yMax);
         }
     };
-    for (const HistoryBlock &block : m_history) {
-        if (block.x1 < xMin || block.x0 > xMax) {
-            continue;
-        }
+    // History blocks are ordered by x, so a narrow viewport only has to visit
+    // the blocks that can intersect it: start at the first block whose right
+    // edge is not below xMin and stop at the first block starting right of xMax.
+    auto block = std::lower_bound(m_history.cbegin(), m_history.cend(), xMin,
+                                  [](const HistoryBlock &candidate, double value) {
+                                      return candidate.x1 < value;
+                                  });
+    for (; block != m_history.cend() && block->x0 <= xMax; ++block) {
         // A coarse block may span many pixel columns; note both ends and the
         // centre so the envelope does not disappear at old zoom levels.
-        const double low = block.min * m_gain + m_offset;
-        const double high = block.max * m_gain + m_offset;
-        note(block.x0, m_gain >= 0 ? low : high, m_gain >= 0 ? high : low);
-        note(block.x1, m_gain >= 0 ? low : high, m_gain >= 0 ? high : low);
-        note((block.x0 + block.x1) / 2, m_gain >= 0 ? low : high,
+        const double low = block->min * m_gain + m_offset;
+        const double high = block->max * m_gain + m_offset;
+        note(block->x0, m_gain >= 0 ? low : high, m_gain >= 0 ? high : low);
+        note(block->x1, m_gain >= 0 ? low : high, m_gain >= 0 ? high : low);
+        note((block->x0 + block->x1) / 2, m_gain >= 0 ? low : high,
              m_gain >= 0 ? high : low);
     }
+
+    // The raw ring is logically x-monotonic, so binary-search the visible
+    // slice instead of scanning points the viewport cannot show. `first` is the
+    // first index with x >= xMin, `last` the first index with x > xMax.
     const qsizetype cap = static_cast<qsizetype>(m_points.size());
-    for (qsizetype i = 0; i < m_size; ++i) {
+    auto rawX = [this, cap](qsizetype index) {
+        return m_points[(m_head + index) % cap].x;
+    };
+    qsizetype low = 0;
+    qsizetype high = m_size;
+    while (low < high) {
+        const qsizetype mid = low + (high - low) / 2;
+        if (rawX(mid) < xMin) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    const qsizetype first = low;
+    high = m_size;
+    while (low < high) {
+        const qsizetype mid = low + (high - low) / 2;
+        if (rawX(mid) <= xMax) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    const qsizetype last = low;
+    for (qsizetype i = first; i < last; ++i) {
         const PlotPoint &point = m_points[(m_head + i) % cap];
+        // The search bounds already guarantee the range for monotonic data;
+        // keep the check so out-of-order samples can never leak outside it.
         if (point.x < xMin || point.x > xMax) {
             continue;
         }
         const double y = point.y * m_gain + m_offset;
         note(point.x, y, y);
+    }
+    // Gaps are few and sorted, so marking the bucket they fall into costs
+    // O(log n + visible gaps) rather than another pass over the samples.
+    auto gap = std::lower_bound(m_gaps.cbegin(), m_gaps.cend(), xMin);
+    for (; gap != m_gaps.cend() && *gap <= xMax; ++gap) {
+        // The marker sits on the last sample before the gap; the break belongs
+        // to the following pixel column, not to that sample's own column.
+        int index = static_cast<int>((*gap - xMin) * scale + 0.5) + 1;
+        index = std::clamp(index, 0, pixels - 1);
+        buckets[static_cast<size_t>(index)].gapBefore = true;
     }
     return buckets;
 }

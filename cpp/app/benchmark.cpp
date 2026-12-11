@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -79,29 +80,73 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    PlotChart chart;
-    chart.resize(1400, 700);
-    chart.setSeriesCount(8);
-    constexpr int kSeriesPoints = 200000;
-    std::vector<PlotPoint> seriesPoints(kSeriesPoints);
-    for (int s = 0; s < 8; ++s) {
-        for (int i = 0; i < kSeriesPoints; ++i) {
+    std::vector<double> paintTimes;
+    {
+        PlotChart chart;
+        chart.resize(1400, 700);
+        chart.setSeriesCount(8);
+        constexpr int kSeriesPoints = 200000;
+        std::vector<PlotPoint> seriesPoints(kSeriesPoints);
+        for (int s = 0; s < 8; ++s) {
+            for (int i = 0; i < kSeriesPoints; ++i) {
+                const double x = static_cast<double>(i) / 1000.0;
+                seriesPoints[static_cast<size_t>(i)] = {
+                    x, std::sin(0.5 * x + s) + 0.1 * std::sin(4.0 * x + s)};
+            }
+            chart.series(s)->append(seriesPoints.data(), kSeriesPoints);
+        }
+        chart.resetView();
+        QImage frame(1400, 700, QImage::Format_ARGB32_Premultiplied);
+        for (int i = 0; i < 10; ++i) {
+            frame.fill(Qt::transparent);
+            QPainter painter(&frame);
+            timer.restart();
+            chart.render(&painter);
+            painter.end();
+            paintTimes.push_back(timer.nsecsElapsed() / 1.0e6);
+        }
+    }
+
+    // Narrow viewport over eight full rings: 0.1% of the x range. Only the
+    // visible slice of each ring is folded, so the cost tracks the viewport
+    // (1200 buckets) instead of the 8,000,000 stored points.
+    constexpr int kNarrowSeries = 8;
+    constexpr int kNarrowPoints = 1000000;
+    constexpr double kFullSpan = 1000.0;
+    std::vector<std::unique_ptr<SeriesBuffer>> narrowSeries;
+    narrowSeries.reserve(kNarrowSeries);
+    std::vector<PlotPoint> narrowPoints(kNarrowPoints);
+    for (int s = 0; s < kNarrowSeries; ++s) {
+        for (int i = 0; i < kNarrowPoints; ++i) {
             const double x = static_cast<double>(i) / 1000.0;
-            seriesPoints[static_cast<size_t>(i)] = {
+            narrowPoints[static_cast<size_t>(i)] = {
                 x, std::sin(0.5 * x + s) + 0.1 * std::sin(4.0 * x + s)};
         }
-        chart.series(s)->append(seriesPoints.data(), kSeriesPoints);
+        auto buffer = std::make_unique<SeriesBuffer>(kNarrowPoints);
+        buffer->append(narrowPoints.data(), kNarrowPoints);
+        narrowSeries.push_back(std::move(buffer));
     }
-    chart.resetView();
-    QImage frame(1400, 700, QImage::Format_ARGB32_Premultiplied);
-    std::vector<double> paintTimes;
-    for (int i = 0; i < 10; ++i) {
-        frame.fill(Qt::transparent);
-        QPainter painter(&frame);
+    const double narrowWidth = kFullSpan * 0.001;
+    const double narrowCentre = kFullSpan / 2.0;
+    std::vector<double> narrowTimes;
+    int narrowBuckets = 0;
+    for (int i = 0; i < 50; ++i) {
         timer.restart();
-        chart.render(&painter);
-        painter.end();
-        paintTimes.push_back(timer.nsecsElapsed() / 1.0e6);
+        int nonEmpty = 0;
+        for (const std::unique_ptr<SeriesBuffer> &buffer : narrowSeries) {
+            const auto folded = buffer->minMaxBuckets(
+                narrowCentre - narrowWidth / 2.0, narrowCentre + narrowWidth / 2.0,
+                kBuckets);
+            for (const PlotBucket &bucket : folded) {
+                nonEmpty += bucket.has ? 1 : 0;
+            }
+        }
+        narrowTimes.push_back(timer.nsecsElapsed() / 1.0e6);
+        narrowBuckets = nonEmpty;
+    }
+    if (narrowBuckets < kBuckets / 2) {
+        std::fprintf(stderr, "narrow fold lost the visible points\n");
+        return 1;
     }
 
     std::printf("EGT-CPP benchmark\n");
@@ -114,5 +159,9 @@ int main(int argc, char *argv[])
                 "fold full range into %d non-empty buckets: median %.2f ms, p95 %.2f ms\n",
                 static_cast<unsigned long long>(retained.summarizedPoints()), retainedBuckets,
                 percentile(retainTimes, 0.5), percentile(retainTimes, 0.95));
+    std::printf("narrow 8 x 1,000,000 points, 0.1%% of x range -> %d buckets "
+                "(%d non-empty): median %.3f ms, p95 %.3f ms\n",
+                kBuckets, narrowBuckets, percentile(narrowTimes, 0.5),
+                percentile(narrowTimes, 0.95));
     return 0;
 }

@@ -18,8 +18,6 @@ PlotChart::PlotChart(QWidget *parent) : QWidget(parent)
     setMinimumHeight(220);
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
-    m_colors = {QColor("#2f81f7"), QColor("#3fb950"), QColor("#d29922"), QColor("#f85149"),
-                QColor("#a371f7"), QColor("#39c5cf"), QColor("#db6d28"), QColor("#8b949e")};
     m_refreshTimer = new QTimer(this);
     m_refreshTimer->setTimerType(Qt::PreciseTimer);
     m_refreshTimer->setInterval(16);
@@ -46,13 +44,22 @@ int PlotChart::seriesCount() const
 
 void PlotChart::setSeriesCount(int count)
 {
-    count = std::clamp(count, 1, static_cast<int>(m_colors.size()));
+    count = std::clamp(count, 1, kMaxSeries);
     while (static_cast<int>(m_series.size()) > count) {
         delete m_series.back();
         m_series.pop_back();
     }
     while (static_cast<int>(m_series.size()) < count) {
+        const int index = static_cast<int>(m_series.size());
         m_series.push_back(new SeriesBuffer(1024 * 1024));
+        m_colorIndexes.push_back(index);
+        m_visible.push_back(true);
+    }
+    while (static_cast<int>(m_colorIndexes.size()) > count) {
+        m_colorIndexes.pop_back();
+    }
+    while (static_cast<int>(m_visible.size()) > count) {
+        m_visible.pop_back();
     }
     while (m_names.size() > count) {
         m_names.removeLast();
@@ -61,6 +68,51 @@ void PlotChart::setSeriesCount(int count)
         m_names.append(QStringLiteral("曲线 %1").arg(m_names.size() + 1));
     }
     update();
+}
+
+QColor PlotChart::paletteColor(int colorIndex)
+{
+    static const QColor base[] = {
+        QColor("#2f81f7"), QColor("#3fb950"), QColor("#d29922"), QColor("#f85149"),
+        QColor("#a371f7"), QColor("#39c5cf"), QColor("#db6d28"), QColor("#8b949e"),
+    };
+    const int count = static_cast<int>(sizeof(base) / sizeof(base[0]));
+    if (colorIndex >= 0 && colorIndex < count) {
+        return base[colorIndex];
+    }
+    // Beyond the hand-picked eight, walk the hue circle deterministically.
+    const int hue = ((colorIndex - count) * 47 + 15) % 360;
+    return QColor::fromHsv(hue, 190, 225);
+}
+
+void PlotChart::setSeriesColorIndex(int index, int colorIndex)
+{
+    if (index < 0 || index >= static_cast<int>(m_series.size()) || colorIndex < 0) {
+        return;
+    }
+    m_colorIndexes[index] = colorIndex;
+    update();
+}
+
+int PlotChart::seriesColorIndex(int index) const
+{
+    return index >= 0 && index < static_cast<int>(m_colorIndexes.size())
+        ? m_colorIndexes[index]
+        : 0;
+}
+
+void PlotChart::setSeriesVisible(int index, bool visible)
+{
+    if (index < 0 || index >= static_cast<int>(m_series.size())) {
+        return;
+    }
+    m_visible[index] = visible;
+    update();
+}
+
+bool PlotChart::seriesVisible(int index) const
+{
+    return index >= 0 && index < static_cast<int>(m_visible.size()) && m_visible[index];
 }
 
 SeriesBuffer *PlotChart::series(int index)
@@ -151,16 +203,18 @@ void PlotChart::resetView()
     double first = 0;
     double last = 10;
     bool any = false;
-    for (SeriesBuffer *buffer : m_series) {
-        if (buffer->size() > 0) {
-            if (!any) {
-                first = buffer->firstX();
-                last = buffer->lastX();
-                any = true;
-            } else {
-                first = std::min(first, buffer->firstX());
-                last = std::max(last, buffer->lastX());
-            }
+    for (int index = 0; index < seriesCount(); ++index) {
+        SeriesBuffer *buffer = m_series[index];
+        if (!seriesVisible(index) || buffer->size() <= 0) {
+            continue;
+        }
+        if (!any) {
+            first = buffer->firstX();
+            last = buffer->lastX();
+            any = true;
+        } else {
+            first = std::min(first, buffer->firstX());
+            last = std::max(last, buffer->lastX());
         }
     }
     first = std::max(0.0, first);
@@ -181,11 +235,13 @@ void PlotChart::followLatest()
     m_follow = true;
     double last = 0;
     bool any = false;
-    for (SeriesBuffer *buffer : m_series) {
-        if (buffer->size() > 0) {
-            last = any ? std::max(last, buffer->lastX()) : buffer->lastX();
-            any = true;
+    for (int index = 0; index < seriesCount(); ++index) {
+        SeriesBuffer *buffer = m_series[index];
+        if (!seriesVisible(index) || buffer->size() <= 0) {
+            continue;
         }
+        last = any ? std::max(last, buffer->lastX()) : buffer->lastX();
+        any = true;
     }
     if (any) {
         m_xMax = std::max(1.0, last + 0.2);
@@ -206,11 +262,13 @@ void PlotChart::paintEvent(QPaintEvent *)
     if (m_follow) {
         double last = 0;
         bool any = false;
-        for (SeriesBuffer *buffer : m_series) {
-            if (buffer->size() > 0) {
-                last = any ? std::max(last, buffer->lastX()) : buffer->lastX();
-                any = true;
+        for (int index = 0; index < seriesCount(); ++index) {
+            SeriesBuffer *buffer = m_series[index];
+            if (!seriesVisible(index) || buffer->size() <= 0) {
+                continue;
             }
+            last = any ? std::max(last, buffer->lastX()) : buffer->lastX();
+            any = true;
         }
         if (any) {
             m_xMax = last + 0.2;
@@ -224,8 +282,13 @@ void PlotChart::paintEvent(QPaintEvent *)
     buckets.reserve(m_series.size());
     double yMin = 1e300;
     double yMax = -1e300;
-    for (SeriesBuffer *buffer : m_series) {
-        std::vector<PlotBucket> folded = buffer->minMaxBuckets(m_xMin, m_xMax, plotWidth);
+    for (int index = 0; index < seriesCount(); ++index) {
+        if (!seriesVisible(index)) {
+            buckets.emplace_back(static_cast<size_t>(plotWidth));
+            continue;
+        }
+        std::vector<PlotBucket> folded =
+            m_series[index]->minMaxBuckets(m_xMin, m_xMax, plotWidth);
         for (const PlotBucket &bucket : folded) {
             if (bucket.has) {
                 yMin = std::min(yMin, bucket.min);
@@ -263,15 +326,36 @@ void PlotChart::paintEvent(QPaintEvent *)
     int drawn = 0;
     for (size_t s = 0; s < buckets.size(); ++s) {
         const std::vector<PlotBucket> &folded = buckets[s];
-        painter.setPen(m_colors[s % m_colors.size()]);
+        if (!m_visible[s]) {
+            continue;
+        }
+        painter.setPen(paletteColor(m_colorIndexes[s]));
         QVector<QLineF> lines;
         QVector<QPointF> centers;
         lines.reserve(static_cast<int>(folded.size()));
         centers.reserve(static_cast<int>(folded.size()));
+        auto flushCenters = [&painter, &centers]() {
+            if (centers.size() >= 2) {
+                painter.drawPolyline(centers);
+            }
+            centers.clear();
+        };
+        bool breakBeforeNextSample = false;
         for (size_t i = 0; i < folded.size(); ++i) {
             const PlotBucket &bucket = folded[i];
+            if (bucket.gapBefore) {
+                // A gap bucket may carry no sample; keep the break pending
+                // until the first sample after it so the polyline never
+                // bridges lost data.
+                flushCenters();
+                breakBeforeNextSample = true;
+            }
             if (!bucket.has) {
                 continue;
+            }
+            if (breakBeforeNextSample) {
+                flushCenters();
+                breakBeforeNextSample = false;
             }
             const double x = plot.left() + static_cast<double>(i) + 0.5;
             const double top = plot.bottom() - (bucket.max - m_yMin) / yRange * plot.height();
@@ -282,9 +366,7 @@ void PlotChart::paintEvent(QPaintEvent *)
             ++drawn;
         }
         painter.drawLines(lines);
-        if (centers.size() >= 2) {
-            painter.drawPolyline(centers);
-        }
+        flushCenters();
     }
     painter.setPen(dark ? QColor("#8b949e") : QColor("#57606a"));
     painter.drawText(QRectF(plot.left(), plot.bottom() + 2, plot.width(), 16),
@@ -352,6 +434,9 @@ void PlotChart::drawHover(QPainter &painter, const QRect &plot, bool dark)
     lines.append({QStringLiteral("x = %1").arg(dataX, 0, 'f', 4), textColor});
     lines.append({QStringLiteral("y = %1").arg(dataY, 0, 'f', 4), textColor});
     for (int index = 0; index < seriesCount(); ++index) {
+        if (!seriesVisible(index)) {
+            continue;
+        }
         const SeriesValueAtX value = m_series[index]->valueAt(dataX);
         QString text;
         if (!value.has) {
@@ -364,7 +449,7 @@ void PlotChart::drawHover(QPainter &painter, const QRect &plot, bool dark)
             text = QString::number(value.y, 'f', 4);
         }
         lines.append({QStringLiteral("%1: %2").arg(seriesName(index), text),
-                      m_colors[static_cast<size_t>(index) % m_colors.size()]});
+                      paletteColor(seriesColorIndex(index))});
     }
     const QFontMetrics metrics(painter.font());
     int textWidth = 0;

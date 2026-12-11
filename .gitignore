@@ -13,6 +13,7 @@ dist-nuitka/
 .coverage
 coverage.xml
 htmlcov/
+Testing/
 
 # Captured serial data lands here by convention (sessions/<tool>_<timestamp>/)
 sessions/

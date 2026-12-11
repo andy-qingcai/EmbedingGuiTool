@@ -35,6 +35,8 @@ private slots:
     void refreshTimerPaintsWhileIdle();
     void xRangeNeverStartsBeforeZero();
     void followLatestTracksTheNewestData();
+    void chartSupportsMoreThanEightSeries();
+    void hiddenSeriesDoesNotDriveTheView();
 };
 
 namespace {
@@ -237,6 +239,50 @@ void TestPlot::followLatestTracksTheNewestData()
     QVERIFY(chart.xRange().left() >= 0.0);
     QVERIFY(chart.xRange().right() >= 200.0);
     QVERIFY(chart.xRange().width() <= 10.01);
+}
+
+void TestPlot::chartSupportsMoreThanEightSeries()
+{
+    PlotChart chart;
+    chart.setSeriesCount(PlotChart::kMaxSeries);
+    QCOMPARE(chart.seriesCount(), PlotChart::kMaxSeries);
+    QVERIFY(chart.series(11) != nullptr);
+    chart.setSeriesName(11, QStringLiteral("eleven"));
+    QCOMPARE(chart.seriesName(11), QStringLiteral("eleven"));
+    chart.setSeriesColorIndex(11, 17);
+    QCOMPARE(chart.seriesColorIndex(11), 17);
+    QVERIFY(PlotChart::paletteColor(17) != PlotChart::paletteColor(18));
+    chart.setSeriesVisible(11, false);
+    QVERIFY(!chart.seriesVisible(11));
+    chart.setSeriesVisible(11, true);
+    QVERIFY(chart.seriesVisible(11));
+
+    // Reducing the count releases buffers; the cap is still enforced.
+    chart.setSeriesCount(4);
+    QCOMPARE(chart.seriesCount(), 4);
+    QVERIFY(chart.series(11) == nullptr);
+    chart.setSeriesCount(999);
+    QCOMPARE(chart.seriesCount(), PlotChart::kMaxSeries);
+}
+
+void TestPlot::hiddenSeriesDoesNotDriveTheView()
+{
+    PlotChart chart;
+    chart.resize(640, 320);
+    chart.setSeriesCount(2);
+    std::vector<PlotPoint> low;
+    std::vector<PlotPoint> high;
+    for (int i = 0; i <= 100; ++i) {
+        low.push_back({static_cast<double>(i), 0.0});
+        high.push_back({static_cast<double>(i), 1000.0});
+    }
+    chart.series(0)->append(low.data(), static_cast<qsizetype>(low.size()));
+    chart.series(1)->append(high.data(), static_cast<qsizetype>(high.size()));
+    chart.setSeriesVisible(1, false);
+    chart.followLatest();
+    chart.grab(); // force a paint that recomputes the y range
+    QVERIFY(chart.xRange().top() > -10.0);
+    QVERIFY(chart.xRange().bottom() < 10.0);
 }
 
 void TestPlot::printfRulesSplitDifferentMessages()

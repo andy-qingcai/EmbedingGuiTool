@@ -18,6 +18,14 @@ add_library(egt_core STATIC
 target_include_directories(egt_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(egt_core PUBLIC Qt6::Core Qt6::SerialPort)
 
+# Plot domain: pure QtCore, no widgets. The catalog owns series identity and
+# display metadata; the chart consumes it through plain slot numbers.
+add_library(egt_plot_domain STATIC
+    tools/plot/domain/SeriesCatalog.cpp
+)
+target_include_directories(egt_plot_domain PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(egt_plot_domain PUBLIC Qt6::Core)
+
 # Platform contracts (tool host, service registry, module interface).
 # Tools link this instead of reaching into the shell or each other.
 add_library(egt_platform INTERFACE)
@@ -63,7 +71,8 @@ add_library(egt_ui STATIC
     tools/crc/module.cpp
     tools/heatmap/module.cpp
 )
-target_link_libraries(egt_ui PUBLIC egt_core egt_tool_serial Qt6::Widgets Qt6::Network)
+target_link_libraries(egt_ui PUBLIC egt_core egt_plot_domain egt_tool_serial
+    Qt6::Widgets Qt6::Network)
 
 add_subdirectory(tools)
 
@@ -82,6 +91,13 @@ add_executable(tst_plot tests/tst_plot.cpp)
 target_link_libraries(tst_plot PRIVATE egt_ui Qt6::Test)
 add_test(NAME tst_plot COMMAND tst_plot)
 set_tests_properties(tst_plot PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Gui-less on purpose: the catalog must build and test with QtCore only.
+add_executable(tst_series_catalog tests/tst_series_catalog.cpp)
+target_link_libraries(tst_series_catalog PRIVATE egt_plot_domain Qt6::Test)
+target_compile_definitions(tst_series_catalog PRIVATE
+    EGT_CPP_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME tst_series_catalog COMMAND tst_series_catalog)
 
 add_executable(tst_plot_parser_registry tests/tst_plot_parser_registry.cpp)
 target_link_libraries(tst_plot_parser_registry PRIVATE egt_ui Qt6::Test)
