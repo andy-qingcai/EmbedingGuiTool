@@ -306,16 +306,9 @@ void PlotPane::onStreamPaused(const QString &sessionId, bool paused)
         if (m_pausedSessions.isEmpty()) {
             m_followBeforePause = m_chart->isFollowingLatest();
             m_chart->setFollowLatest(false);
-            m_bridge->clear();
-            for (const SourceRuntime &runtime : m_runtimes) {
-                if (runtime.worker != nullptr) {
-                    QMetaObject::invokeMethod(runtime.worker, "setPaused",
-                                              Qt::QueuedConnection, Q_ARG(bool, true));
-                }
-            }
             m_analysisPaused = true;
             m_sourceStatus->setText(
-                QStringLiteral("分析暂停：绘图与串口显示已冻结；串口仍在接收并落盘"));
+                QStringLiteral("分析暂停：显示已冻结；数据继续累积，继续后补显示"));
         }
         m_pausedSessions.insert(sessionId);
         return;
@@ -324,17 +317,9 @@ void PlotPane::onStreamPaused(const QString &sessionId, bool paused)
     if (!m_pausedSessions.isEmpty() || !m_analysisPaused) {
         return;
     }
-    // Drop anything that raced with the freeze before accepting new data.
-    m_bridge->clear();
-    for (const SourceRuntime &runtime : m_runtimes) {
-        if (runtime.worker != nullptr) {
-            QMetaObject::invokeMethod(runtime.worker, "setPaused", Qt::QueuedConnection,
-                                      Q_ARG(bool, false));
-        }
-    }
     m_analysisPaused = false;
     m_chart->setFollowLatest(m_followBeforePause);
-    m_sourceStatus->setText(QStringLiteral("分析恢复：绘图继续接收数据"));
+    m_sourceStatus->setText(QStringLiteral("分析恢复：暂停期间的数据已补入曲线"));
 }
 
 void PlotPane::refreshSources()
@@ -769,12 +754,6 @@ void PlotPane::detachRuntime(const QString &key)
         if (m_pausedSessions.isEmpty() && m_analysisPaused) {
             m_analysisPaused = false;
             m_chart->setFollowLatest(m_followBeforePause);
-            for (const SourceRuntime &remaining : m_runtimes) {
-                if (remaining.worker != nullptr) {
-                    QMetaObject::invokeMethod(remaining.worker, "setPaused",
-                                              Qt::QueuedConnection, Q_ARG(bool, false));
-                }
-            }
         }
         // Detaching is an explicit release: clear the source's points and
         // return its slots so the next source can reuse them.
@@ -948,9 +927,6 @@ void PlotPane::onBatchesReady(const QList<egt::plot::SeriesBatch> &batches,
 
 void PlotPane::onBatches(const QList<egt::plot::SeriesBatch> &batches)
 {
-    if (m_analysisPaused) {
-        return;
-    }
     struct Mapped {
         int chartSeries = 0;
         QString name;

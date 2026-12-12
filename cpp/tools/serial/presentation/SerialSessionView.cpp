@@ -73,7 +73,7 @@ SerialSessionView::SerialSessionView(QString sessionId, SerialConfig config,
 
     m_view = new QPlainTextEdit(this);
     m_view->setReadOnly(true);
-    m_view->setMaximumBlockCount(5000);
+    m_view->setMaximumBlockCount(20000);
     m_view->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_view->setPlaceholderText(QStringLiteral("等待数据…"));
 
@@ -250,15 +250,56 @@ void SerialSessionView::setPaused(bool paused)
     if (paused) {
         m_pausedRecords = 0;
         m_pausedBytes = 0;
+        m_pausedDroppedRecords = 0;
+        m_pausedDroppedBytes = 0;
+        m_pausedPending.clear();
+        m_pausedPendingBytes = 0;
         appendNotice(QStringLiteral("显示已暂停；串口仍在接收并落盘，绘图同时冻结"));
     } else {
-        appendNotice(QStringLiteral("显示已恢复；暂停期间 %1 条 / %2 B 未显示（已落盘）")
-                         .arg(m_pausedRecords)
-                         .arg(m_pausedBytes));
+        const quint64 received = m_pausedRecords;
+        const quint64 receivedBytes = m_pausedBytes;
+        const quint64 dropped = m_pausedDroppedRecords;
+        const quint64 droppedBytes = m_pausedDroppedBytes;
+        flushPausedRecords();
+        QString notice =
+            QStringLiteral("已补显示暂停期间 %1 条 / %2 B").arg(received).arg(receivedBytes);
+        if (dropped > 0) {
+            notice += QStringLiteral("；缓冲区上限丢弃 %1 条 / %2 B（完整数据已落盘）")
+                          .arg(dropped)
+                          .arg(droppedBytes);
+        }
+        appendNotice(notice);
     }
     updatePauseButton();
     if (m_onPause) {
         m_onPause(paused);
+    }
+}
+
+void SerialSessionView::flushPausedRecords()
+{
+    std::deque<StreamRecord> pending;
+    pending.swap(m_pausedPending);
+    m_pausedPendingBytes = 0;
+    if (pending.empty()) {
+        return;
+    }
+    // Feed the normal append path in display-sized chunks so a long pause does
+    // not build one giant QTextBlock or one enormous insert.
+    QList<StreamRecord> batch;
+    int estimate = 0;
+    for (const StreamRecord &record : pending) {
+        const int cost = 128 + record.data.size() * 4 + record.text.size();
+        if (!batch.isEmpty() && estimate + cost > 6000) {
+            appendRecords(batch);
+            batch.clear();
+            estimate = 0;
+        }
+        batch.append(record);
+        estimate += cost;
+    }
+    if (!batch.isEmpty()) {
+        appendRecords(batch);
     }
 }
 
@@ -279,12 +320,30 @@ void SerialSessionView::appendRecords(const QList<StreamRecord> &records)
     // its capture file keep every byte; the widget must never try to render
     // megabytes of text at once.
     constexpr int kBatchBudget = 8192;
-    constexpr size_t kMaxAnchors = 2000;
+    constexpr size_t kMaxAnchors = 20000;
+    constexpr size_t kMaxPausedRecords = 20000;
+    constexpr quint64 kMaxPausedBytes = 4 * 1024 * 1024;
     if (m_paused) {
         for (const StreamRecord &record : records) {
-            if (record.sessionId == m_sessionId) {
-                ++m_pausedRecords;
-                m_pausedBytes += static_cast<quint64>(std::max(0, record.length()));
+            if (record.sessionId != m_sessionId) {
+                continue;
+            }
+            const quint64 cost =
+                static_cast<quint64>(record.data.size() + record.text.size());
+            ++m_pausedRecords;
+            m_pausedBytes += cost;
+            m_pausedPending.push_back(record);
+            m_pausedPendingBytes += cost;
+            while (!m_pausedPending.empty()
+                   && (m_pausedPending.size() > kMaxPausedRecords
+                       || m_pausedPendingBytes > kMaxPausedBytes)) {
+                const StreamRecord &dropped = m_pausedPending.front();
+                const quint64 droppedCost =
+                    static_cast<quint64>(dropped.data.size() + dropped.text.size());
+                m_pausedPendingBytes -= std::min(m_pausedPendingBytes, droppedCost);
+                ++m_pausedDroppedRecords;
+                m_pausedDroppedBytes += droppedCost;
+                m_pausedPending.pop_front();
             }
         }
         return;

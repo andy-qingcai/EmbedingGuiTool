@@ -65,6 +65,7 @@ private:
     void persistQuickCommands();
     void updateQuickButtons();
     void updatePauseButton();
+    void flushPausedRecords();
 
     struct TextAnchor {
         qint64 timestampNs = 0;
@@ -111,6 +112,10 @@ private:
     bool m_sessionClosed = false;
     quint64 m_pausedRecords = 0;
     quint64 m_pausedBytes = 0;
+    std::deque<StreamRecord> m_pausedPending;
+    quint64 m_pausedPendingBytes = 0;
+    quint64 m_pausedDroppedRecords = 0;
+    quint64 m_pausedDroppedBytes = 0;
 };
 
 } // namespace egt::serial

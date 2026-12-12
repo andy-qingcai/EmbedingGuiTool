@@ -716,11 +716,13 @@ void TestPlot::serialViewPausesOnlyTheDisplay()
     QVERIFY(!lastCallback);
     QCOMPARE(callbackCount, 2);
     QCOMPARE(pause->text(), QStringLiteral("暂停"));
-    QVERIFY(edit->toPlainText().contains(QStringLiteral("显示已恢复")));
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("已补显示暂停期间")));
     QVERIFY(edit->toPlainText().contains(QStringLiteral("line 0")));
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("line 1")));
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("line 2")));
+    QVERIFY(edit->toPlainText().contains(QStringLiteral("line 3")));
     view.appendRecords({makeRecord(4)});
     QVERIFY(edit->toPlainText().contains(QStringLiteral("line 4")));
-    QVERIFY(!edit->toPlainText().contains(QStringLiteral("line 1")));
 }
 
 void TestPlot::serialViewKeepsTextAfterTheSessionCloses()
@@ -809,7 +811,7 @@ void TestPlot::serialViewShiftsAnchorsWhenOldBlocksEvict()
         record.text = QStringLiteral("evt %1\n").arg(index);
         return record;
     };
-    constexpr int kCount = 5100;
+    constexpr int kCount = 20100;
     for (int start = 0; start < kCount; start += 500) {
         QList<egt::serial::StreamRecord> batch;
         const int end = std::min(kCount, start + 500);
@@ -818,11 +820,11 @@ void TestPlot::serialViewShiftsAnchorsWhenOldBlocksEvict()
         }
         view.appendRecords(batch);
     }
-    QCOMPARE(edit->blockCount(), 5000);
-    // 5100 lines were inserted, so 100 old blocks were evicted. A retained
+    QCOMPARE(edit->blockCount(), 20000);
+    // 20100 lines were inserted, so 100 old blocks were evicted. A retained
     // record's absolute block number must shift by exactly that amount.
-    QVERIFY(view.highlightAt(4001 * 1000));
-    QCOMPARE(edit->textCursor().block().text(), QStringLiteral("evt 4000"));
+    QVERIFY(view.highlightAt(19001 * 1000));
+    QCOMPARE(edit->textCursor().block().text(), QStringLiteral("evt 19000"));
 }
 
 void TestPlot::paneFreezesWhenItsSerialSessionIsPaused()
@@ -860,12 +862,17 @@ void TestPlot::paneFreezesWhenItsSerialSessionIsPaused()
     QVERIFY(!chart->isFollowingLatest());
     QTest::qWait(120);
     const qsizetype frozen = chart->series(0)->size();
+    const QRectF frozenView = chart->xRange();
     QTest::qWait(500);
-    QCOMPARE(chart->series(0)->size(), frozen);
+    // The visible view is frozen, but data keeps accumulating for the
+    // backfill that happens when the pause ends.
+    QVERIFY(chart->series(0)->size() > frozen);
+    QCOMPARE(chart->xRange().left(), frozenView.left());
+    QCOMPARE(chart->xRange().right(), frozenView.right());
 
     pause.setPaused(sessionId, false);
     QVERIFY(chart->isFollowingLatest());
-    QTRY_VERIFY_WITH_TIMEOUT(chart->series(0)->size() > frozen, 4000);
+    QTRY_VERIFY_WITH_TIMEOUT(chart->xRange().right() > frozenView.right(), 4000);
 
     serial.closeSession(sessionId);
     pane.shutdown();

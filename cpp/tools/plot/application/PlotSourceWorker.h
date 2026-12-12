@@ -34,10 +34,6 @@ public slots:
     void start();
     void stop();
     void setSpec(const egt::plot::ParserSpec &spec);
-    /// Analysis pause: drop incoming chunks (counting them) and clear the
-    /// partial line, so resuming starts fresh with a gap. The source and its
-    /// capture keep running.
-    void setPaused(bool paused);
     void drain();
 
 signals:
@@ -65,7 +61,6 @@ private:
     QTimer *m_timer = nullptr;
     bool m_attached = false;
     std::atomic<bool> m_gapPending{false};
-    std::atomic<bool> m_paused{false};
 };
 
 } // namespace egt::plot
