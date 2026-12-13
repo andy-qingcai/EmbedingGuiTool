@@ -45,8 +45,9 @@ WCH-Link/SDI 或 ESP32 的 JTAG；一个自制板不能覆盖所有本地目标�
 5. EGT：打开「GDB 调试」→ host `127.0.0.1`、port `3333` → 连接 → halt/读寄存器/内存/
    断点/单步/reset。
 
-> Pico 的 debugprobe 固件提供 CMSIS-DAP v1/v2，但**只支持 SWD，不支持 JTAG**；pyOCD 会
-> 枚举为 `CMSIS-DAP`。不要同时让 IDE/OpenOCD 占用同一个探针。
+> Pico 的 debugprobe 固件提供 CMSIS-DAP v1/v2，但**只支持 SWD，不支持 JTAG**；它带
+> CDC UART、没有 MSC 拖拽烧录；pyOCD 会枚举为 `CMSIS-DAP`。不要同时让 IDE/OpenOCD
+> 占用同一个探针。
 
 ### 2.1 自制载板 BOM（最小版）
 

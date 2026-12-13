@@ -555,6 +555,8 @@ void DebugPane::fillRegisters()
 
 void DebugPane::fillBreakpoints()
 {
+    // Rebuilding the table must not look like a user selection.
+    const QSignalBlocker blocker(m_breakpointTable);
     m_breakpointTable->setRowCount(0);
     for (const DebugBreakpoint &breakpoint : m_snapshot.breakpoints) {
         const int row = m_breakpointTable->rowCount();

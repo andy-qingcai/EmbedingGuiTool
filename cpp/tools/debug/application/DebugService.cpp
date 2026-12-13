@@ -747,7 +747,12 @@ void DebugService::handleConnect(const QString &host, int port)
     try {
         registers = session->readRegisters();
     } catch (const DebugError &error) {
-        if (isFatal(error.kind())) {
+        // An unsupported (empty) g reply is only a warning: the connection is
+        // still useful for memory and breakpoints. A lost or silent socket is
+        // not.
+        const bool connectionLost = error.kind() == DebugErrorKind::Connection
+            || error.kind() == DebugErrorKind::Checksum || error.kind() == DebugErrorKind::Timeout;
+        if (connectionLost) {
             closeSession();
             failConnect(QStringLiteral("读取初始寄存器失败：%1").arg(error.message()));
             return;
