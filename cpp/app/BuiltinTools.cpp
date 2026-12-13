@@ -51,6 +51,18 @@
 #        include "tools/tsprof/module.h"
 #        define EGT_HAS_TSPROF 1
 #    endif
+#    if __has_include("tools/probe/module.h")
+#        include "tools/probe/module.h"
+#        define EGT_HAS_PROBE 1
+#    endif
+#    if __has_include("tools/bus/module.h")
+#        include "tools/bus/module.h"
+#        define EGT_HAS_BUS 1
+#    endif
+#    if __has_include("tools/fwmerge/module.h")
+#        include "tools/fwmerge/module.h"
+#        define EGT_HAS_FWMERGE 1
+#    endif
 #endif
 
 namespace egt {
@@ -93,6 +105,15 @@ ToolRegistry makeBuiltinTools()
 #endif
 #ifdef EGT_HAS_TSPROF
     registry.add(createTsprofModule());
+#endif
+#ifdef EGT_HAS_PROBE
+    registry.add(createProbeModule());
+#endif
+#ifdef EGT_HAS_BUS
+    registry.add(createBusModule());
+#endif
+#ifdef EGT_HAS_FWMERGE
+    registry.add(createFwmergeModule());
 #endif
     return registry;
 }

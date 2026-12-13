@@ -17,12 +17,14 @@ void TestApp::builtinModulesActivateWithoutHardware()
 {
     QTemporaryDir dir;
     egt::ToolRegistry tools = egt::makeBuiltinTools();
-    QVERIFY(tools.size() >= 16);
+    QVERIFY(tools.size() >= 19);
     for (const QString &id : {QStringLiteral("serial"), QStringLiteral("plot"),
                               QStringLiteral("heatmap"), QStringLiteral("ppk2"),
                               QStringLiteral("debug"), QStringLiteral("blebridge"),
                               QStringLiteral("imu"), QStringLiteral("svd"),
-                              QStringLiteral("qlog"), QStringLiteral("tsprof")}) {
+                              QStringLiteral("qlog"), QStringLiteral("tsprof"),
+                              QStringLiteral("probe"), QStringLiteral("bus"),
+                              QStringLiteral("fwmerge")}) {
         QVERIFY2(tools.find(id) != nullptr, qPrintable(id));
     }
     MainWindow window(dir.path(), tools);
