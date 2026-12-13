@@ -1,7 +1,7 @@
 # EGT-CPP — C++/Qt6 性能工程（实验）
 
 这是 EGT 的 **C++/Qt6 工程**，目标是长期性能优化；Python 版（仓库根目录）继续用于
-快速实现功能和作为行为参照。当前版本已把 Python 版的十个内置工具移植到 C++，并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析六个离线优先插件，
+快速实现功能和作为行为参照。当前版本已把 Python 版的十个内置工具移植到 C++，并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析、调试探针、总线分析、固件合并九个离线优先插件，
 共用平台契约、静态模块与 `IRawSource`；各工具的实现边界与验证范围见下表。新工具的开发规范见
 [cpp/docs/plugin-development.md](docs/plugin-development.md)。
 
@@ -26,6 +26,9 @@
 | SVD 寄存器 | 实验 | CMSIS-SVD 解析、外设/寄存器/位域、值解码、地址反查、diff；合成 SVD 测试 |
 | QuickLog | 实验 | 压缩日志 + ELF 字典解码、CRC/重同步统计；合成帧 + ELF fixture |
 | 时间戳剖析 | 实验 | TSTRP v2 时间轴、span p50/p95、丢包/异常；合成会话测试 |
+| 调试探针 | 实验 | 管理 pyOCD/OpenOCD GDB Server、烧录/校验、日志落盘；假后端离线测试；真探针/烧录未验证 |
+| 总线分析 | 实验 | 逻辑分析 CSV → UART/I2C/SPI 事件、错误与统计；合成波形测试；无实时采集/CAN |
+| 固件合并 | 实验 | Intel HEX/BIN 稀疏镜像、冲突检测、合并导出、字节差异；合成镜像测试 |
 
 ## 性能设计
 
@@ -132,7 +135,10 @@ cpp/
 ├── tools/svd/           domain（SVD 解析/查询）/ application（加载 worker）/ infrastructure（文件）/ presentation（外设/寄存器/位域）
 ├── tools/qlog/          domain（帧/TypeScanner/格式化）/ application（worker）/ infrastructure（ELF 字典/文件）/ presentation（日志表）
 ├── tools/tsprof/        domain（TSTRP/span 统计）/ application（worker/报告）/ infrastructure（文件）/ presentation（概览/区间/异常）
-├── tests/               23 个测试目标：core / serial / plot / plot_bridge / plot_parser_registry / series_catalog / sources / heatmap / crc / shell / app / ppk2 / socket / firmware / hci / rtt / autotest / debug / blebridge / imu / svd / qlog / tsprof
+├── tools/probe/         domain（pyOCD/OpenOCD 命令）/ application（service）/ infrastructure（QProcess/日志）/ presentation
+├── tools/bus/           domain（CSV/UART/I2C/SPI）/ application（worker）/ infrastructure（文件）/ presentation（事件表）
+├── tools/fwmerge/       domain（HEX/BIN/稀疏镜像/合并/diff）/ application（facade）/ infrastructure（文件）/ presentation
+├── tests/               26 个测试目标：core / serial / plot / plot_bridge / plot_parser_registry / series_catalog / sources / heatmap / crc / shell / app / ppk2 / socket / firmware / hci / rtt / autotest / debug / blebridge / imu / svd / qlog / tsprof / probe / bus / fwmerge
 └── scripts/build.sh
 ```
 
@@ -172,6 +178,9 @@ Python 版的行为、领域问题和测试是规格来源；不要照搬它的�
 * 新插件均为**离线优先**：GDB 未接真实探针、BLE 桥未接 nRF52840、IMU 未接真机、
   SVD 只跑合成 fixture、QuickLog/时间戳只跑合成流；GDB 本版不做 Flash 算法，
   BLE 本版不做 SUOTA，IMU 姿态是显示用互补滤波。
+* 调试探针只管理外部 pyOCD/OpenOCD 并调用其烧录命令，未在真探针上验证；不自带 USB
+  CMSIS-DAP 栈。总线分析 v1 只吃 CSV、只解 UART/I2C/SPI，没有实时采集/CAN。固件合并
+  只支持 Intel HEX/BIN，应用层同步处理大文件时可能短暂阻塞 GUI。
 * 只在 macOS arm64 构建过；Windows/Linux 需要对应 Qt 工具链与 CI 验证。
 * Qt 6 使用 LGPLv3/GPL/商业授权；闭源分发需按 LGPL 动态链接或购买商业授权。
 * 复用本地项目（blebridge/arm-dap/imu/quick_log/timestamp）前先确认许可证；详见

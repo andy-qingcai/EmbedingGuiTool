@@ -75,16 +75,23 @@
 - **QuickLog**（`qlog`）：压缩日志帧 + ELF 字典 + TypeScanner/格式化；合成帧与 ELF 测试。
 - **时间戳剖析**（`tsprof`）：TSTRP v2 时间轴、LIFO span、DROP/SEQ/异常、p50/p95；
   合成会话测试。
+- **调试探针**（`probe`）：管理 pyOCD/OpenOCD GDB Server、烧录/校验、确认与日志落盘；
+  假后端离线测试；不自带 USB 栈，真探针/烧录未验证。
+- **总线分析**（`bus`）：逻辑分析 CSV → UART/I2C/SPI 事件表、错误与统计；合成波形测试；
+  v1 无实时采集/CAN。
+- **固件合并**（`fwmerge`）：Intel HEX/BIN 稀疏镜像、冲突检测、合并导出、字节差异；
+  合成镜像测试。
 - 组合根新增「工具」菜单，插件变多后活动栏溢出仍可从菜单打开。
-- 新增 [docs/reuse-inventory.md](docs/reuse-inventory.md)（本机/Git 资产与路线）、
+- 新增 [docs/embedded-tool-landscape.md](docs/embedded-tool-landscape.md)（最佳工具格局/差距）、
+  [docs/reuse-inventory.md](docs/reuse-inventory.md)（本机/Git 资产与路线）、
   [docs/diy-debug-board.md](docs/diy-debug-board.md)（Pico debugprobe/DAPLink/BMP/
   CH32H417 对比）、[docs/plugin-pack.md](docs/plugin-pack.md) 与
   [cpp/docs/plugin-development.md](cpp/docs/plugin-development.md)。
 
 ### 说明
 
-- C++ 版新增的六个插件均为离线优先：GDB/BLE/IMU 未接真实硬件，SVD/QuickLog/TSPROF 只用
-  合成样本；详见 `cpp/README.md` 的已知边界。
+- C++ 版新增的九个插件均为离线优先：GDB/BLE/IMU/probe 未接真实硬件，SVD/QuickLog/TSPROF/
+  bus/fwmerge 只用合成样本；详见 `cpp/README.md` 的已知边界。
 - C++ 版只在 macOS arm64 构建过；串口只跑过 `sim://` 端点，未接真实硬件。
 
 ## [0.7.0] - 2026-12-10

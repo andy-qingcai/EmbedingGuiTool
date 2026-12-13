@@ -121,7 +121,8 @@ P3 RTT/PPK2 → P4 产测（依赖串口与运行时）→ P5 主题/设置/布�
 有界桥、gap 断线）与 P1（SeriesCatalog、每源 ParserRegistry）已合入并有测试；
 `egt_sources` 源目录库与契约测试已合入，工具界面尚未接线。
 
-新增六个静态工具插件（`cpp/tools/{debug,blebridge,imu,svd,qlog,tsprof}`）：GDB 调试、
-BLE 桥、AMSP IMU、CMSIS-SVD、QuickLog、TSTRP 时间戳。各自一个 `egt_tool_<id>` 静态库，
-只经 `IToolModule`/`IToolHost` 与平台交互；组合根用 `__has_include` 自动登记，新增目录
-不需要改 shell。离线测试由各自的 `tst_<id>` 覆盖；真实探针/BLE/IMU 未验证。
+新增九个静态工具插件（`cpp/tools/{debug,blebridge,imu,svd,qlog,tsprof,probe,bus,fwmerge}`）：
+GDB 调试、BLE 桥、AMSP IMU、CMSIS-SVD、QuickLog、TSTRP 时间戳、调试探针、总线分析、
+固件合并。各自一个 `egt_tool_<id>` 静态库，只经 `IToolModule`/`IToolHost` 与平台交互；
+组合根用 `__has_include` 自动登记，新增目录不需要改 shell。离线测试由各自的 `tst_<id>`
+覆盖；真实探针/BLE/IMU/烧录未验证，bus 仅 CSV，fwmerge 仅 HEX/BIN。

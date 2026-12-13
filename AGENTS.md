@@ -11,24 +11,25 @@ EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具�
 ## C++/Qt6 性能工程（独立于 Python 规则）
 
 `cpp/` 是性能敏感路径的 C++/Qt6 工程（独立版本 0.1.0），Python 版继续作为功能参照。
-已移植十个内置工具：串口、PPK2、绘图、热图、CRC、网络、固件、RTT、HCI、产测；并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析六个静态插件；
+已移植十个内置工具：串口、PPK2、绘图、热图、CRC、网络、固件、RTT、HCI、产测；并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析、调试探针、总线分析、固件合并九个静态插件；
 静态 `IToolModule`/`IToolHost`/`ServiceRegistry` + 每工具静态库，工具间只经 `IRawSource`
 （实现见 `cpp/ARCHITECTURE.md`）。它**不受** Python 的四层 import 规则约束，但保持同样的
 原则：IO/处理不在 GUI 线程、所有增长缓冲有上限、采样原始字节落盘。
 
 ```bash
-./cpp/scripts/build.sh          # Qt6 + CMake + Ninja（含分层检查与 23 个测试）
+./cpp/scripts/build.sh          # Qt6 + CMake + Ninja（含分层检查与 26 个测试）
 ./cpp/scripts/smoke.sh          # offscreen 演示 + 基准
 ./cpp/scripts/package_macos.sh  # macOS .app + zip（macdeployqt）
 ```
 
-状态：所有工具均有 QtTest（23 个测试目标，含真实 `sim://`/loopback 集成）；绘图有
+状态：所有工具均有 QtTest（26 个测试目标，含真实 `sim://`/loopback 集成）；绘图有
 每源解析配置、≤32 个 `SeriesCatalog` slot、有界 `PlotBridge`、可见窗口二分索引与
 gap 断线、悬停曲线联动串口文本高亮；串口视图可暂停显示（端口仍接收/落盘），暂停经
 `IStreamPauseController` 冻结绘图跟随，继续时补回曲线与文本；关闭会话后保留文本面板
 供分析；绘图断开自开串口会关闭它；新增 `debug`（GDB）、`blebridge`、`imu`、`svd`、
-`qlog`、`tsprof` 六个离线优先插件（GDB 不做 Flash、BLE 不做 SUOTA、IMU 姿态仅显示用）；
-`egt_sources` 源目录库已测试但工具界面尚未接线；只在
+`qlog`、`tsprof`、`probe`、`bus`、`fwmerge` 九个离线优先插件（GDB 不做 Flash、BLE 不做
+SUOTA、IMU 姿态仅显示用、probe 只调外部 pyOCD/OpenOCD、bus 只吃 CSV、fwmerge 只做
+HEX/BIN）；`egt_sources` 源目录库已测试但工具界面尚未接线；只在
 macOS arm64 构建过，Windows/Linux 由 `.github/workflows/cpp.yml` 准备但未执行；
 真实硬件（串口/PPK2/J-Link）未验证。`cpp/scripts/package_macos.sh` 产出 macOS `.app` + zip。
 改 C++ 侧先读 [cpp/README.md](cpp/README.md) 与 [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md)；

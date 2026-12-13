@@ -1,4 +1,4 @@
-# EGT-CPP 插件包（第一波）
+# EGT-CPP 插件包（第一/二波）
 
 > 这些工具是 EGT-CPP 的**静态插件**：编译进同一个可执行文件，但各自是独立静态库/模块，
 > 不互相链接。它们全部可以离线启动；没有真机时使用假 GDB Server、FakeTransport 或
@@ -14,18 +14,22 @@
 | **SVD 寄存器** (`svd`) | 打开 CMSIS-SVD；外设/寄存器/位域；值解码；地址反查；新旧值 diff | 自带合成 SVD fixture；真实 SVD 文件 |
 | **QuickLog** (`qlog`) | ELF 字典 + 压缩日志流 → 文本；CRC/丢帧统计 | 合成帧 + ELF fixture；真实固件 ELF + 串口日志 |
 | **时间戳剖析** (`tsprof`) | TSTRP v2 时间轴；span 统计 p50/p95；丢包/异常 | 合成会话；真实 `.tstr` / RTT 日志 |
+| **调试探针** (`probe`) | 起停 pyOCD/OpenOCD GDB Server；烧录/校验；日志落盘 | 假后端脚本；真机需探针+目标 |
+| **总线分析** (`bus`) | CSV 逻辑采集 → UART/I2C/SPI 事件/错误/统计 | 合成波形；无实时采集 |
+| **固件合并** (`fwmerge`) | Intel HEX/BIN 合并、冲突检测、字节差异、导出 | 合成 HEX/BIN |
 
 ## 2. 调试探针最短路径
 
 ```bash
 # 1) Pico 刷官方 debugprobe，接 SWD
-# 2) 主机起 GDB Server
-pyocd gdbserver --target nrf52840 --port 3333
+# 2) 可以用 EGT「调试探针」直接起 pyOCD/OpenOCD GDB Server
+#    或手动：pyocd gdbserver --target nrf52840 --port 3333
 # 3) EGT：GDB 调试 → 127.0.0.1:3333 → 连接
 ```
 
-详见 [diy-debug-board.md](diy-debug-board.md)。GDB 插件只发 GDB RSP 命令，不直接占用 USB 探针；
-IDE/OpenOCD 仍可共用同一个 GDB Server（但不要重复占用探针）。
+「调试探针」还提供烧录/校验（烧写前弹确认，日志落盘到 `sessions/probe_*`）；EGT 不自带 USB
+探针栈，pyOCD/OpenOCD 作为外部进程运行。详见 [diy-debug-board.md](diy-debug-board.md)。
+GDB 插件只发 GDB RSP 命令；IDE/OpenOCD 仍可共用同一个 GDB Server（但不要重复占用探针）。
 
 ## 3. BLE 桥最短路径
 
@@ -46,12 +50,14 @@ IDE/OpenOCD 仍可共用同一个 GDB Server（但不要重复占用探针）。
 - SVD：打开厂商 `.svd`（如 nRF52840.svd）；输入值解码；按地址反查。
 - QuickLog：先选固件 `.elf`（构建字典），再选 `.bin` 日志流；也可后续接串口。
 - TSPROF：选 `.tstr` / RTT 日志文件；看每通道统计和异常。
+- 总线分析：打开逻辑分析 CSV（`Time, CH0...`），选 UART/I2C/SPI 和通道，Decode；看事件/错误/统计。
+- 固件合并：两个 HEX/BIN 槽 + 基地址，Merge/Compare；冲突表 + 导出 HEX/BIN。
 
 ## 6. 验证结果
 
-- 全量 `./cpp/scripts/build.sh`：**23/23** 测试目标通过（含六个新 `tst_<id>`）。
+- 全量 `./cpp/scripts/build.sh`：**26/26** 测试目标通过（含九个新 `tst_<id>`）。
 - `cpp/scripts/check_layers.py` 与 Python 架构测试（168 条）通过。
-- offscreen 启动截图确认 16 个工具都在活动栏/工具菜单中；`tst_app` 断言六个插件已注册。
+- offscreen 启动截图确认 19 个工具都在活动栏/工具菜单中；`tst_app` 断言九个插件已注册。
 - 所有新测试只用 loopback/假 transport/合成样本；没有打开真实串口、探针或 BLE 设备。
 
 ## 7. 边界

@@ -53,13 +53,13 @@ printf 多格式），每条曲线有独立 slot/颜色/显示开关/增益/偏�
 中位 0.013 ms。
 
 ```bash
-./cpp/scripts/build.sh          # 构建 + 分层检查 + 23 个测试
+./cpp/scripts/build.sh          # 构建 + 分层检查 + 26 个测试
 ./cpp/scripts/smoke.sh          # offscreen：演示源 + 基准
 ./cpp/scripts/package_macos.sh  # macOS .app + zip（macdeployqt）
 ./cpp/build/egt_cpp --demo      # 打开工作台
 ```
 
-C++ 版已完成十个内置工具的首轮移植，并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析六个插件；真实硬件（串口/PPK2/J-Link/探针/BLE 桥）尚未验证；
+C++ 版已完成十个内置工具的首轮移植，并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析、调试探针、总线分析、固件合并九个插件；真实硬件（串口/PPK2/J-Link/探针/BLE 桥）尚未验证；
 详见 [cpp/README.md](cpp/README.md) 与 [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md)。
 Windows/Linux 的 C++ 构建由 `.github/workflows/cpp.yml` 准备（仓库无 remote，尚未在
 Actions 执行）。
@@ -236,6 +236,7 @@ src/egt/
 | [cpp/README.md](cpp/README.md) | C++/Qt6 性能工程（0.1.0）：内置工具、构建与基准、验证边界 |
 | [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md) | C++ 平台契约、依赖方向、线程模型与迁移状态 |
 | [cpp/docs/plugin-development.md](cpp/docs/plugin-development.md) | C++ 工具插件（静态模块）开发规范 |
+| [docs/embedded-tool-landscape.md](docs/embedded-tool-landscape.md) | 主流嵌入式工具格局、EGT 差距与优化优先级 |
 | [docs/reuse-inventory.md](docs/reuse-inventory.md) | 本机/Git 可复用资产、插件路线与许可证边界 |
 | [docs/plugin-pack.md](docs/plugin-pack.md) | 第一波 C++ 插件：用途、离线验证与最短上手路径 |
 | [docs/diy-debug-board.md](docs/diy-debug-board.md) | 自制调试探针/调试板选项与 EGT 接入 |

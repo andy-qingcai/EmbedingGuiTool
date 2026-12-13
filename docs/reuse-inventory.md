@@ -43,7 +43,7 @@
 | svd-bus-crosscheck 等 skill 脚本 | `~/.agents/skills/` | Python | SVD/CFSR/总线交叉验证 | SVD 插件的测试/说明来源 |
 | jixiao_system / xxx_system | `~/project/...` | Go | 与嵌入式无关 | 不复用 |
 
-## 3. 第一波插件（已合入，离线测试）
+## 3. 已合入插件（第一/二波，离线测试）
 
 | 插件 | id | 类型 | 离线验证 | 硬件依赖 |
 |---|---|---|---|---|
@@ -53,10 +53,13 @@
 | SVD 寄存器 | `svd` | SVD 解析、寄存器/位域、值解码、地址反查 | 合成 SVD + 真实摘录 | 无 |
 | QuickLog | `qlog` | 压缩日志 + ELF 字典解码 | 合成帧 + ELF fixture | 无（串口/文件输入） |
 | 时间戳剖析 | `tsprof` | TSTRP v2 时间轴、span 统计、异常 | 合成会话 | 无（文件/串口输入） |
+| 调试探针 | `probe` | 起停 pyOCD/OpenOCD GDB Server、烧录/校验、日志 | 假后端脚本 | 探针 + 目标 |
+| 总线分析 | `bus` | CSV 逻辑采集 → UART/I2C/SPI 事件 | 合成波形 | 无（文件） |
+| 固件合并 | `fwmerge` | HEX/BIN 合并、冲突、差异、导出 | 合成镜像 | 无 |
 
-六个插件均已合入，各自 `tst_<id>` 离线通过（C++ 测试目标总数 23）；真实探针/BLE 桥/IMU
-未验证，SVD/QuickLog/TSPROF 只用合成样本。GDB 不做 Flash，BLE 不做 SUOTA，IMU 姿态是
-显示用互补滤波。
+九个插件均已合入，各自 `tst_<id>` 离线通过（C++ 测试目标总数 26）；真实探针/BLE 桥/IMU
+未验证，SVD/QuickLog/TSPROF/bus/fwmerge 只用合成样本。GDB 不做 Flash，BLE 不做 SUOTA，
+IMU 姿态是显示用互补滤波，probe 只调外部 pyOCD/OpenOCD。
 
 统一约束：
 
