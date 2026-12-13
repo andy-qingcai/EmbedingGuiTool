@@ -47,7 +47,14 @@ IDE/OpenOCD 仍可共用同一个 GDB Server（但不要重复占用探针）。
 - QuickLog：先选固件 `.elf`（构建字典），再选 `.bin` 日志流；也可后续接串口。
 - TSPROF：选 `.tstr` / RTT 日志文件；看每通道统计和异常。
 
-## 6. 边界
+## 6. 验证结果
+
+- 全量 `./cpp/scripts/build.sh`：**23/23** 测试目标通过（含六个新 `tst_<id>`）。
+- `cpp/scripts/check_layers.py` 与 Python 架构测试（168 条）通过。
+- offscreen 启动截图确认 16 个工具都在活动栏/工具菜单中；`tst_app` 断言六个插件已注册。
+- 所有新测试只用 loopback/假 transport/合成样本；没有打开真实串口、探针或 BLE 设备。
+
+## 7. 边界
 
 - GDB：本版不做 Flash 算法/擦写；写内存/reset 会影响目标，界面必须显示目标。
 - BLE：本版不做 SUOTA/OTA；写 GATT 可能改变设备状态，按设备文档操作。
