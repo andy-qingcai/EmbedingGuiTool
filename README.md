@@ -233,8 +233,12 @@ src/egt/
 | [docs/ddd/](docs/ddd/) | 限界上下文地图、串口工具领域模型、平台模型 |
 | [docs/adr/](docs/adr/README.md) | 18 篇架构决策记录 |
 | [docs/packaging.md](docs/packaging.md) | 打包：PyInstaller / Nuitka 等方案对比、构建与冒烟、分发限制 |
-| [cpp/README.md](cpp/README.md) | C++/Qt6 性能工程（0.1.0）：十个内置工具、构建与基准、验证边界 |
+| [cpp/README.md](cpp/README.md) | C++/Qt6 性能工程（0.1.0）：内置工具、构建与基准、验证边界 |
 | [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md) | C++ 平台契约、依赖方向、线程模型与迁移状态 |
+| [cpp/docs/plugin-development.md](cpp/docs/plugin-development.md) | C++ 工具插件（静态模块）开发规范 |
+| [docs/reuse-inventory.md](docs/reuse-inventory.md) | 本机/Git 可复用资产、插件路线与许可证边界 |
+| [docs/plugin-pack.md](docs/plugin-pack.md) | 第一波 C++ 插件：用途、离线验证与最短上手路径 |
+| [docs/diy-debug-board.md](docs/diy-debug-board.md) | 自制调试探针/调试板选项与 EGT 接入 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |
 | [docs/ppk2-tool.md](docs/ppk2-tool.md) · [ppk2-core](docs/ppk2-core.md) · [ppk2-infrastructure](docs/ppk2-infrastructure.md) | PPK2 工具：使用说明 / 应用层 / 网关与 npz |

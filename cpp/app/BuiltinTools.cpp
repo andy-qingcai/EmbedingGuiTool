@@ -27,6 +27,30 @@
 #        include "tools/autotest/module.h"
 #        define EGT_HAS_AUTOTEST 1
 #    endif
+#    if __has_include("tools/debug/module.h")
+#        include "tools/debug/module.h"
+#        define EGT_HAS_DEBUG 1
+#    endif
+#    if __has_include("tools/blebridge/module.h")
+#        include "tools/blebridge/module.h"
+#        define EGT_HAS_BLEBRIDGE 1
+#    endif
+#    if __has_include("tools/imu/module.h")
+#        include "tools/imu/module.h"
+#        define EGT_HAS_IMU 1
+#    endif
+#    if __has_include("tools/svd/module.h")
+#        include "tools/svd/module.h"
+#        define EGT_HAS_SVD 1
+#    endif
+#    if __has_include("tools/qlog/module.h")
+#        include "tools/qlog/module.h"
+#        define EGT_HAS_QLOG 1
+#    endif
+#    if __has_include("tools/tsprof/module.h")
+#        include "tools/tsprof/module.h"
+#        define EGT_HAS_TSPROF 1
+#    endif
 #endif
 
 namespace egt {
@@ -51,6 +75,24 @@ ToolRegistry makeBuiltinTools()
     registry.add(createHciModule());
 #ifdef EGT_HAS_AUTOTEST
     registry.add(createAutotestModule());
+#endif
+#ifdef EGT_HAS_DEBUG
+    registry.add(createDebugModule());
+#endif
+#ifdef EGT_HAS_BLEBRIDGE
+    registry.add(createBleBridgeModule());
+#endif
+#ifdef EGT_HAS_IMU
+    registry.add(createImuModule());
+#endif
+#ifdef EGT_HAS_SVD
+    registry.add(createSvdModule());
+#endif
+#ifdef EGT_HAS_QLOG
+    registry.add(createQlogModule());
+#endif
+#ifdef EGT_HAS_TSPROF
+    registry.add(createTsprofModule());
 #endif
     return registry;
 }
