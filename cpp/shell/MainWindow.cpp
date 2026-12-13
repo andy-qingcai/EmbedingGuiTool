@@ -178,6 +178,26 @@ QPalette lightPalette()
 
 void MainWindow::buildMenus()
 {
+    // The activity bar is deliberately compact; with many plugins its tail can
+    // fall into the toolbar overflow. A text menu makes every registered tool
+    // reachable regardless of the bar's width/height.
+    QMenu *toolsMenu = menuBar()->addMenu(QStringLiteral("工具"));
+    for (int index = 0; index < m_tools.size(); ++index) {
+        egt::IToolModule *module = m_tools.at(index);
+        if (module == nullptr) {
+            continue;
+        }
+        QAction *action = toolsMenu->addAction(module->title());
+        connect(action, &QAction::triggered, this, [this, module]() {
+            activateModule(module);
+            const QString first = m_moduleFirstPane.value(module->id());
+            if (!first.isEmpty()) {
+                focusPane(first);
+            }
+            checkActivity(module);
+        });
+    }
+
     m_viewMenu = menuBar()->addMenu(QStringLiteral("视图"));
     auto *themeMenu = m_viewMenu->addMenu(QStringLiteral("主题"));
     auto *group = new QActionGroup(this);

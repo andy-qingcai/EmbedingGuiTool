@@ -17,7 +17,14 @@ void TestApp::builtinModulesActivateWithoutHardware()
 {
     QTemporaryDir dir;
     egt::ToolRegistry tools = egt::makeBuiltinTools();
-    QVERIFY(tools.size() >= 6);
+    QVERIFY(tools.size() >= 16);
+    for (const QString &id : {QStringLiteral("serial"), QStringLiteral("plot"),
+                              QStringLiteral("heatmap"), QStringLiteral("ppk2"),
+                              QStringLiteral("debug"), QStringLiteral("blebridge"),
+                              QStringLiteral("imu"), QStringLiteral("svd"),
+                              QStringLiteral("qlog"), QStringLiteral("tsprof")}) {
+        QVERIFY2(tools.find(id) != nullptr, qPrintable(id));
+    }
     MainWindow window(dir.path(), tools);
     window.show();
     QVERIFY(!window.findChildren<QDockWidget *>().isEmpty());

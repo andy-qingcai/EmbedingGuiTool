@@ -156,7 +156,7 @@ target_link_libraries(tst_sources PRIVATE egt_tool_serial Qt6::Test)
 add_test(NAME tst_sources COMMAND tst_sources)
 set_tests_properties(tst_sources PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-foreach(_egt_tool_test hci firmware socket rtt ppk2 autotest)
+foreach(_egt_tool_test hci firmware socket rtt ppk2 autotest debug blebridge imu svd qlog tsprof)
     if(TARGET tst_${_egt_tool_test} AND NOT TEST tst_${_egt_tool_test})
         add_test(NAME tst_${_egt_tool_test} COMMAND tst_${_egt_tool_test})
         set_tests_properties(tst_${_egt_tool_test} PROPERTIES
