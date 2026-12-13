@@ -116,7 +116,12 @@ P0 平台契约（本文件）→ P1 串口（含 `IRawSource` 实现，最重�
 P1' 绘图/热图接真实源（可先用 FakeRawSource 并行）→ P2 网络/固件/HCI（独立并行）→
 P3 RTT/PPK2 → P4 产测（依赖串口与运行时）→ P5 主题/设置/布局/打包。
 
-当前状态（2026-12-12）：P0/P1/P1'/P2/P3/P4 已完成并合入；P5 已有主题、设置持久化
+当前状态（2026-12-14）：P0/P1/P1'/P2/P3/P4 已完成并合入；P5 已有主题、设置持久化
 与 macOS `.app` 打包，Windows 部署与签名未做。绘图 P0 优化（可见区间索引、
 有界桥、gap 断线）与 P1（SeriesCatalog、每源 ParserRegistry）已合入并有测试；
 `egt_sources` 源目录库与契约测试已合入，工具界面尚未接线。
+
+新增六个静态工具插件（`cpp/tools/{debug,blebridge,imu,svd,qlog,tsprof}`）：GDB 调试、
+BLE 桥、AMSP IMU、CMSIS-SVD、QuickLog、TSTRP 时间戳。各自一个 `egt_tool_<id>` 静态库，
+只经 `IToolModule`/`IToolHost` 与平台交互；组合根用 `__has_include` 自动登记，新增目录
+不需要改 shell。离线测试由各自的 `tst_<id>` 覆盖；真实探针/BLE/IMU 未验证。

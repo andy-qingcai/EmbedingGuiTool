@@ -62,9 +62,29 @@
 - C++ 串口会话关闭后保留文本面板与高亮锚点，便于继续查看/复制/悬停分析；按钮变为
   「关闭面板」，再次点击才移除 dock。
 
+### C++ 插件包（第一波）
+
+- **GDB 调试**（`debug`）：GDB RSP 客户端、halt/resume/step/reset、寄存器、内存读写、
+  软/硬断点、monitor；假 GDB Server 离线测试；不做 Flash，真探针未验证。
+- **BLE 桥**（`blebridge`）：nRF52840 UART 桥帧编解码、扫描/连接、GATT 读写/订阅、
+  SCAN/CONN/DISC/GATTX/MTU/DEBUG 事件；FakeTransport 离线测试；SUOTA 未做。
+- **IMU 调试**（`imu`）：AMSP 帧、6 轴曲线、roll/pitch/yaw、采样率/丢帧、校准命令、
+  内置模拟器；姿态是显示用互补滤波，不是完整 airmouse 算法。
+- **SVD 寄存器**（`svd`）：CMSIS-SVD 解析（继承/dim/cluster/位域/枚举）、值解码、
+  地址反查、新旧值 diff；合成 fixture 测试。
+- **QuickLog**（`qlog`）：压缩日志帧 + ELF 字典 + TypeScanner/格式化；合成帧与 ELF 测试。
+- **时间戳剖析**（`tsprof`）：TSTRP v2 时间轴、LIFO span、DROP/SEQ/异常、p50/p95；
+  合成会话测试。
+- 组合根新增「工具」菜单，插件变多后活动栏溢出仍可从菜单打开。
+- 新增 [docs/reuse-inventory.md](docs/reuse-inventory.md)（本机/Git 资产与路线）、
+  [docs/diy-debug-board.md](docs/diy-debug-board.md)（Pico debugprobe/DAPLink/BMP/
+  CH32H417 对比）、[docs/plugin-pack.md](docs/plugin-pack.md) 与
+  [cpp/docs/plugin-development.md](cpp/docs/plugin-development.md)。
+
 ### 说明
 
-- C++ 版仍在补齐：PPK2、网络、固件、RTT、HCI、产测在独立 worktree 移植，合并后再登记。
+- C++ 版新增的六个插件均为离线优先：GDB/BLE/IMU 未接真实硬件，SVD/QuickLog/TSPROF 只用
+  合成样本；详见 `cpp/README.md` 的已知边界。
 - C++ 版只在 macOS arm64 构建过；串口只跑过 `sim://` 端点，未接真实硬件。
 
 ## [0.7.0] - 2026-12-10

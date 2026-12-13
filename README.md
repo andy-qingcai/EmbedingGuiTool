@@ -53,13 +53,13 @@ printf 多格式），每条曲线有独立 slot/颜色/显示开关/增益/偏�
 中位 0.013 ms。
 
 ```bash
-./cpp/scripts/build.sh          # 构建 + 分层检查 + 17 个测试
+./cpp/scripts/build.sh          # 构建 + 分层检查 + 23 个测试
 ./cpp/scripts/smoke.sh          # offscreen：演示源 + 基准
 ./cpp/scripts/package_macos.sh  # macOS .app + zip（macdeployqt）
 ./cpp/build/egt_cpp --demo      # 打开工作台
 ```
 
-C++ 版已完成十个内置工具的首轮移植，但真实硬件（串口/PPK2/J-Link）尚未验证；
+C++ 版已完成十个内置工具的首轮移植，并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析六个插件；真实硬件（串口/PPK2/J-Link/探针/BLE 桥）尚未验证；
 详见 [cpp/README.md](cpp/README.md) 与 [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md)。
 Windows/Linux 的 C++ 构建由 `.github/workflows/cpp.yml` 准备（仓库无 remote，尚未在
 Actions 执行）。

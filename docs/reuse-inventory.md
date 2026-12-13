@@ -24,17 +24,17 @@
 | 资产 | 位置/仓库 | 语言 | 可复用部分 | 插件化判断 |
 |---|---|---|---|---|
 | EGT | 本仓库；GitHub `EmbedingGuiTool`（当前空） | Python/C++ | 插件契约、串口/绘图/固件/PPK2 基础设施 | 宿主 |
-| blebridge | `~/project/blebridge`；GitHub `ble_bridge_nrf52840` | Python + Zephyr C | UART 帧编解码、CMD/EVT、SUOTA 状态机、BLE trace、pen_sim | **BLE 桥插件**（本批） |
+| blebridge | `~/project/blebridge`；GitHub `ble_bridge_nrf52840` | Python + Zephyr C | UART 帧编解码、CMD/EVT、SUOTA 状态机、BLE trace、pen_sim | **BLE 桥插件**（已合入） |
 | BleBridgeMcp | GitHub `BleBridgeMcp` | Python | 完整 MCP 工具面 + sim 后端 | BLE 插件参考/测试向量 |
 | arm-dap | `~/project/arm-dap` | C11 | SWD codec/engine、DP/AP/MEM-AP、CoreSight、mock/bit-level 模拟器 | **DAP 调试**路线（GDB 插件先落地；直连探针后续） |
 | Dap_CH32H47 | `~/project/Dap_CH32H47` | C | CH32H417 PIOC SWD 主机固件、板级支持 | 自制调试板参考 |
 | suta_test | `~/project/suta_test` | Python/C | SUOTA 协议事实与实验矩阵（代码冻结） | 只读参考；**不移植**（许可证/路线废弃） |
 | uplink_parser | `~/Documents/project/uplink_parser` | Python numpy/scipy | DSSS/DBPSK 接收机、合成波形、MHO98 采集 I/O | 波形分析插件（Python/外部进程，后续） |
-| imu / airmouse | `~/Documents/project/imu` | Python PySide6 | AMSP 协议、Mahony/EKF、光标引擎、7 种模拟轨迹 | **IMU 插件**（本批） |
+| imu / airmouse | `~/Documents/project/imu` | Python PySide6 | AMSP 协议、Mahony/EKF、光标引擎、7 种模拟轨迹 | **IMU 插件**（已合入） |
 | IsMotion | `~/project/imu_project/IsMotion` | Python TF | 运动分类模型、合成数据 | 可选 AI 插件（重依赖，后续） |
-| quick_log | `~/project/module/quick_log` | C99 + Python | 字典式压缩日志、ELF 字典、TypeScanner、117 测试 | **QuickLog 插件**（本批） |
-| timestamp | `~/project/module/timestamp` | C + Python | TSTRP v2、时间轴重建、span 统计、零依赖 tsprof | **时间戳剖析插件**（本批） |
-| svd | `~/mcp_gen/svd` | Python stdlib | CMSIS-SVD 解析/查询/解码/diff、168 测试 | **SVD 寄存器插件**（本批） |
+| quick_log | `~/project/module/quick_log` | C99 + Python | 字典式压缩日志、ELF 字典、TypeScanner、117 测试 | **QuickLog 插件**（已合入） |
+| timestamp | `~/project/module/timestamp` | C + Python | TSTRP v2、时间轴重建、span 统计、零依赖 tsprof | **时间戳剖析插件**（已合入） |
+| svd | `~/mcp_gen/svd` | Python stdlib | CMSIS-SVD 解析/查询/解码/diff、168 测试 | **SVD 寄存器插件**（已合入） |
 | DecodedHub | GitHub `DecodedHub` | Python MIT | 10 种采集适配器、10 种协议解码、DAG、插件 API | **Bus/Capture Analyzer** 插件（高价值，后续） |
 | PPK2MCP | GitHub `PPK2MCP` | Python | 功耗统计、活动段、电池估算、npz 互通 | 扩展现有 PPK2，不新建插件 |
 | MHO98Mcp | GitHub `MHO98Mcp` | Python | SCPI/波形落盘/142 工具 | 示波器插件（硬件相关，后续） |
@@ -43,7 +43,7 @@
 | svd-bus-crosscheck 等 skill 脚本 | `~/.agents/skills/` | Python | SVD/CFSR/总线交叉验证 | SVD 插件的测试/说明来源 |
 | jixiao_system / xxx_system | `~/project/...` | Go | 与嵌入式无关 | 不复用 |
 
-## 3. 本批插件（先完成，再调优）
+## 3. 第一波插件（已合入，离线测试）
 
 | 插件 | id | 类型 | 离线验证 | 硬件依赖 |
 |---|---|---|---|---|
@@ -53,6 +53,10 @@
 | SVD 寄存器 | `svd` | SVD 解析、寄存器/位域、值解码、地址反查 | 合成 SVD + 真实摘录 | 无 |
 | QuickLog | `qlog` | 压缩日志 + ELF 字典解码 | 合成帧 + ELF fixture | 无（串口/文件输入） |
 | 时间戳剖析 | `tsprof` | TSTRP v2 时间轴、span 统计、异常 | 合成会话 | 无（文件/串口输入） |
+
+六个插件均已合入，各自 `tst_<id>` 离线通过（C++ 测试目标总数 23）；真实探针/BLE 桥/IMU
+未验证，SVD/QuickLog/TSPROF 只用合成样本。GDB 不做 Flash，BLE 不做 SUOTA，IMU 姿态是
+显示用互补滤波。
 
 统一约束：
 

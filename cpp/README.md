@@ -1,8 +1,9 @@
 # EGT-CPP — C++/Qt6 性能工程（实验）
 
 这是 EGT 的 **C++/Qt6 工程**，目标是长期性能优化；Python 版（仓库根目录）继续用于
-快速实现功能和作为行为参照。当前版本已把 Python 版的十个内置工具移植到 C++，
-共用平台契约、静态模块与 `IRawSource`；各工具的实现边界与验证范围见下表。
+快速实现功能和作为行为参照。当前版本已把 Python 版的十个内置工具移植到 C++，并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析六个离线优先插件，
+共用平台契约、静态模块与 `IRawSource`；各工具的实现边界与验证范围见下表。新工具的开发规范见
+[cpp/docs/plugin-development.md](docs/plugin-development.md)。
 
 ## 现在有什么
 
@@ -19,6 +20,12 @@
 | 固件分析 | 可用 | ELF32/64 LE/BE、GNU ld map、符号/内存/段表、符号过滤与排序、基线对比；64 MiB 上限；worker + 有界桥 |
 | RTT 终端 | 可用 | GDB Server 连接、SEGGER RTT 控制块扫描、up/down 通道、文本/HEX 终端、发送；fake GDB 服务器集成测试；不接管探针 |
 | 产测自动化 | 可用 | JSON 计划（动作/变量/断言/if/repeat）、可视化流程编辑器、单 worker、逐动作 PASS/FAIL/重试/跳过、自动报告（csv/transcript/plan/summary/error）；经 `IRawSource` 收发，已用真实串口服务 + `sim://echo` 集成验证 |
+| GDB 调试 | 实验 | 连接 GDB Server；halt/resume/step/reset、寄存器、内存读写、软/硬断点、monitor；假 GDB Server 离线测试；真机需 pyOCD/OpenOCD/J-Link |
+| BLE 桥 | 实验 | nRF52840 UART 桥协议：帧编解码、扫描/连接、GATT 读写/订阅、事件；FakeTransport 离线测试；真机需桥固件 |
+| IMU 调试 | 实验 | AMSP 帧、6 轴曲线、姿态、采样率/丢帧、校准；内置模拟器；真机需 460800 UART |
+| SVD 寄存器 | 实验 | CMSIS-SVD 解析、外设/寄存器/位域、值解码、地址反查、diff；合成 SVD 测试 |
+| QuickLog | 实验 | 压缩日志 + ELF 字典解码、CRC/重同步统计；合成帧 + ELF fixture |
+| 时间戳剖析 | 实验 | TSTRP v2 时间轴、span p50/p95、丢包/异常；合成会话测试 |
 
 ## 性能设计
 
@@ -119,7 +126,13 @@ cpp/
 ├── tools/hci/           domain（btsnoop/H4）/ application（worker）/ infrastructure（文件）/ presentation
 ├── tools/rtt/           domain（RSP/控制块/环）/ application（rtt-worker）/ infrastructure（GDB socket）/ presentation
 ├── tools/autotest/      domain（计划/变量/匹配/报告）/ application（worker）/ infrastructure（报告/串口适配）/ presentation（编辑器）
-├── tests/               17 个测试目标：core / serial / plot / plot_bridge / plot_parser_registry / series_catalog / sources / heatmap / crc / shell / app / ppk2 / socket / firmware / hci / rtt / autotest
+├── tools/debug/         domain（GDB RSP 编解码）/ application（service）/ infrastructure（QTcpSocket）/ presentation（寄存器/内存/断点）
+├── tools/blebridge/     domain（UART 帧/CMD/EVT）/ application（worker/runtime）/ infrastructure（IRawSource）/ presentation（扫描/GATT）
+├── tools/imu/           domain（AMSP/姿态/历史）/ application（worker/service）/ infrastructure（串口/模拟器）/ presentation（曲线/校准）
+├── tools/svd/           domain（SVD 解析/查询）/ application（加载 worker）/ infrastructure（文件）/ presentation（外设/寄存器/位域）
+├── tools/qlog/          domain（帧/TypeScanner/格式化）/ application（worker）/ infrastructure（ELF 字典/文件）/ presentation（日志表）
+├── tools/tsprof/        domain（TSTRP/span 统计）/ application（worker/报告）/ infrastructure（文件）/ presentation（概览/区间/异常）
+├── tests/               23 个测试目标：core / serial / plot / plot_bridge / plot_parser_registry / series_catalog / sources / heatmap / crc / shell / app / ppk2 / socket / firmware / hci / rtt / autotest / debug / blebridge / imu / svd / qlog / tsprof
 └── scripts/build.sh
 ```
 
@@ -156,5 +169,10 @@ Python 版的行为、领域问题和测试是规格来源；不要照搬它的�
 * `SourceHub` / `FileSourceProvider` / `SerialSourceProvider` 已编译并有契约测试，
   但绘图、热图、产测仍直接使用 `IRawSource` / 各自的文件 worker，跨工具源目录尚未接线。
 * 热图帧历史在 GUI 侧（上限 5000 帧 / 64 MiB），尚未像 Python 版那样由 worker 独占。
+* 新插件均为**离线优先**：GDB 未接真实探针、BLE 桥未接 nRF52840、IMU 未接真机、
+  SVD 只跑合成 fixture、QuickLog/时间戳只跑合成流；GDB 本版不做 Flash 算法，
+  BLE 本版不做 SUOTA，IMU 姿态是显示用互补滤波。
 * 只在 macOS arm64 构建过；Windows/Linux 需要对应 Qt 工具链与 CI 验证。
 * Qt 6 使用 LGPLv3/GPL/商业授权；闭源分发需按 LGPL 动态链接或购买商业授权。
+* 复用本地项目（blebridge/arm-dap/imu/quick_log/timestamp）前先确认许可证；详见
+  [docs/reuse-inventory.md](../docs/reuse-inventory.md)。
