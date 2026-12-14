@@ -88,6 +88,10 @@ target_link_libraries(egt_ui PUBLIC egt_core egt_plot_domain egt_tool_serial
 
 add_subdirectory(tools)
 
+# Headless composition root: CLI runner and read-only MCP stdio server. It
+# links the autotest/serial tools, so it must come after add_subdirectory(tools).
+add_subdirectory(headless)
+
 # GUI subsystem on Windows: double-clicking egt_cpp.exe must not open a console
 # window. Qt's entry-point library supplies WinMain; logs go to the log dock.
 # The benchmark stays a console program so its output remains visible.

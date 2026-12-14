@@ -1,0 +1,17 @@
+{
+  "name": "headless echo pass",
+  "steps": [
+    {
+      "name": "文本回显",
+      "send": "ping\n",
+      "expect": "ping",
+      "timeout_ms": 2000
+    },
+    {
+      "name": "HEX 回显",
+      "send_hex": "01 02 03",
+      "expect_hex": "01 02 03",
+      "timeout_ms": 2000
+    }
+  ]
+}

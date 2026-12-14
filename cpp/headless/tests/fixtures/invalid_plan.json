@@ -1,0 +1,9 @@
+{
+  "name": "headless invalid",
+  "steps": [
+    {
+      "send": "x",
+      "unknown_field": 1
+    }
+  ]
+}

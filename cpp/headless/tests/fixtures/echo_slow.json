@@ -1,0 +1,11 @@
+{
+  "name": "headless slow fail",
+  "steps": [
+    {
+      "name": "长等待",
+      "send": "ping\n",
+      "expect": "never",
+      "timeout_ms": 60000
+    }
+  ]
+}

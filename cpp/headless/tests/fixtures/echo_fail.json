@@ -1,0 +1,11 @@
+{
+  "name": "headless echo fail",
+  "steps": [
+    {
+      "name": "等一个不会出现的回复",
+      "send": "ping\n",
+      "expect": "pong",
+      "timeout_ms": 200
+    }
+  ]
+}
