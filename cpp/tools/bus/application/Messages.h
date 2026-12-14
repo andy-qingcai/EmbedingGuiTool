@@ -6,7 +6,7 @@ namespace egt::bus::messages {
 
 inline QString pathRequired()
 {
-    return QStringLiteral("请先选择要分析的逻辑 CSV 文件");
+    return QStringLiteral("请先选择要分析的逻辑数据文件（CSV / VCD）");
 }
 
 inline QString serviceClosed()
@@ -21,7 +21,7 @@ inline QString requestQueueFull()
 
 inline QString alreadyLoading()
 {
-    return QStringLiteral("正在读取 CSV，请稍后再解码");
+    return QStringLiteral("正在读取文件，请稍后再解码");
 }
 
 inline QString alreadyDecoding()
@@ -31,7 +31,7 @@ inline QString alreadyDecoding()
 
 inline QString notLoaded()
 {
-    return QStringLiteral("尚未加载 CSV。请先点「打开 CSV…」");
+    return QStringLiteral("尚未加载数据。请先点「打开文件…」");
 }
 
 inline QString fileNotFound(const QString &path)
@@ -51,7 +51,7 @@ inline QString fileUnreadable(const QString &path)
 
 inline QString fileTooLarge(const QString &path, qint64 size, qint64 limit)
 {
-    return QStringLiteral("文件 %1 有 %2 字节，超过 %3 字节上限；请先裁剪 CSV")
+    return QStringLiteral("文件 %1 有 %2 字节，超过 %3 字节上限；请先裁剪文件")
         .arg(path)
         .arg(size)
         .arg(limit);

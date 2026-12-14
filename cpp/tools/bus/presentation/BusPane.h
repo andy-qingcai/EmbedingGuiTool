@@ -22,11 +22,11 @@ QString formatCaptureTime(double seconds);
 /// Thousands-separated integer ("1,234,567").
 QString formatCount(qint64 value);
 
-/// The bus-analysis pane: CSV source bar, protocol/channel configuration,
-/// decode action, event table and a summary/error area.
+/// The bus-analysis pane: capture source bar (CSV/VCD), protocol/channel
+/// configuration, decode action, event table and a summary/error area.
 ///
 /// Everything data-related goes through the injected IBusApi; this widget
-/// opens no file itself, parses no CSV and holds no Capture. The snapshot
+/// opens no file itself, parses no capture and holds no Capture. The snapshot
 /// carries at most the service's event cap, and the table further shows only
 /// the first kMaxShownEvents rows so a huge capture cannot freeze the GUI.
 ///
@@ -78,6 +78,7 @@ public:
     QLabel *messageLabel() const { return m_messageLabel; }
     QLabel *errorLabel() const { return m_errorLabel; }
     QLabel *noticeLabel() const { return m_noticeLabel; }
+    QComboBox *formatCombo() const { return m_formatCombo; }
     QComboBox *protocolCombo() const { return m_protocolCombo; }
     QComboBox *uartChannelCombo() const { return m_uartChannelCombo; }
     QSpinBox *baudSpin() const { return m_baudSpin; }
@@ -115,8 +116,10 @@ private:
     void buildUi();
     void applySettings();
     void persistSettings(const BusDecodeConfig &config);
+    void persistFormat(CaptureFormat format);
     void persistLastPath(const QString &path);
     void persistLastExportDir(const QString &path);
+    CaptureFormat formatFromUi() const;
     void syncChannels();
     void syncStatus();
     void syncTable();
@@ -139,6 +142,7 @@ private:
     QPushButton *m_openButton = nullptr;
     QPushButton *m_exportButton = nullptr;
     QPushButton *m_decodeButton = nullptr;
+    QComboBox *m_formatCombo = nullptr;
     QLabel *m_sourceLabel = nullptr;
     QLabel *m_summaryLabel = nullptr;
     QLabel *m_statsLabel = nullptr;

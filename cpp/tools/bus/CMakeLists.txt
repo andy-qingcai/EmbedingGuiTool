@@ -1,4 +1,4 @@
-# Bus-analysis tool: offline logic-capture CSV -> UART/I2C/SPI events.
+# Bus-analysis tool: offline logic-capture CSV/VCD -> UART/I2C/SPI events.
 # QtCore-only domain, one worker thread, one pane. The tool links the platform
 # contracts but never the shell or another tool.
 
@@ -10,8 +10,11 @@ set(EGT_BUS_HEADERS
     domain/Decoder.h
     domain/Event.h
     domain/I2cDecoder.h
+    domain/Import.h
+    domain/ImportLimits.h
     domain/SpiDecoder.h
     domain/UartDecoder.h
+    domain/Vcd.h
     application/Api.h
     application/BusService.h
     application/Messages.h
@@ -30,8 +33,10 @@ add_library(egt_tool_bus STATIC
     domain/Decoder.cpp
     domain/Event.cpp
     domain/I2cDecoder.cpp
+    domain/Import.cpp
     domain/SpiDecoder.cpp
     domain/UartDecoder.cpp
+    domain/Vcd.cpp
     application/BusService.cpp
     infrastructure/CsvFileReader.cpp
     presentation/BusBridge.cpp

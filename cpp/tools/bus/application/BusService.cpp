@@ -1,8 +1,8 @@
 #include "tools/bus/application/BusService.h"
 
 #include "tools/bus/application/Messages.h"
-#include "tools/bus/domain/Csv.h"
 #include "tools/bus/domain/Decoder.h"
+#include "tools/bus/domain/Import.h"
 
 #include <QDebug>
 
@@ -37,7 +37,7 @@ BusService::BusService(std::shared_ptr<IBusFileReader> reader, BusLimits limits,
     , m_queueCapacity(std::max(1, requestQueueCapacity))
 {
     if (!m_reader) {
-        throw std::invalid_argument("BusService needs a CSV reader");
+        throw std::invalid_argument("BusService needs a capture file reader");
     }
     m_limits.maxFileBytes = std::max<qint64>(m_limits.maxFileBytes, 1);
     m_limits.maxChannels = std::max(m_limits.maxChannels, 1);
@@ -60,6 +60,11 @@ BusService::~BusService()
 
 bool BusService::loadFile(const QString &path, QString *error)
 {
+    return loadFile(path, CaptureFormat::Auto, error);
+}
+
+bool BusService::loadFile(const QString &path, CaptureFormat format, QString *error)
+{
     if (path.trimmed().isEmpty()) {
         if (error != nullptr) {
             *error = messages::pathRequired();
@@ -69,6 +74,7 @@ bool BusService::loadFile(const QString &path, QString *error)
     Job job;
     job.type = Job::Type::Load;
     job.path = path;
+    job.format = format;
     return post(job, error, messages::alreadyDecoding());
 }
 
@@ -299,14 +305,17 @@ void BusService::processLoad(const Job &job)
         return;
     }
 
-    CsvLimits limits;
+    CaptureImportLimits limits;
     limits.maxBytes = m_limits.maxFileBytes;
     limits.maxChannels = m_limits.maxChannels;
     limits.maxRows = m_limits.maxRows;
     limits.maxTransitions = m_limits.maxTransitions;
     limits.cancelled = [this] { return m_cancelRequested.load(); };
 
-    CsvParseResult parsed = parseCaptureCsv(data, limits);
+    const CaptureFormat format = job.format == CaptureFormat::Auto
+        ? detectCaptureFormat(data)
+        : job.format;
+    CaptureParseResult parsed = parseCapture(data, format, limits);
     if (parsed.cancelled) {
         return;
     }
@@ -323,6 +332,7 @@ void BusService::processLoad(const Job &job)
         snapshot.pendingPath.clear();
         snapshot.path = job.path;
         snapshot.fileSize = data.size();
+        snapshot.format = format;
         snapshot.channelNames = capture->channelNames();
         snapshot.rows = capture->rowCount();
         snapshot.transitions = capture->transitionTotal();

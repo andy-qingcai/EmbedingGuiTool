@@ -19,12 +19,12 @@ namespace {
 const QString kPaneId = QStringLiteral("bus.main");
 const QString kPaneTitle = QStringLiteral("总线分析");
 
-/// The bus-analysis tool: one CSV at a time, one pane.
+/// The bus-analysis tool: one capture file at a time, one pane.
 ///
 /// The module talks to the worker only through the IBusApi facade and the
 /// IToolHost - never to infrastructure. activate() creates the pane and its
-/// bridge but opens no file: reading a CSV is only ever triggered by the user
-/// pressing "打开 CSV…", and decoding only by "解码".
+/// bridge but opens no file: reading a CSV/VCD is only ever triggered by the
+/// user pressing "打开文件…", and decoding only by "解码".
 class BusModule final : public IToolModule {
 public:
     BusModule() { makeService(); }

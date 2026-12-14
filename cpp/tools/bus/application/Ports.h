@@ -32,8 +32,9 @@ private:
     mutable QByteArray m_utf8;
 };
 
-/// Reads a whole CSV, refusing missing, unreadable or oversized paths. The
-/// application layer never opens a file; tests hand in an in-memory reader.
+/// Reads a whole capture file (CSV or VCD), refusing missing, unreadable or
+/// oversized paths. The application layer never opens a file; tests hand in an
+/// in-memory reader.
 class IBusFileReader {
 public:
     virtual ~IBusFileReader() = default;

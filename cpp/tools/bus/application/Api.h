@@ -29,11 +29,18 @@ class IBusApi {
 public:
     virtual ~IBusApi() = default;
 
-    /// Read and parse a logic-analyzer CSV asynchronously.
+    /// Read and parse a logic capture asynchronously with auto-detection:
+    /// the first non-blank line decides between VCD and CSV.
     virtual bool loadFile(const QString &path, QString *error = nullptr) = 0;
 
+    /// Read and parse with an explicit import format. Auto still detects from
+    /// the content; Csv/Vcd force one parser and report the format's own
+    /// line-aware error when the file does not match.
+    virtual bool loadFile(const QString &path, CaptureFormat format,
+                          QString *error = nullptr) = 0;
+
     /// Decode the currently loaded capture with `config` asynchronously.
-    /// Refused while a load is running or when no CSV is loaded; an invalid
+    /// Refused while a load is running or when no capture is loaded; an invalid
     /// configuration or a channel missing from the capture is refused too.
     virtual bool decode(const BusDecodeConfig &config, QString *error = nullptr) = 0;
 

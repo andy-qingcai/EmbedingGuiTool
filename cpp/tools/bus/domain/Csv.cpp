@@ -16,6 +16,7 @@ QString stripQuotes(const QString &text)
         && value.endsWith(QLatin1Char('"'))) {
         value = value.mid(1, value.size() - 2);
         value.replace(QStringLiteral("\"\""), QStringLiteral("\""));
+        value = value.trimmed();
     }
     return value;
 }
@@ -181,12 +182,29 @@ CsvParseResult parseCaptureCsv(const QByteArray &data, const CsvLimits &limits)
             const QString valueText = stripQuotes(cells.at(index));
             bool valueOk = false;
             const double value = valueText.toDouble(&valueOk);
-            if (!valueOk || (value != 0.0 && value != 1.0)) {
+            if (!valueOk || !std::isfinite(value)) {
                 result.error = lineError(
                     lineNumber,
-                    QStringLiteral("第 %1 列（%2）的电平“%3”不是 0/1")
+                    QStringLiteral("第 %1 列（%2）的电平“%3”不是数字；数字通道只接受 0/1")
                         .arg(index + 1)
                         .arg(channelNames.value(index - 1), valueText));
+                return result;
+            }
+            if (value != 0.0 && value != 1.0) {
+                // A fractional value is the signature of a Saleae analog
+                // export; saying "模拟量" is more useful than "不是 0/1".
+                const bool fractional = value != std::floor(value);
+                result.error = lineError(
+                    lineNumber,
+                    fractional
+                        ? QStringLiteral(
+                              "第 %1 列（%2）的值“%3”不是 0/1，看起来是模拟量；"
+                              "总线分析只接受数字通道（Saleae 请导出 Digital）")
+                              .arg(index + 1)
+                              .arg(channelNames.value(index - 1), valueText)
+                        : QStringLiteral("第 %1 列（%2）的电平“%3”不是 0/1")
+                              .arg(index + 1)
+                              .arg(channelNames.value(index - 1), valueText));
                 return result;
             }
             levels.append(quint8(value != 0.0 ? 1 : 0));

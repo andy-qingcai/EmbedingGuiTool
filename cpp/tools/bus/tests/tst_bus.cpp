@@ -11,8 +11,10 @@
 #include "tools/bus/domain/Decoder.h"
 #include "tools/bus/domain/Event.h"
 #include "tools/bus/domain/I2cDecoder.h"
+#include "tools/bus/domain/Import.h"
 #include "tools/bus/domain/SpiDecoder.h"
 #include "tools/bus/domain/UartDecoder.h"
+#include "tools/bus/domain/Vcd.h"
 #include "tools/bus/infrastructure/CsvFileReader.h"
 #include "tools/bus/module.h"
 #include "tools/bus/presentation/BusBridge.h"
@@ -167,6 +169,32 @@ public:
         for (const auto &row_ : m_rows) {
             out += QString::number(row_.first, 'f', 9) + QStringLiteral(",")
                 + QString::number(row_.second) + QStringLiteral("\n");
+        }
+        return out;
+    }
+
+    /// The same waveform as a VCD with a 1 ns timescale: the level at time 0
+    /// is a $dumpvars snapshot, every later row a #timestamp change.
+    QString vcd(const QString &identifier = QStringLiteral("!")) const
+    {
+        QString out = QStringLiteral("$timescale 1ns $end\n"
+                                     "$scope module top $end\n"
+                                     "$var wire 1 %1 CH0 $end\n"
+                                     "$upscope $end\n"
+                                     "$enddefinitions $end\n")
+                          .arg(identifier);
+        if (m_rows.isEmpty()) {
+            return out;
+        }
+        out += QStringLiteral("#0\n$dumpvars\n%1%2\n$end\n")
+                   .arg(m_rows.first().second)
+                   .arg(identifier);
+        for (qsizetype index = 1; index < m_rows.size(); ++index) {
+            const qint64 ticks = qRound64(m_rows.at(index).first * 1e9);
+            out += QStringLiteral("#%1\n%2%3\n")
+                       .arg(ticks)
+                       .arg(m_rows.at(index).second)
+                       .arg(identifier);
         }
         return out;
     }
@@ -429,8 +457,14 @@ class FakeApi final : public IBusApi {
 public:
     bool loadFile(const QString &path, QString *error) override
     {
+        return loadFile(path, CaptureFormat::Auto, error);
+    }
+
+    bool loadFile(const QString &path, CaptureFormat format, QString *error) override
+    {
         Q_UNUSED(error);
         loads.append(path);
+        formats.append(format);
         return loadResult;
     }
 
@@ -452,6 +486,7 @@ public:
     }
 
     QStringList loads;
+    QVector<CaptureFormat> formats;
     QVector<BusDecodeConfig> decodes;
     QList<IBusListener *> listeners;
     bool loadResult = true;
@@ -540,6 +575,16 @@ private slots:
     void csvRejectsHeaderProblems();
     void csvEnforcesRowTransitionAndSizeCaps();
     void csvFileReaderEnforcesSizeLimit();
+    void csvParsesSaleaeDigitalHeaders();
+    void csvRejectsAnalogColumns();
+    void vcdParsesTimescalesAndScalarChanges();
+    void vcdDumpvarsScopesAndInitialLevels();
+    void vcdRejectsVectorsAndUnknownLevels();
+    void vcdRejectsMalformedCommands();
+    void vcdEnforcesLimits();
+    void importAutoDetection();
+    void vcdDecodesUartEndToEnd();
+    void serviceLoadsVcdAndAutoDetects();
     void uartDecodesBytes();
     void uartReportsParityError();
     void uartReportsFramingError();
@@ -560,6 +605,7 @@ private slots:
     void bridgeBoundedQueue();
     void paneRendersSnapshot();
     void paneLoadsAndDecodesWithSettings();
+    void paneRemembersImportFormat();
     void paneRejectsInvalidConfig();
     void paneExportsCsv();
     void moduleIdentityAndActivation();
@@ -777,6 +823,414 @@ void TestBus::csvFileReaderEnforcesSizeLimit()
                  qPrintable(error.message()));
     }
     QVERIFY(threw);
+}
+
+void TestBus::csvParsesSaleaeDigitalHeaders()
+{
+    // Saleae Logic 2 digital export: "Time [s], Channel 0, Channel 1" with a
+    // space after each comma.
+    CsvParseResult saleae = parseCaptureCsv(
+        QByteArray("Time [s], Channel 0, Channel 1\n"
+                   "0.000000000, 0, 1\n"
+                   "0.000001000, 1, 1\n"
+                   "0.000002500, 0, 0\n"));
+    QVERIFY2(saleae.ok, qPrintable(saleae.error));
+    QCOMPARE(saleae.capture.channelNames(),
+             QStringList({QStringLiteral("Channel 0"), QStringLiteral("Channel 1")}));
+    QCOMPARE(saleae.capture.rowCount(), 3);
+    QCOMPARE(saleae.capture.levelAt(0, 0.0000015), quint8(1));
+    QCOMPARE(saleae.capture.levelAt(1, 0.0000015), quint8(1));
+
+    // Quoted header and values, CRLF endings and a UTF-8 BOM are accepted.
+    CsvParseResult quoted = parseCaptureCsv(
+        QByteArray("\xEF\xBB\xBF\"Time [s]\",\"Channel 0\",\"Channel 1\"\r\n"
+                   "\"0.0\",\"0\",\"1\"\r\n"
+                   "\"0.001\",\"1\",\"0\"\r\n"));
+    QVERIFY2(quoted.ok, qPrintable(quoted.error));
+    QCOMPARE(quoted.capture.channelNames(),
+             QStringList({QStringLiteral("Channel 0"), QStringLiteral("Channel 1")}));
+    QCOMPARE(quoted.capture.transitionTotal(), 4);
+
+    // Blank lines before the header and the generic CH0 spelling still parse.
+    CsvParseResult generic =
+        parseCaptureCsv(QByteArray("\n\nTime, CH0, CH1\n0.0, 1, 0\n0.1, 0, 1\n"));
+    QVERIFY2(generic.ok, qPrintable(generic.error));
+    QCOMPARE(generic.capture.channelNames(),
+             QStringList({QStringLiteral("CH0"), QStringLiteral("CH1")}));
+}
+
+void TestBus::csvRejectsAnalogColumns()
+{
+    // Saleae's analog export has the same header as the digital one; a
+    // fractional value must be named as analog rather than rounded to 0/1.
+    CsvParseResult analog = parseCaptureCsv(
+        QByteArray("Time [s], Channel 0, Channel 1\n0.0, 0.001, 1.65\n"));
+    QVERIFY(!analog.ok);
+    QVERIFY2(analog.error.contains(QStringLiteral("模拟")), qPrintable(analog.error));
+    QVERIFY2(analog.error.contains(QStringLiteral("第 2 行")), qPrintable(analog.error));
+
+    CsvParseResult outOfRange =
+        parseCaptureCsv(QByteArray("Time [s], Channel 0\n0.0, 2\n"));
+    QVERIFY(!outOfRange.ok);
+    QVERIFY2(outOfRange.error.contains(QStringLiteral("不是 0/1")),
+             qPrintable(outOfRange.error));
+
+    CsvParseResult text =
+        parseCaptureCsv(QByteArray("Time [s], Channel 0\n0.0, HIGH\n"));
+    QVERIFY(!text.ok);
+    QVERIFY2(text.error.contains(QStringLiteral("不是数字")), qPrintable(text.error));
+}
+
+void TestBus::vcdParsesTimescalesAndScalarChanges()
+{
+    const QVector<QPair<QString, double>> units = {
+        {QStringLiteral("1s"), 1.0},       {QStringLiteral("10ms"), 1e-2},
+        {QStringLiteral("1us"), 1e-6},     {QStringLiteral("1µs"), 1e-6},
+        {QStringLiteral("1ns"), 1e-9},     {QStringLiteral("100ps"), 1e-10},
+        {QStringLiteral("10fs"), 1e-14},
+    };
+    for (const auto &unit : units) {
+        const QByteArray text =
+            QStringLiteral("$timescale %1 $end\n"
+                           "$var wire 1 ! clk $end\n"
+                           "$enddefinitions $end\n"
+                           "#0\n"
+                           "$dumpvars\n"
+                           "0!\n"
+                           "$end\n"
+                           "#2\n"
+                           "1!\n"
+                           "#5\n"
+                           "0!\n")
+                .arg(unit.first)
+                .toUtf8();
+        VcdParseResult parsed = parseCaptureVcd(text);
+        QVERIFY2(parsed.ok, qPrintable(parsed.error));
+        QCOMPARE(parsed.capture.channelNames(), QStringList({QStringLiteral("clk")}));
+        QCOMPARE(parsed.capture.transitionCount(0), 3);
+        QVERIFY(qAbs(parsed.capture.transitionAt(0, 1).time - 2.0 * unit.second)
+                <= qAbs(unit.second) * 1e-9 + 1e-21);
+        QVERIFY(qAbs(parsed.capture.transitionAt(0, 2).time - 5.0 * unit.second)
+                <= qAbs(unit.second) * 1e-9 + 1e-21);
+        QCOMPARE(parsed.capture.levelAt(0, 0.0), quint8(0));
+        QCOMPARE(parsed.capture.levelAt(0, 3.0 * unit.second), quint8(1));
+        QCOMPARE(parsed.capture.levelAt(0, 4.5 * unit.second), quint8(1));
+        QCOMPARE(parsed.capture.levelAt(0, 5.5 * unit.second), quint8(0));
+    }
+
+    // A missing timescale falls back to 1 ns and says so.
+    VcdParseResult noScale = parseCaptureVcd(
+        QByteArray("$var wire 1 ! clk $end\n"
+                   "$enddefinitions $end\n"
+                   "#1000\n"
+                   "1!\n"));
+    QVERIFY2(noScale.ok, qPrintable(noScale.error));
+    QVERIFY(!noScale.warnings.isEmpty());
+    QVERIFY2(noScale.warnings.first().contains(QStringLiteral("$timescale")),
+             qPrintable(noScale.warnings.join(QStringLiteral("；"))));
+    QVERIFY(qAbs(noScale.capture.transitionAt(0, 1).time - 1e-6) < 1e-18);
+}
+
+void TestBus::vcdDumpvarsScopesAndInitialLevels()
+{
+    const QByteArray text = QByteArray(
+        "$timescale 1ns $end\n"
+        "$scope module top $end\n"
+        "$scope module a $end\n"
+        "$var wire 1 ! clk $end\n"
+        "$upscope $end\n"
+        "$scope module b $end\n"
+        "$var wire 1 \" clk $end\n"
+        "$upscope $end\n"
+        "$upscope $end\n"
+        "$enddefinitions $end\n"
+        "#0\n"
+        "$dumpvars\n"
+        "1!\n"
+        "0\"\n"
+        "$end\n"
+        "#10\n"
+        "0!\n"
+        "1\"\n");
+    VcdParseResult parsed = parseCaptureVcd(text);
+    QVERIFY2(parsed.ok, qPrintable(parsed.error));
+    // The second occurrence of a name gets its scope as a prefix.
+    QCOMPARE(parsed.capture.channelNames(),
+             QStringList({QStringLiteral("clk"), QStringLiteral("top.b.clk")}));
+    QCOMPARE(parsed.capture.levelAt(0, 0.0), quint8(1));
+    QCOMPARE(parsed.capture.levelAt(1, 0.0), quint8(0));
+    QCOMPARE(parsed.capture.levelAt(0, 10e-9), quint8(0));
+    QCOMPARE(parsed.capture.levelAt(1, 10e-9), quint8(1));
+    QCOMPARE(parsed.capture.transitionCount(0), 2);
+    QCOMPARE(parsed.capture.transitionCount(1), 2);
+    QVERIFY(parsed.warnings.isEmpty());
+
+    // $dumpall has the same snapshot semantics as $dumpvars.
+    VcdParseResult dumpall = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n"
+                   "$var wire 1 ! clk $end\n"
+                   "$enddefinitions $end\n"
+                   "$dumpall\n"
+                   "1!\n"
+                   "$end\n"));
+    QVERIFY2(dumpall.ok, qPrintable(dumpall.error));
+    QVERIFY(dumpall.capture.hasRows());
+    QCOMPARE(dumpall.capture.levelAt(0, 0.0), quint8(1));
+}
+
+void TestBus::vcdRejectsVectorsAndUnknownLevels()
+{
+    VcdParseResult vectorDecl = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n"
+                   "$var wire 8 ! data $end\n"
+                   "$enddefinitions $end\n"));
+    QVERIFY(!vectorDecl.ok);
+    QVERIFY2(vectorDecl.error.contains(QStringLiteral("第 2 行")),
+             qPrintable(vectorDecl.error));
+    QVERIFY2(vectorDecl.error.contains(QStringLiteral("1 位标量")),
+             qPrintable(vectorDecl.error));
+
+    VcdParseResult vectorChange = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n"
+                   "$var wire 1 ! data $end\n"
+                   "$enddefinitions $end\n"
+                   "#0\n"
+                   "b1010 !\n"));
+    QVERIFY(!vectorChange.ok);
+    QVERIFY2(vectorChange.error.contains(QStringLiteral("第 5 行")),
+             qPrintable(vectorChange.error));
+    QVERIFY2(vectorChange.error.contains(QStringLiteral("向量")),
+             qPrintable(vectorChange.error));
+
+    VcdParseResult unknownLevel = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n"
+                   "$var wire 1 ! data $end\n"
+                   "$enddefinitions $end\n"
+                   "#0\n"
+                   "x!\n"));
+    QVERIFY(!unknownLevel.ok);
+    QVERIFY2(unknownLevel.error.contains(QStringLiteral("无法表示")),
+             qPrintable(unknownLevel.error));
+
+    VcdParseResult undeclared = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n"
+                   "$var wire 1 ! data $end\n"
+                   "$enddefinitions $end\n"
+                   "#0\n"
+                   "0?\n"));
+    QVERIFY(!undeclared.ok);
+    QVERIFY2(undeclared.error.contains(QStringLiteral("未声明")),
+             qPrintable(undeclared.error));
+}
+
+void TestBus::vcdRejectsMalformedCommands()
+{
+    VcdParseResult noDefinitions =
+        parseCaptureVcd(QByteArray("$timescale 1ns $end\n$var wire 1 ! clk $end\n"));
+    QVERIFY(!noDefinitions.ok);
+    QVERIFY2(noDefinitions.error.contains(QStringLiteral("$enddefinitions")),
+             qPrintable(noDefinitions.error));
+
+    VcdParseResult badTimescale = parseCaptureVcd(
+        QByteArray("$timescale 1 fortnight $end\n"
+                   "$var wire 1 ! clk $end\n"
+                   "$enddefinitions $end\n"));
+    QVERIFY(!badTimescale.ok);
+    QVERIFY2(badTimescale.error.contains(QStringLiteral("不受支持")),
+             qPrintable(badTimescale.error));
+
+    VcdParseResult badTimestamp = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n"
+                   "$var wire 1 ! clk $end\n"
+                   "$enddefinitions $end\n"
+                   "#abc\n"));
+    QVERIFY(!badTimestamp.ok);
+    QVERIFY2(badTimestamp.error.contains(QStringLiteral("时间戳")),
+             qPrintable(badTimestamp.error));
+
+    VcdParseResult backwards = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n"
+                   "$var wire 1 ! clk $end\n"
+                   "$enddefinitions $end\n"
+                   "#10\n"
+                   "0!\n"
+                   "#5\n"
+                   "1!\n"));
+    QVERIFY(!backwards.ok);
+    QVERIFY2(backwards.error.contains(QStringLiteral("单调")),
+             qPrintable(backwards.error));
+
+    VcdParseResult dumpoff = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n"
+                   "$var wire 1 ! clk $end\n"
+                   "$enddefinitions $end\n"
+                   "$dumpoff\n"
+                   "x!\n"
+                   "$end\n"));
+    QVERIFY(!dumpoff.ok);
+    QVERIFY2(dumpoff.error.contains(QStringLiteral("$dumpoff")),
+             qPrintable(dumpoff.error));
+
+    VcdParseResult unknownCommand = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n$foo bar $end\n$enddefinitions $end\n"));
+    QVERIFY(!unknownCommand.ok);
+    QVERIFY2(unknownCommand.error.contains(QStringLiteral("不支持")),
+             qPrintable(unknownCommand.error));
+
+    VcdParseResult incompleteVar = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n$var wire 1 ! $end\n$enddefinitions $end\n"));
+    QVERIFY(!incompleteVar.ok);
+    QVERIFY2(incompleteVar.error.contains(QStringLiteral("不完整")),
+             qPrintable(incompleteVar.error));
+}
+
+void TestBus::vcdEnforcesLimits()
+{
+    VcdLimits channels;
+    channels.maxChannels = 1;
+    VcdParseResult tooMany = parseCaptureVcd(
+        "$timescale 1ns $end\n"
+        "$var wire 1 ! a $end\n"
+        "$var wire 1 \" b $end\n"
+        "$enddefinitions $end\n0!\n",
+        channels);
+    QVERIFY(!tooMany.ok);
+    QVERIFY2(tooMany.error.contains(QStringLiteral("上限")), qPrintable(tooMany.error));
+
+    VcdLimits transitions;
+    transitions.maxTransitions = 1;
+    VcdParseResult tooManyTransitions = parseCaptureVcd(
+        "$timescale 1ns $end\n"
+        "$var wire 1 ! a $end\n"
+        "$enddefinitions $end\n"
+        "#0\n$dumpvars\n0!\n$end\n"
+        "#1\n1!\n",
+        transitions);
+    QVERIFY(!tooManyTransitions.ok);
+    QVERIFY2(tooManyTransitions.error.contains(QStringLiteral("跳变数超过上限")),
+             qPrintable(tooManyTransitions.error));
+
+    VcdLimits bytes;
+    bytes.maxBytes = 10;
+    VcdParseResult tooBig = parseCaptureVcd(QByteArray("$timescale 1ns $end\n"), bytes);
+    QVERIFY(!tooBig.ok);
+    QVERIFY2(tooBig.error.contains(QStringLiteral("超过")), qPrintable(tooBig.error));
+
+    VcdLimits lines;
+    lines.maxLineLength = 8;
+    VcdParseResult tooLong = parseCaptureVcd(
+        QByteArray("$timescale 1ns $end\n$var wire 1 ! clk $end\n"
+                   "$enddefinitions $end\n#0\n0!\n"),
+        lines);
+    QVERIFY(!tooLong.ok);
+    QVERIFY2(tooLong.error.contains(QStringLiteral("行长度")), qPrintable(tooLong.error));
+}
+
+void TestBus::importAutoDetection()
+{
+    QCOMPARE(detectCaptureFormat(QByteArray("$timescale 1ns $end\n")), CaptureFormat::Vcd);
+    QCOMPARE(detectCaptureFormat(QByteArray("\xEF\xBB\xBF\n  \n$date today $end\n")),
+             CaptureFormat::Vcd);
+    QCOMPARE(detectCaptureFormat(QByteArray("Time [s], Channel 0\n")), CaptureFormat::Csv);
+    QCOMPARE(detectCaptureFormat(QByteArray("")), CaptureFormat::Csv);
+    QCOMPARE(detectCaptureFormat(QByteArray("\n\n# comment\nTime, CH0\n")),
+             CaptureFormat::Csv);
+    QCOMPARE(captureFormatTitle(CaptureFormat::Auto), QStringLiteral("自动识别"));
+    QCOMPARE(captureFormatTitle(CaptureFormat::Csv), QStringLiteral("CSV"));
+    QCOMPARE(captureFormatTitle(CaptureFormat::Vcd), QStringLiteral("VCD"));
+
+    const QByteArray vcd = QByteArray("$timescale 1ns $end\n"
+                                      "$var wire 1 ! clk $end\n"
+                                      "$enddefinitions $end\n#0\n$dumpvars\n1!\n$end\n");
+    CaptureParseResult autoVcd = parseCapture(vcd, CaptureFormat::Auto);
+    QVERIFY2(autoVcd.ok, qPrintable(autoVcd.error));
+    QCOMPARE(autoVcd.capture.channelNames(), QStringList({QStringLiteral("clk")}));
+
+    const QByteArray csv = QByteArray("Time [s], Channel 0\n0.0, 1\n0.1, 0\n");
+    CaptureParseResult autoCsv = parseCapture(csv, CaptureFormat::Auto);
+    QVERIFY2(autoCsv.ok, qPrintable(autoCsv.error));
+    QCOMPARE(autoCsv.capture.channelNames(), QStringList({QStringLiteral("Channel 0")}));
+
+    // An explicit format never silently falls back to the other parser.
+    CaptureParseResult vcdAsCsv = parseCapture(vcd, CaptureFormat::Csv);
+    QVERIFY(!vcdAsCsv.ok);
+    QVERIFY2(vcdAsCsv.error.contains(QStringLiteral("时间列")), qPrintable(vcdAsCsv.error));
+    CaptureParseResult csvAsVcd = parseCapture(csv, CaptureFormat::Vcd);
+    QVERIFY(!csvAsVcd.ok);
+    QVERIFY2(csvAsVcd.error.contains(QStringLiteral("VCD")), qPrintable(csvAsVcd.error));
+}
+
+void TestBus::vcdDecodesUartEndToEnd()
+{
+    const UartConfig config = uartConfig();
+    UartWave wave(config.baud, config);
+    wave.frame(0x41);
+    wave.frame(0x00);
+    QVERIFY2(wave.error().isEmpty(), qPrintable(wave.error()));
+
+    VcdParseResult parsed = parseCaptureVcd(wave.vcd().toUtf8());
+    QVERIFY2(parsed.ok, qPrintable(parsed.error));
+    QCOMPARE(parsed.capture.channelNames(), QStringList({QStringLiteral("CH0")}));
+    QVERIFY(parsed.capture.transitionTotal() > 0);
+
+    const DecodeResult result = decodeUart(parsed.capture, config);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.stats.uartBytes, 2);
+    QCOMPARE(result.stats.errors, 0);
+    QCOMPARE(countKind(result, kinds::kUartByte), 2);
+    const BusEvent *first = firstKind(result, kinds::kUartByte);
+    QVERIFY(first != nullptr);
+    QVERIFY2(first->summary.contains(QStringLiteral("0x41")), qPrintable(first->summary));
+
+    // The same waveform through the CSV importer must decode identically.
+    CsvParseResult csv = parseCaptureCsv(wave.csv().toUtf8());
+    QVERIFY2(csv.ok, qPrintable(csv.error));
+    const DecodeResult fromCsv = decodeUart(csv.capture, config);
+    QVERIFY2(fromCsv.ok, qPrintable(fromCsv.error));
+    QCOMPARE(fromCsv.stats.uartBytes, result.stats.uartBytes);
+    QCOMPARE(fromCsv.events.size(), result.events.size());
+}
+
+void TestBus::serviceLoadsVcdAndAutoDetects()
+{
+    const UartConfig config = uartConfig();
+    UartWave wave(config.baud, config);
+    wave.frame(0x41);
+    QVERIFY2(wave.error().isEmpty(), qPrintable(wave.error()));
+
+    auto reader = std::make_shared<FakeReader>();
+    reader->data = wave.vcd().toUtf8();
+    BusService service(reader);
+
+    QString error;
+    QVERIFY2(service.loadFile(QStringLiteral("wave.vcd"), CaptureFormat::Auto, &error),
+             qPrintable(error));
+    QVERIFY(waitForSnapshot(service, [](const BusSnapshotPtr &snapshot) {
+        return snapshot && snapshot->state == BusState::Ready && snapshot->rows > 0;
+    }));
+    BusSnapshotPtr loaded = service.snapshot();
+    QCOMPARE(loaded->format, CaptureFormat::Vcd);
+    QCOMPARE(loaded->channelNames, QStringList({QStringLiteral("CH0")}));
+
+    QVERIFY2(service.decode(uartRequest(config), &error), qPrintable(error));
+    QVERIFY(waitForSnapshot(service, [](const BusSnapshotPtr &snapshot) {
+        return snapshot && snapshot->state == BusState::Ready && snapshot->totalEvents > 0;
+    }));
+    QCOMPARE(service.snapshot()->stats.uartBytes, 1);
+
+    // Forcing CSV on a VCD fails honestly and keeps the previous capture.
+    error.clear();
+    QVERIFY2(service.loadFile(QStringLiteral("wave.vcd"), CaptureFormat::Csv, &error),
+             qPrintable(error));
+    QVERIFY(waitForSnapshot(service, [](const BusSnapshotPtr &snapshot) {
+        return snapshot && snapshot->state == BusState::Error;
+    }));
+    BusSnapshotPtr failed = service.snapshot();
+    QVERIFY2(failed->error.contains(QStringLiteral("时间列")), qPrintable(failed->error));
+    QCOMPARE(failed->channelNames, QStringList({QStringLiteral("CH0")}));
+    QCOMPARE(failed->format, CaptureFormat::Vcd); // last successful import
+
+    service.shutdown();
 }
 
 void TestBus::uartDecodesBytes()
@@ -1348,6 +1802,54 @@ void TestBus::paneLoadsAndDecodesWithSettings()
     QCOMPARE(reopened.baudSpin()->value(), 9600);
 }
 
+void TestBus::paneRemembersImportFormat()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString settingsPath = dir.filePath(QStringLiteral("settings.ini"));
+    const QString vcdPath = dir.filePath(QStringLiteral("wave.vcd"));
+    Settings settings(settingsPath);
+
+    FakeApi api;
+    api.setSnapshot(makeSnapshot(BusProtocol::Uart, {}, {QStringLiteral("CH0")}));
+    BusPane pane(api, &settings, [&](QWidget *) { return vcdPath; },
+                 BusPane::ExportPicker{}, nullptr);
+    pane.applySnapshot(api.snapshot());
+
+    // Constructing the pane reads the format but writes nothing.
+    QCOMPARE(pane.formatCombo()->currentData().toInt(), int(CaptureFormat::Auto));
+    QVERIFY(settings.stringValue(QStringLiteral("bus/format")).isEmpty());
+
+    const int vcdIndex = pane.formatCombo()->findData(int(CaptureFormat::Vcd));
+    QVERIFY(vcdIndex >= 0);
+    pane.formatCombo()->setCurrentIndex(vcdIndex);
+    QCOMPARE(settings.intValue(QStringLiteral("bus/format")), int(CaptureFormat::Vcd));
+
+    pane.openButton()->click();
+    QCOMPARE(api.loads, QStringList({vcdPath}));
+    QCOMPARE(api.formats.size(), 1);
+    QCOMPARE(api.formats.first(), CaptureFormat::Vcd);
+
+    // A second pane preselects the remembered format and keeps passing it on.
+    BusPane reopened(api, &settings, [&](QWidget *) { return vcdPath; },
+                     BusPane::ExportPicker{}, nullptr);
+    reopened.applySnapshot(api.snapshot());
+    QCOMPARE(reopened.formatCombo()->currentData().toInt(), int(CaptureFormat::Vcd));
+    reopened.openButton()->click();
+    QCOMPARE(api.formats.size(), 2);
+    QCOMPARE(api.formats.last(), CaptureFormat::Vcd);
+
+    const int csvIndex = reopened.formatCombo()->findData(int(CaptureFormat::Csv));
+    QVERIFY(csvIndex >= 0);
+    reopened.formatCombo()->setCurrentIndex(csvIndex);
+    QCOMPARE(settings.intValue(QStringLiteral("bus/format")), int(CaptureFormat::Csv));
+
+    // A corrupt stored value falls back to Auto instead of disabling the pane.
+    settings.setValue(QStringLiteral("bus/format"), 99);
+    BusPane fallback(api, &settings);
+    QCOMPARE(fallback.formatCombo()->currentData().toInt(), int(CaptureFormat::Auto));
+}
+
 void TestBus::paneRejectsInvalidConfig()
 {
     FakeApi api;
@@ -1427,7 +1929,7 @@ void TestBus::moduleIdentityAndActivation()
     auto *pane = qobject_cast<BusPane *>(second);
     QVERIFY(pane != nullptr);
     QVERIFY(!pane->decodeButton()->isEnabled());
-    QCOMPARE(pane->sourceLabel()->text(), QStringLiteral("未加载 CSV"));
+    QCOMPARE(pane->sourceLabel()->text(), QStringLiteral("未加载数据"));
     module->deactivate();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QVERIFY(host.errors.isEmpty());

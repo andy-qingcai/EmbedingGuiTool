@@ -231,8 +231,9 @@ BusPane::BusPane(IBusApi &api, Settings *settings, FilePicker filePicker,
                 start = QFileInfo(start).absolutePath();
             }
             return QFileDialog::getOpenFileName(
-                dialogParent, QStringLiteral("打开逻辑分析 CSV"), start,
-                QStringLiteral("CSV 文件 (*.csv *.txt);;所有文件 (*)"));
+                dialogParent, QStringLiteral("打开逻辑分析数据"), start,
+                QStringLiteral("逻辑分析文件 (*.csv *.vcd *.txt);;CSV 文件 (*.csv *.txt);;"
+                               "VCD 文件 (*.vcd);;所有文件 (*)"));
         };
     }
     if (!m_exportPicker) {
@@ -248,6 +249,10 @@ BusPane::BusPane(IBusApi &api, Settings *settings, FilePicker filePicker,
         };
     }
     applySettings();
+    // Connect after applySettings(): the constructor must not write settings,
+    // and a programmatic index change while reading them must not either.
+    connect(m_formatCombo, &QComboBox::currentIndexChanged, this,
+            [this]() { persistFormat(formatFromUi()); });
     onProtocolChanged();
     syncStatus();
 }
@@ -256,16 +261,25 @@ BusPane::~BusPane() = default;
 
 void BusPane::buildUi()
 {
-    m_openButton = new QPushButton(QStringLiteral("打开 CSV…"), this);
-    m_openButton->setToolTip(QStringLiteral("读取逻辑分析仪导出的 Time, CH0, CH1… CSV（只读）"));
+    m_openButton = new QPushButton(QStringLiteral("打开文件…"), this);
+    m_openButton->setToolTip(
+        QStringLiteral("读取逻辑分析仪导出的 CSV 或 VCD 数字波形（只读）"));
     m_exportButton = new QPushButton(QStringLiteral("导出事件 CSV…"), this);
     m_exportButton->setToolTip(
         QStringLiteral("把当前解码事件（表格展示的前 %1 条）写成 CSV").arg(kMaxShownEvents));
-    m_sourceLabel = new QLabel(QStringLiteral("未加载 CSV"), this);
+    m_formatCombo = new QComboBox(this);
+    m_formatCombo->addItem(captureFormatTitle(CaptureFormat::Auto), int(CaptureFormat::Auto));
+    m_formatCombo->addItem(captureFormatTitle(CaptureFormat::Csv), int(CaptureFormat::Csv));
+    m_formatCombo->addItem(captureFormatTitle(CaptureFormat::Vcd), int(CaptureFormat::Vcd));
+    m_formatCombo->setToolTip(
+        QStringLiteral("自动识别：首个非空行以 $ 开头或含 $timescale 按 VCD，否则按 CSV"));
+    m_sourceLabel = new QLabel(QStringLiteral("未加载数据"), this);
     m_sourceLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_sourceLabel->setMinimumWidth(120);
 
     auto *fileRow = new QHBoxLayout();
+    fileRow->addWidget(new QLabel(QStringLiteral("格式"), this));
+    fileRow->addWidget(m_formatCombo);
     fileRow->addWidget(m_openButton);
     fileRow->addWidget(m_exportButton);
     fileRow->addSpacing(8);
@@ -363,7 +377,7 @@ void BusPane::buildUi()
 
     m_decodeButton = new QPushButton(QStringLiteral("解码"), this);
     m_decodeButton->setDefault(true);
-    m_summaryLabel = new QLabel(QStringLiteral("尚未加载 CSV"), this);
+    m_summaryLabel = new QLabel(QStringLiteral("尚未加载数据"), this);
     m_summaryLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_statsLabel = new QLabel(QStringLiteral("尚未解码"), this);
     m_statsLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -430,6 +444,16 @@ void BusPane::applySettings()
         const int protocolIndex = m_protocolCombo->findData(protocol);
         if (protocolIndex >= 0) {
             m_protocolCombo->setCurrentIndex(protocolIndex);
+        }
+
+        int format = m_settings->intValue(QStringLiteral("bus/format"), int(CaptureFormat::Auto));
+        if (format != int(CaptureFormat::Auto) && format != int(CaptureFormat::Csv)
+            && format != int(CaptureFormat::Vcd)) {
+            format = int(CaptureFormat::Auto);
+        }
+        const int formatIndex = m_formatCombo->findData(format);
+        if (formatIndex >= 0) {
+            m_formatCombo->setCurrentIndex(formatIndex);
         }
 
         m_baudSpin->setValue(m_settings->intValue(QStringLiteral("bus/uartBaud"), 115200));
@@ -524,6 +548,31 @@ void BusPane::persistSettings(const BusDecodeConfig &config)
     }
 }
 
+void BusPane::persistFormat(CaptureFormat format)
+{
+    if (m_settings == nullptr) {
+        return;
+    }
+    try {
+        m_settings->setValue(QStringLiteral("bus/format"), int(format));
+        m_settings->sync();
+    } catch (...) {
+        showNotice(QStringLiteral("无法保存导入格式（设置写入失败）"));
+    }
+}
+
+CaptureFormat BusPane::formatFromUi() const
+{
+    const int format = m_formatCombo->currentData().toInt();
+    if (format == int(CaptureFormat::Csv)) {
+        return CaptureFormat::Csv;
+    }
+    if (format == int(CaptureFormat::Vcd)) {
+        return CaptureFormat::Vcd;
+    }
+    return CaptureFormat::Auto;
+}
+
 void BusPane::persistLastPath(const QString &path)
 {
     m_lastPath = path;
@@ -609,8 +658,8 @@ void BusPane::onSnapshotsDropped(int count)
 void BusPane::syncStatus()
 {
     if (!m_snapshot) {
-        m_sourceLabel->setText(QStringLiteral("未加载 CSV"));
-        m_summaryLabel->setText(QStringLiteral("尚未加载 CSV"));
+        m_sourceLabel->setText(QStringLiteral("未加载数据"));
+        m_summaryLabel->setText(QStringLiteral("尚未加载数据"));
         m_statsLabel->setText(QStringLiteral("尚未解码"));
         m_decodeButton->setEnabled(false);
         m_exportButton->setEnabled(false);
@@ -623,15 +672,16 @@ void BusPane::syncStatus()
     } else if (!snapshot.path.isEmpty()) {
         m_sourceLabel->setText(snapshot.path);
     } else {
-        m_sourceLabel->setText(QStringLiteral("未加载 CSV"));
+        m_sourceLabel->setText(QStringLiteral("未加载数据"));
     }
     m_sourceLabel->setToolTip(m_sourceLabel->text());
 
     if (snapshot.channelNames.isEmpty()) {
-        m_summaryLabel->setText(QStringLiteral("尚未加载 CSV"));
+        m_summaryLabel->setText(QStringLiteral("尚未加载数据"));
     } else {
         m_summaryLabel->setText(
-            QStringLiteral("通道 %1（%2） · 行 %3 · 跳变 %4 · 时长 %5")
+            QStringLiteral("%1 · 通道 %2（%3） · 行 %4 · 跳变 %5 · 时长 %6")
+                .arg(captureFormatTitle(snapshot.format))
                 .arg(snapshot.channelNames.size())
                 .arg(snapshot.channelNames.join(QStringLiteral(", ")))
                 .arg(formatCount(snapshot.rows))
@@ -642,7 +692,7 @@ void BusPane::syncStatus()
     m_statsLabel->setText(protocolStatsText(snapshot));
 
     if (snapshot.state == BusState::Loading) {
-        m_messageLabel->setText(QStringLiteral("正在读取 CSV…"));
+        m_messageLabel->setText(QStringLiteral("正在读取文件…"));
         m_messageLabel->show();
     } else if (snapshot.state == BusState::Decoding) {
         m_messageLabel->setText(QStringLiteral("正在解码…"));
@@ -771,15 +821,17 @@ void BusPane::onOpen()
         if (path.isEmpty()) {
             return;
         }
+        const CaptureFormat format = formatFromUi();
         QString error;
-        if (!m_api.loadFile(path, &error)) {
+        if (!m_api.loadFile(path, format, &error)) {
             showError(error);
             return;
         }
         clearMessages();
         persistLastPath(path);
+        persistFormat(format);
     } catch (...) {
-        showError(QStringLiteral("打开 CSV 失败：发生未知错误"));
+        showError(QStringLiteral("打开文件失败：发生未知错误"));
     }
 }
 

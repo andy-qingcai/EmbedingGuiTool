@@ -14,8 +14,8 @@
 
 namespace egt::bus {
 
-/// One worker thread for CSV reads, parsing and decoding; immutable snapshots
-/// out.
+/// One worker thread for file reads, import parsing and decoding; immutable
+/// snapshots out.
 ///
 /// Requests are checked on the caller's thread and posted to a bounded queue.
 /// The worker owns the reader, the parsed Capture and the decoders. A load
@@ -34,6 +34,7 @@ public:
     BusService &operator=(const BusService &) = delete;
 
     bool loadFile(const QString &path, QString *error = nullptr) override;
+    bool loadFile(const QString &path, CaptureFormat format, QString *error = nullptr) override;
     bool decode(const BusDecodeConfig &config, QString *error = nullptr) override;
 
     BusSnapshotPtr snapshot() const override;
@@ -46,6 +47,7 @@ private:
         enum class Type { Load, Decode };
         Type type = Type::Load;
         QString path;
+        CaptureFormat format = CaptureFormat::Auto;
         BusDecodeConfig config;
     };
 

@@ -4,6 +4,7 @@
 #include "tools/bus/domain/DecodeConfig.h"
 #include "tools/bus/domain/Decoder.h"
 #include "tools/bus/domain/Event.h"
+#include "tools/bus/domain/Import.h"
 
 #include <QMetaType>
 #include <QString>
@@ -29,18 +30,20 @@ struct BusDecodeRequest {
 
 /// Immutable view of the bus analysis session at one moment.
 ///
-/// `channelNames`, `rows`, `transitions` and the time range describe the loaded
-/// CSV; `events` and `stats` describe the last successful decode. A failed load
-/// or decode keeps the previous data on screen and explains the failure in
-/// `error`; `notice` carries a non-fatal remark (header-only CSV, truncated
-/// event list). The event vector is bounded by the service; `totalEvents` is
-/// the full count when events had to be cut.
+/// `format`, `channelNames`, `rows`, `transitions` and the time range describe
+/// the loaded capture; `events` and `stats` describe the last successful
+/// decode. A failed load or decode keeps the previous data on screen and
+/// explains the failure in `error`; `notice` carries a non-fatal remark
+/// (header-only input, VCD fallbacks, truncated event list). The event vector
+/// is bounded by the service; `totalEvents` is the full count when events had
+/// to be cut.
 struct BusSnapshot {
     quint64 revision = 0;
     BusState state = BusState::Idle;
     QString path;
     QString pendingPath;
     qint64 fileSize = 0;
+    CaptureFormat format = CaptureFormat::Csv;
     QStringList channelNames;
     int rows = 0;
     int transitions = 0;

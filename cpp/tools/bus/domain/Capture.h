@@ -99,4 +99,16 @@ private:
     double m_lastTime = 0.0;
 };
 
+/// Outcome of importing one capture file. Shared by the CSV and VCD parsers so
+/// the application layer handles both formats through one type; `error` is a
+/// Chinese sentence that includes the line number when the format has lines.
+struct CaptureParseResult {
+    bool ok = false;
+    QString error;
+    /// Empty when `ok` is false.
+    Capture capture;
+    QStringList warnings;
+    bool cancelled = false;
+};
+
 } // namespace egt::bus
