@@ -244,7 +244,10 @@ void SerialWorker::start(const SerialConfig &config, bool capture, const QString
     m_port->setReadBufferSize(1024 * 1024);
     connect(m_port, &QSerialPort::readyRead, this, &SerialWorker::onReadyRead);
     connect(m_port, &QSerialPort::errorOccurred, this, &SerialWorker::onSerialError);
-    if (!m_port->open(QIODevice::ReadWrite)) {
+    m_opening = true;
+    const bool portOpened = m_port->open(QIODevice::ReadWrite);
+    m_opening = false;
+    if (!portOpened) {
         const QString message =
             QStringLiteral("打开 %1 失败：%2").arg(config.endpoint, m_port->errorString());
         delete m_port;
@@ -459,6 +462,11 @@ void SerialWorker::onReadyRead()
 void SerialWorker::onSerialError(QSerialPort::SerialPortError error)
 {
     if (error == QSerialPort::NoError || m_port == nullptr) {
+        return;
+    }
+    if (m_opening) {
+        // open() reports a synchronous errorOccurred before returning false;
+        // start() still owns m_port and reports the failure itself.
         return;
     }
     if (error == QSerialPort::ResourceError || error == QSerialPort::DeviceNotFoundError

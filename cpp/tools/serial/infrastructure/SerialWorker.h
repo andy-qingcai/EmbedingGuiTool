@@ -97,6 +97,10 @@ private:
     bool m_running = false;
     bool m_stopping = false;
     bool m_closedEmitted = false;
+    /// True while `start()` is inside `QSerialPort::open()`: the port emits
+    /// `errorOccurred` synchronously and `onSerialError` must not stop (and
+    /// delete) the port before `start()` has reported the failure.
+    bool m_opening = false;
 };
 
 } // namespace egt::serial
