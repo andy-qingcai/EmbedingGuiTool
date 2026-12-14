@@ -111,6 +111,10 @@
   `cpp/dist/EGT-CPP-windows-x64.zip`）；`package_macos.sh` 支持 `SKIP_BUILD`，产物名带
   架构（`EGT-CPP-macOS-<arch>.zip`）；CI 在 macOS/Windows runner 上分别上传 artifact。
   本机没有 Windows Qt 工具链，Windows 包尚未实际产出。
+- **Windows 上手**：新增 `cpp/scripts/build_windows.ps1`（配置/构建/测试/可选 `--demo`）
+  与 [docs/windows-build.md](docs/windows-build.md)（依赖、命令、测试跳过项、常见问题）；
+  生成 `cpp/dist/EGT-CPP-src-windows-20261214.zip` 源码包，供无 macOS 的机器直接构建。
+  POSIX-shell 假后端的探针/`addr2line` 测试在 Windows 上 `QSKIP`。
 - C++ 工具数 **20**、测试目标 **28**（新增 `tst_modbus`、`tst_headless`）。
 
 ### 说明

@@ -24,8 +24,8 @@ set_target_properties(egt_headless PROPERTIES
 add_executable(tst_headless tests/tst_headless.cpp)
 target_link_libraries(tst_headless PRIVATE egt_headless_core Qt6::Test)
 target_compile_definitions(tst_headless PRIVATE
-    EGT_HEADLESS_BINARY="$<TARGET_FILE:egt_headless>"
-    EGT_HEADLESS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    EGT_HEADLESS_BINARY="$<SHELL_PATH:$<TARGET_FILE:egt_headless>>"
+    EGT_HEADLESS_FIXTURES="$<SHELL_PATH:${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures>"
 )
 add_dependencies(tst_headless egt_headless)
 set_target_properties(tst_headless PROPERTIES

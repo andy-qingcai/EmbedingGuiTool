@@ -87,6 +87,11 @@ ctest --test-dir cpp\build -C Release --output-on-failure
 
 两个平台的包必须在各自的系统上构建，产物分开命名，不能用同一个压缩包冒充两个平台：
 
+```powershell
+# Windows 一键构建 + 测试 + 演示（需 MSVC + Qt MSVC kit）
+powershell -ExecutionPolicy Bypass -File cpp/scripts/build_windows.ps1 -RunDemo
+```
+
 ```bash
 # macOS：dist/EGT-CPP.app + dist/EGT-CPP-macOS-<arch>.zip
 ./cpp/scripts/package_macos.sh

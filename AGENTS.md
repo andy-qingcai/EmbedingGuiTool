@@ -204,6 +204,7 @@ GUI 线程只经门面发请求（命令队列进）；工作线程经 `SessionL
 | [docs/firmware-tool.md](docs/firmware-tool.md) | 固件分析：ELF32/64、GNU ld map、符号/内存表 |
 | [docs/rtt-tool.md](docs/rtt-tool.md) | RTT 终端：GDB Server、控制块布局、通道读写、真机未验证边界 |
 | [docs/headless.md](docs/headless.md) | 无头运行器：CLI、JSON/JUnit、只读 MCP、`sim://` 安全边界 |
+| [docs/windows-build.md](docs/windows-build.md) | Windows x64 构建/测试/打包步骤与已知边界 |
 | [docs/hci-tool.md](docs/hci-tool.md) | HCI 日志：btsnoop、H4 解码、过滤与详情 |
 | [docs/dapstudio-comparison.md](docs/dapstudio-comparison.md) | 与 DapStudio 的能力对比、EGT 的取舍与后续缺口 |
 | [docs/sources.md](docs/sources.md) | 共享字节源内核：DTO / 端口 / 文件适配器 / 串口消费套件 / 端点对话框 |

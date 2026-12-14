@@ -245,6 +245,7 @@ src/egt/
 | [docs/reuse-inventory.md](docs/reuse-inventory.md) | 本机/Git 可复用资产、插件路线与许可证边界 |
 | [docs/plugin-pack.md](docs/plugin-pack.md) | 第一波 C++ 插件：用途、离线验证与最短上手路径 |
 | [docs/headless.md](docs/headless.md) | 无头运行器：CLI、JSON/JUnit、只读 MCP 与 `sim://` 安全边界 |
+| [docs/windows-build.md](docs/windows-build.md) | 在 Windows x64 上构建/测试/打包 EGT-CPP（待真机验证） |
 | [docs/diy-debug-board.md](docs/diy-debug-board.md) | 自制调试探针/调试板选项与 EGT 接入 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |

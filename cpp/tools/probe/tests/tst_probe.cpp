@@ -418,6 +418,9 @@ void TestProbe::logFileCapsAndWrites()
 
 void TestProbe::runtimeServerStartStopAndLog()
 {
+#ifdef Q_OS_WIN
+    QSKIP("probe runtime tests use POSIX shell fake backends");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString script = makeScript(
@@ -471,6 +474,9 @@ void TestProbe::runtimeServerStartStopAndLog()
 
 void TestProbe::runtimeFlashExitCodes()
 {
+#ifdef Q_OS_WIN
+    QSKIP("probe runtime tests use POSIX shell fake backends");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString image = makeImage(dir.path());
@@ -556,6 +562,9 @@ void TestProbe::runtimeReportsFailedToStart()
 
 void TestProbe::serviceCreatesSessionDirectoryAndManagesServer()
 {
+#ifdef Q_OS_WIN
+    QSKIP("probe runtime tests use POSIX shell fake backends");
+#endif
     QTemporaryDir workspace;
     QVERIFY(workspace.isValid());
     const QString script = makeScript(
@@ -608,6 +617,9 @@ void TestProbe::serviceCreatesSessionDirectoryAndManagesServer()
 
 void TestProbe::serviceRejectsFlashWhileServerRuns()
 {
+#ifdef Q_OS_WIN
+    QSKIP("probe runtime tests use POSIX shell fake backends");
+#endif
     QTemporaryDir workspace;
     QVERIFY(workspace.isValid());
     const QString script = makeScript(
@@ -640,6 +652,9 @@ void TestProbe::serviceRejectsFlashWhileServerRuns()
 
 void TestProbe::serviceFlashSuccessAndFailure()
 {
+#ifdef Q_OS_WIN
+    QSKIP("probe runtime tests use POSIX shell fake backends");
+#endif
     QTemporaryDir workspace;
     QVERIFY(workspace.isValid());
     const QString okScript = makeScript(
