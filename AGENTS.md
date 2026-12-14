@@ -19,8 +19,14 @@ EGT（Embedded GUI Toolbench）：跨平台、可插拔的嵌入式 GUI 工具�
 ```bash
 ./cpp/scripts/build.sh          # Qt6 + CMake + Ninja（含分层检查与 28 个测试）
 ./cpp/scripts/smoke.sh          # offscreen 演示 + 基准
-./cpp/scripts/package_macos.sh  # macOS .app + zip（macdeployqt）
+./cpp/scripts/package_macos.sh  # macOS .app + dist/EGT-CPP-macOS-<arch>.zip
+powershell -ExecutionPolicy Bypass -File cpp/scripts/package_windows.ps1  # Windows x64 zip（在 Windows 上）
 ```
+
+**打包纪律**：每次打包必须分别产出 Windows x64 与 macOS 两个独立压缩包，文件名分开；
+不能只打一个平台或把同一产物改名冒充另一个平台。macOS 用 `package_macos.sh`，Windows 用
+`package_windows.ps1`（两者都支持跳过重复构建），CI 的 `.github/workflows/cpp.yml` 在
+两个 runner 上分别上传 artifact。没有 Windows 机器/remote 时，如实说明 Windows 包未产出。
 
 状态：所有工具均有 QtTest（28 个测试目标，含真实 `sim://`/loopback 集成）；绘图有
 每源解析配置、≤32 个 `SeriesCatalog` slot、有界 `PlotBridge`、可见窗口二分索引与

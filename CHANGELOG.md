@@ -106,6 +106,11 @@
 - **修复**：`QSerialPort::open()` 失败时会同步发 `errorOccurred`，原实现会在 `start()`
   仍持有 `m_port` 时 `stop()` 并删除端口，导致 SIGSEGV；新增 `m_opening` 守卫，打开失败的
   路径改由 `start()` 统一报告。`tst_serial`/`tst_autotest`/`tst_headless` 覆盖。
+- **打包**：Windows 与 macOS 改为**分别产出**独立压缩包。新增
+  `cpp/scripts/package_windows.ps1`（MSVC + `windeployqt` →
+  `cpp/dist/EGT-CPP-windows-x64.zip`）；`package_macos.sh` 支持 `SKIP_BUILD`，产物名带
+  架构（`EGT-CPP-macOS-<arch>.zip`）；CI 在 macOS/Windows runner 上分别上传 artifact。
+  本机没有 Windows Qt 工具链，Windows 包尚未实际产出。
 - C++ 工具数 **20**、测试目标 **28**（新增 `tst_modbus`、`tst_headless`）。
 
 ### 说明

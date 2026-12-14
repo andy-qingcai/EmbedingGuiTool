@@ -78,11 +78,28 @@ ctest --test-dir cpp/build --output-on-failure
 Windows x64（需在 Windows 上）：
 
 ```bat
-cmake -S cpp -B cpp\build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-  -DCMAKE_PREFIX_PATH=C:\Qt\6.8.0\msvc2022_64
-cmake --build cpp\build --parallel
-ctest --test-dir cpp\build --output-on-failure
+cmake -S cpp -B cpp\build -A x64 -DCMAKE_PREFIX_PATH=C:\Qt\6.8.0\msvc2022_64
+cmake --build cpp\build --config Release --parallel
+ctest --test-dir cpp\build -C Release --output-on-failure
 ```
+
+## 打包（Windows 与 macOS 分别产出）
+
+两个平台的包必须在各自的系统上构建，产物分开命名，不能用同一个压缩包冒充两个平台：
+
+```bash
+# macOS：dist/EGT-CPP.app + dist/EGT-CPP-macOS-<arch>.zip
+./cpp/scripts/package_macos.sh
+
+# Windows x64（PowerShell，需 Qt MSVC kit + windeployqt）：
+#   dist/EGT-CPP-windows-x64.zip
+powershell -ExecutionPolicy Bypass -File cpp/scripts/package_windows.ps1
+```
+
+`package_macos.sh` 支持 `SKIP_BUILD=1`，`package_windows.ps1` 支持 `-SkipBuild`，
+供 CI 在已经构建/测试后只做部署与压缩。`.github/workflows/cpp.yml` 在 macOS 与
+Windows runner 上分别上传 `EGT-CPP-macOS` / `EGT-CPP-windows-x64` 两个 artifact；
+仓库没有 remote，Actions 尚未实际执行。**每次打包都要核对两个平台的产物都存在**。
 
 `egt_cpp` 在 Windows 上是 GUI 子系统程序，双击 `egt_cpp.exe` 不会弹出控制台
 窗口；日志在工作台底部的日志面板里。`egt_bench` 仍是控制台程序（基准输出要可见）。

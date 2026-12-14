@@ -75,3 +75,32 @@ jobs:
           else
             ./cpp/build/egt_bench
           fi
+
+      # Windows and macOS are packaged as separate artifacts on their own
+      # runners. Never reuse one platform's archive under the other's name.
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          QT_PREFIX="$QT_ROOT_DIR" SKIP_BUILD=1 ./cpp/scripts/package_macos.sh
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./cpp/scripts/package_windows.ps1 -QtPrefix "$env:QT_ROOT_DIR" -SkipBuild
+      - name: Upload macOS artifact
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: EGT-CPP-macOS
+          path: cpp/dist/EGT-CPP-macOS-*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Windows artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: EGT-CPP-windows-x64
+          path: cpp/dist/EGT-CPP-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14

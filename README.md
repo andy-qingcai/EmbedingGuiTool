@@ -56,8 +56,13 @@ printf 多格式），每条曲线有独立 slot/颜色/显示开关/增益/偏�
 ./cpp/scripts/build.sh          # 构建 + 分层检查 + 28 个测试
 ./cpp/scripts/smoke.sh          # offscreen：演示源 + 基准
 ./cpp/scripts/package_macos.sh  # macOS .app + zip（macdeployqt）
+powershell -ExecutionPolicy Bypass -File cpp/scripts/package_windows.ps1  # Windows x64 zip（在 Windows 上）
 ./cpp/build/egt_cpp --demo      # 打开工作台
 ```
+
+**打包纪律**：Windows 与 macOS 分别产出独立压缩包（`EGT-CPP-windows-x64.zip` /
+`EGT-CPP-macOS-<arch>.zip`），不能只打一个平台；两个脚本都支持跳过重复构建，CI 的
+`cpp.yml` 在两个 runner 上分别上传 artifact。
 
 C++ 版已完成十个内置工具的首轮移植，并新增 GDB 调试（含 ELF 符号/源码定位）、BLE 桥、IMU、SVD、QuickLog、时间戳剖析、调试探针、总线分析（CSV/VCD）、固件合并、Modbus 主站十个插件，以及 `egt_headless` 无头运行器（CLI + 只读 MCP）；真实硬件（串口/PPK2/J-Link/探针/BLE 桥/Modbus 从站）尚未验证；
 详见 [cpp/README.md](cpp/README.md) 与 [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md)。

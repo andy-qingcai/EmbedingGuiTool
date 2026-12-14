@@ -133,15 +133,30 @@ PyInstaller。0.7.0 的 PyInstaller 与 Nuitka 产物都重建并跑完了三条
 
 ## 5.1 C++/Qt6 工程（独立）
 
-`cpp/scripts/package_macos.sh` 先跑完整构建与测试，再把 `egt_cpp` 放进
-`cpp/dist/EGT-CPP.app`、用 `macdeployqt` 部署 Qt 框架/插件，最后压成
-`cpp/dist/EGT-CPP-macOS-arm64.zip`（本机实测约 28 MB）。
+两个平台**分别打包**，产物分开命名：
 
-- 这是 **ad-hoc** 产物：没有 Developer ID 签名/公证，换机首次打开可能被 Gatekeeper 拦。
+```bash
+# macOS：cpp/dist/EGT-CPP.app + cpp/dist/EGT-CPP-macOS-<arch>.zip
+./cpp/scripts/package_macos.sh
+
+# Windows x64：cpp/dist/EGT-CPP-windows-x64.zip
+powershell -ExecutionPolicy Bypass -File cpp/scripts/package_windows.ps1
+```
+
+`package_macos.sh` 先跑完整构建与测试（`SKIP_BUILD=1` 可跳过），再把 `egt_cpp` 放进
+`cpp/dist/EGT-CPP.app`、用 `macdeployqt` 部署 Qt 框架/插件并压缩。`package_windows.ps1`
+用 MSVC + Qt kit 配置/构建/测试（`-SkipBuild` 可跳过），把 `Release/egt_cpp.exe` 复制为
+`EGT-CPP.exe`，用 `windeployqt --release --compiler-runtime` 部署，再压缩为
+`EGT-CPP-windows-x64.zip`。两个脚本都要求对应的原生 Qt 工具链，不能在一个平台上伪造
+另一个平台的包。
+
+- macOS 是 **ad-hoc** 产物：没有 Developer ID 签名/公证，换机首次打开可能被 Gatekeeper 拦。
 - 只部署了 macOS cocoa 平台插件；`QT_QPA_PLATFORM=offscreen` 的冻结冒烟需要额外拷贝
   offscreen 插件，脚本没有做，因此冻结包只按“GUI 启动”验证。
-- Windows 需要 `windeployqt` 与原生 Qt 工具链，尚未构建；CI 目前只构建/测试 C++ 工程，
-  不上传安装包。
+- Windows 包未在本机验证（本机没有 MSVC/MinGW 与 Windows Qt）；CI 在 `windows-latest`
+  上构建/测试/打包并上传 `EGT-CPP-windows-x64` artifact，但仓库无 remote，尚未实际执行。
+- 每次发布都要同时核对 `EGT-CPP-windows-x64.zip` 与 `EGT-CPP-macOS-<arch>.zip`；缺一个
+  就如实说明，不能把同一压缩包改名交付。
 
 ## 6. CI 构建矩阵
 
@@ -152,6 +167,8 @@ PyInstaller。0.7.0 的 PyInstaller 与 Nuitka 产物都重建并跑完了三条
 * `package`：同一三平台，`pip install -e ".[dev,packaging]"` → `scripts/build_binary.py` →
   `scripts/smoke_binary.py` → 上传 `dist/` 产物；
 * 全部 offscreen + mock，不打开真实端口；构建产物不做 Developer ID 签名/公证（macOS 上为 ad-hoc 签名）。
+* C++ 工程另见 `.github/workflows/cpp.yml`：三平台构建/测试，macOS 与 Windows runner 各自
+  打包并上传 `EGT-CPP-macOS` / `EGT-CPP-windows-x64` 两个 artifact（尚未实际执行）。
 
 真正跑通前，不要在 README 里声称 CI 绿；本机验证仍以“导出目录全量 pytest + 两条本机构建冒烟”
 为准。
