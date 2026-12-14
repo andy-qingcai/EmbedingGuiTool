@@ -3,8 +3,10 @@
 #include "application/DebugDtos.h"
 
 #include <QString>
+#include <QVector>
 
 #include <functional>
+#include <optional>
 
 namespace egt::debug {
 
@@ -22,6 +24,11 @@ inline constexpr int MaxMonitorOutput = 64 * 1024;
 inline constexpr int DefaultBreakpointSize = 4;
 /// A user can create these one at a time; cap the list so it stays bounded.
 inline constexpr int MaxBreakpoints = 256;
+/// Symbol rows a single query may return; the table stays responsive.
+inline constexpr int MaxSymbolRows = 500;
+/// The ELF path and the addr2line tool path are filesystem strings.
+inline constexpr int MaxElfPathBytes = 4096;
+inline constexpr int MaxToolPathBytes = 4096;
 
 /// Observer of the debug session. All methods run on the debug-worker thread.
 /// Callbacks must return quickly, must not touch widgets and must not block on
@@ -108,6 +115,25 @@ public:
     virtual DebugRequestResult clearBreakpoint(quint64 address, bool hardware,
                                                int size = DefaultBreakpointSize) = 0;
     virtual DebugRequestResult monitor(const QString &command) = 0;
+
+    // ---- ELF symbols / source locations ------------------------------------
+    /// Load an ELF symbol table and configure its ``addr2line`` companion.
+    /// Only a user action calls this; the worker reads the file (bounded) and
+    /// never touches the target. Symbols survive disconnect.
+    virtual DebugRequestResult loadElf(const QString &path,
+                                       const QString &addr2linePath = QString()) = 0;
+    /// Forget the loaded symbols and source locator. Does not touch any file
+    /// or the target; idempotent.
+    virtual DebugRequestResult clearElf() = 0;
+
+    /// Metadata of the currently loaded table (path, count, revision, error).
+    virtual DebugSymbolInfo symbolInfo() const = 0;
+    /// Case-insensitive substring search over symbol names. An empty filter
+    /// lists from the beginning. ``limit`` is clamped to MaxSymbolRows.
+    virtual QVector<ElfSymbol> symbols(const QString &filter = QString(),
+                                       int limit = MaxSymbolRows) const = 0;
+    /// The function-like symbol covering ``address``, if any.
+    virtual std::optional<ElfSymbol> functionAt(quint64 address) const = 0;
 
     // ---- observation --------------------------------------------------------
     virtual DebugSnapshot snapshot() const = 0;

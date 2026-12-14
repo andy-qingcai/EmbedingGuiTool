@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/ElfSymbols.h"
 #include "domain/RspCodec.h"
 
 #include <QByteArray>
@@ -40,6 +41,38 @@ struct DebugLogEvent {
     QString message;
 };
 
+/// State of the optional ELF symbol layer. ``revision`` advances on load and
+/// clear so the pane knows when to re-read the symbol list.
+struct DebugSymbolInfo {
+    bool loaded = false;
+    bool is64Bit = false;
+    bool truncated = false;
+    quint64 revision = 0;
+    int count = 0;
+    QString path;
+    QString tableName;
+    QString error;
+};
+
+/// The current program counter resolved against the loaded ELF, plus the
+/// external ``addr2line`` answer. Symbol fields and source fields are
+/// independent: either may be unknown while the other is known.
+struct DebugPcInfo {
+    bool valid = false;
+    quint64 address = 0;
+
+    QString symbol;
+    quint64 symbolAddress = 0;
+    qint64 offset = 0;
+
+    bool hasSource = false;
+    QString function;
+    QString file;
+    int line = 0;
+
+    QString error;
+};
+
 /// Immutable view of the GDB session at a moment in time.
 struct DebugSnapshot {
     quint64 revision = 0;
@@ -58,6 +91,9 @@ struct DebugSnapshot {
     DebugMemoryView memory;
     QVector<DebugBreakpoint> breakpoints;
     QString lastMonitorOutput;
+
+    DebugSymbolInfo symbols;
+    DebugPcInfo pc;
 
     bool hasError = false;
     QString error;

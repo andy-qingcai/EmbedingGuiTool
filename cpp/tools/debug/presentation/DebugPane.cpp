@@ -292,6 +292,90 @@ void DebugPane::buildUi()
     breakpointLayout->addLayout(breakpointRow);
     breakpointLayout->addWidget(m_breakpointTable);
 
+    // -- ELF symbols and source locations -------------------------------------
+    auto *symbolGroup = new QGroupBox(QStringLiteral("ELF 与符号"), this);
+    m_elfPathEdit = new QLineEdit(symbolGroup);
+    m_elfPathEdit->setObjectName(QStringLiteral("debug-elf-path"));
+    m_elfPathEdit->setPlaceholderText(
+        QStringLiteral("固件 ELF 路径，例如 build/zephyr/zephyr.elf"));
+    m_elfPathEdit->setMinimumWidth(260);
+    m_loadElfButton = new QPushButton(QStringLiteral("加载 ELF"), symbolGroup);
+    m_loadElfButton->setObjectName(QStringLiteral("debug-elf-load"));
+    m_loadElfButton->setToolTip(
+        QStringLiteral("只在点击时读取该文件；解析 .symtab/.dynsym，不解析完整 DWARF"));
+    m_clearElfButton = new QPushButton(QStringLiteral("清除符号"), symbolGroup);
+    m_clearElfButton->setObjectName(QStringLiteral("debug-elf-clear"));
+    m_addr2linePathEdit = new QLineEdit(QStringLiteral("addr2line"), symbolGroup);
+    m_addr2linePathEdit->setObjectName(QStringLiteral("debug-addr2line-path"));
+    m_addr2linePathEdit->setToolTip(
+        QStringLiteral("外部 addr2line 可执行文件；留空时使用 PATH 里的 addr2line"));
+    m_addr2linePathEdit->setMinimumWidth(180);
+    m_symbolStatusLabel = new QLabel(
+        QStringLiteral("未加载 ELF：加载后可搜索符号、按符号设断点、显示 PC 源码位置"), symbolGroup);
+    m_symbolStatusLabel->setObjectName(QStringLiteral("debug-elf-status"));
+    m_symbolStatusLabel->setWordWrap(true);
+
+    connect(m_loadElfButton, &QPushButton::clicked, this, &DebugPane::onLoadElfClicked);
+    connect(m_clearElfButton, &QPushButton::clicked, this, &DebugPane::onClearElfClicked);
+
+    m_symbolSearchEdit = new QLineEdit(symbolGroup);
+    m_symbolSearchEdit->setObjectName(QStringLiteral("debug-symbol-search"));
+    m_symbolSearchEdit->setPlaceholderText(QStringLiteral("按名称过滤符号（不区分大小写）"));
+    m_symbolSearchButton = new QPushButton(QStringLiteral("搜索"), symbolGroup);
+    m_symbolSearchButton->setObjectName(QStringLiteral("debug-symbol-search-button"));
+    m_symbolBreakpointButton = new QPushButton(QStringLiteral("在符号处设断点"), symbolGroup);
+    m_symbolBreakpointButton->setObjectName(QStringLiteral("debug-symbol-breakpoint"));
+    m_symbolBreakpointButton->setToolTip(
+        QStringLiteral("把选中符号的地址（清除 Thumb 位）交给现有的断点路径"));
+    connect(m_symbolSearchButton, &QPushButton::clicked, this,
+            &DebugPane::onSymbolSearchClicked);
+    connect(m_symbolSearchEdit, &QLineEdit::returnPressed, this,
+            &DebugPane::onSymbolSearchClicked);
+    connect(m_symbolBreakpointButton, &QPushButton::clicked, this,
+            &DebugPane::onSymbolBreakpointClicked);
+
+    m_symbolTable = new QTableWidget(0, 6, symbolGroup);
+    m_symbolTable->setObjectName(QStringLiteral("debug-symbol-table"));
+    m_symbolTable->setHorizontalHeaderLabels({QStringLiteral("符号"),
+                                              QStringLiteral("地址"),
+                                              QStringLiteral("大小"),
+                                              QStringLiteral("类型"),
+                                              QStringLiteral("绑定"),
+                                              QStringLiteral("节")});
+    m_symbolTable->verticalHeader()->setVisible(false);
+    m_symbolTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_symbolTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_symbolTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_symbolTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_symbolTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_symbolTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    m_symbolTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    m_symbolTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+    m_symbolTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+    m_symbolTable->setMinimumHeight(110);
+    connect(m_symbolTable, &QTableWidget::itemSelectionChanged, this,
+            &DebugPane::onSymbolSelectionChanged);
+
+    auto *elfRow = new QHBoxLayout();
+    elfRow->addWidget(new QLabel(QStringLiteral("ELF"), symbolGroup));
+    elfRow->addWidget(m_elfPathEdit, 1);
+    elfRow->addWidget(m_loadElfButton);
+    elfRow->addWidget(m_clearElfButton);
+    auto *toolRow = new QHBoxLayout();
+    toolRow->addWidget(new QLabel(QStringLiteral("addr2line"), symbolGroup));
+    toolRow->addWidget(m_addr2linePathEdit, 1);
+    auto *searchRow = new QHBoxLayout();
+    searchRow->addWidget(new QLabel(QStringLiteral("符号"), symbolGroup));
+    searchRow->addWidget(m_symbolSearchEdit, 1);
+    searchRow->addWidget(m_symbolSearchButton);
+    searchRow->addWidget(m_symbolBreakpointButton);
+    auto *symbolLayout = new QVBoxLayout(symbolGroup);
+    symbolLayout->addLayout(elfRow);
+    symbolLayout->addLayout(toolRow);
+    symbolLayout->addWidget(m_symbolStatusLabel);
+    symbolLayout->addLayout(searchRow);
+    symbolLayout->addWidget(m_symbolTable);
+
     // -- monitor and log ------------------------------------------------------
     auto *monitorGroup = new QGroupBox(QStringLiteral("monitor 与日志"), this);
     m_monitorCommandEdit = new QLineEdit(QStringLiteral("reset halt"), monitorGroup);
@@ -319,13 +403,21 @@ void DebugPane::buildUi()
     monitorLayout->addWidget(m_log);
 
     // -- assembly -------------------------------------------------------------
+    m_pcLabel = new QLabel(QStringLiteral("PC：（连接并暂停后显示）"), this);
+    m_pcLabel->setObjectName(QStringLiteral("debug-pc"));
+    m_pcLabel->setWordWrap(true);
+    m_pcLabel->setFont(fixedFont());
+    m_pcLabel->setMinimumWidth(260);
+
     auto *actionsSplit = new QSplitter(Qt::Vertical, this);
+    actionsSplit->addWidget(symbolGroup);
     actionsSplit->addWidget(memoryGroup);
     actionsSplit->addWidget(breakpointGroup);
     actionsSplit->addWidget(monitorGroup);
-    actionsSplit->setStretchFactor(0, 2);
-    actionsSplit->setStretchFactor(1, 1);
-    actionsSplit->setStretchFactor(2, 2);
+    actionsSplit->setStretchFactor(0, 3);
+    actionsSplit->setStretchFactor(1, 2);
+    actionsSplit->setStretchFactor(2, 1);
+    actionsSplit->setStretchFactor(3, 2);
 
     auto *split = new QSplitter(Qt::Horizontal, this);
     split->addWidget(registerGroup);
@@ -348,6 +440,7 @@ void DebugPane::buildUi()
     layout->addLayout(connectionRow);
     layout->addWidget(m_hintLabel);
     layout->addLayout(controlRow);
+    layout->addWidget(m_pcLabel);
     layout->addWidget(split, 1);
     layout->addWidget(m_errorLabel);
     layout->addWidget(m_noticeLabel);
@@ -377,6 +470,11 @@ void DebugPane::loadSettings()
     m_breakpointTypeCombo->setCurrentIndex(hardware != 0 ? 1 : 0);
     m_monitorCommandEdit->setText(m_settings->stringValue(
         QStringLiteral("debug/monitorCommand"), QStringLiteral("reset halt")));
+    m_elfPathEdit->setText(m_settings->stringValue(QStringLiteral("debug/elfPath")));
+    const QString tool = m_settings->stringValue(QStringLiteral("debug/addr2linePath"),
+                                                 QStringLiteral("addr2line"))
+                             .trimmed();
+    m_addr2linePathEdit->setText(tool.isEmpty() ? QStringLiteral("addr2line") : tool);
 }
 
 void DebugPane::persistConnection()
@@ -415,6 +513,17 @@ void DebugPane::persistMonitor()
     m_settings->setValue(QStringLiteral("debug/monitorCommand"), m_monitorCommandEdit->text());
 }
 
+void DebugPane::persistElf()
+{
+    if (m_settings == nullptr) {
+        return;
+    }
+    m_settings->setValue(QStringLiteral("debug/elfPath"), m_elfPathEdit->text().trimmed());
+    const QString tool = m_addr2linePathEdit->text().trimmed();
+    m_settings->setValue(QStringLiteral("debug/addr2linePath"),
+                         tool.isEmpty() ? QStringLiteral("addr2line") : tool);
+}
+
 DebugSnapshot DebugPane::snapshot() const
 {
     return m_snapshot;
@@ -433,11 +542,18 @@ void DebugPane::detachSettings()
 
 void DebugPane::applySnapshot(const DebugSnapshot &snapshot)
 {
+    const quint64 previousSymbolRevision = m_symbolRevision;
     m_snapshot = snapshot;
+    m_symbolRevision = snapshot.symbols.revision;
+    if (m_symbolRevision != previousSymbolRevision) {
+        refreshSymbols();
+    }
     showStatus();
     refreshControls();
     fillRegisters();
     fillBreakpoints();
+    updateSymbolStatus();
+    updatePcLabel();
 
     if (m_snapshot.memory.valid) {
         m_memoryDisplay->setPlainText(
@@ -525,6 +641,14 @@ void DebugPane::refreshControls()
     m_addBreakpointButton->setEnabled(hasApi && halted);
     m_removeBreakpointButton->setEnabled(hasApi && halted);
     m_monitorSendButton->setEnabled(hasApi && halted);
+
+    m_loadElfButton->setEnabled(hasApi);
+    m_clearElfButton->setEnabled(hasApi && m_snapshot.symbols.loaded);
+    m_symbolSearchButton->setEnabled(hasApi);
+    m_symbolSearchEdit->setEnabled(hasApi);
+    m_symbolTable->setEnabled(hasApi);
+    m_symbolBreakpointButton->setEnabled(hasApi && halted && m_snapshot.symbols.loaded
+                                         && m_symbolTable->currentRow() >= 0);
 }
 
 void DebugPane::fillRegisters()
@@ -570,6 +694,109 @@ void DebugPane::fillBreakpoints()
         m_breakpointTable->setItem(row, 0, addressItem);
         m_breakpointTable->setItem(row, 1, typeItem);
     }
+}
+
+void DebugPane::refreshSymbols()
+{
+    if (m_api == nullptr) {
+        return;
+    }
+    QVector<ElfSymbol> symbols;
+    try {
+        symbols = m_api->symbols(m_symbolSearchEdit->text(), MaxSymbolRows);
+    } catch (const std::exception &error) {
+        setError(QStringLiteral("读取符号表失败：%1").arg(QString::fromUtf8(error.what())));
+        return;
+    } catch (...) {
+        setError(QStringLiteral("读取符号表失败：未知错误"));
+        return;
+    }
+
+    const QSignalBlocker blocker(m_symbolTable);
+    m_symbolTable->setRowCount(0);
+    const int count =
+        static_cast<int>(std::min<qsizetype>(symbols.size(), MaxSymbolRows));
+    for (int row = 0; row < count; ++row) {
+        const ElfSymbol &symbol = symbols.at(row);
+        m_symbolTable->insertRow(row);
+
+        auto *nameItem = new QTableWidgetItem(
+            symbol.name.isEmpty() ? QStringLiteral("（无名）") : symbol.name);
+        if (symbol.thumbBit()) {
+            nameItem->setToolTip(QStringLiteral("ELF 符号值 %1（Thumb 位已清除后显示地址）")
+                                     .arg(formatCodeAddress(symbol.value)));
+        }
+        auto *addressItem = new QTableWidgetItem(formatCodeAddress(symbol.address()));
+        addressItem->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(symbol.address()));
+        auto *sizeItem = new QTableWidgetItem(QString::number(symbol.size));
+        auto *typeItem = new QTableWidgetItem(elfSymbolTypeName(symbol.type));
+        auto *bindItem = new QTableWidgetItem(elfSymbolBindName(symbol.bind));
+        auto *sectionItem = new QTableWidgetItem(QString::number(symbol.sectionIndex));
+
+        m_symbolTable->setItem(row, 0, nameItem);
+        m_symbolTable->setItem(row, 1, addressItem);
+        m_symbolTable->setItem(row, 2, sizeItem);
+        m_symbolTable->setItem(row, 3, typeItem);
+        m_symbolTable->setItem(row, 4, bindItem);
+        m_symbolTable->setItem(row, 5, sectionItem);
+    }
+    refreshControls();
+}
+
+void DebugPane::updateSymbolStatus()
+{
+    const DebugSymbolInfo &info = m_snapshot.symbols;
+    QString text;
+    QString color = QStringLiteral("#6e7781");
+    if (info.loaded) {
+        text = QStringLiteral("%1 · %2 个符号 · %3 · %4")
+                   .arg(info.path,
+                        QString::number(info.count),
+                        info.tableName,
+                        info.is64Bit ? QStringLiteral("ELF64") : QStringLiteral("ELF32"));
+        color = QStringLiteral("#1a7f37");
+        if (info.truncated) {
+            text += QStringLiteral(" · 已截断");
+            color = QStringLiteral("#9a6700");
+        }
+    } else {
+        text = QStringLiteral("未加载 ELF：加载后可搜索符号、按符号设断点、显示 PC 源码位置");
+    }
+    if (!info.error.isEmpty()) {
+        text += QStringLiteral(" · %1").arg(info.error);
+        color = QStringLiteral("#9a6700");
+    }
+    m_symbolStatusLabel->setText(text.left(1200));
+    m_symbolStatusLabel->setStyleSheet(QStringLiteral("QLabel { color: %1; }").arg(color));
+}
+
+void DebugPane::updatePcLabel()
+{
+    const DebugPcInfo &pc = m_snapshot.pc;
+    QString text;
+    if (!pc.valid) {
+        text = QStringLiteral("PC：（连接并暂停后显示符号与源码位置）");
+    } else {
+        text = QStringLiteral("PC %1").arg(formatCodeAddress(pc.address));
+        if (!pc.symbol.isEmpty()) {
+            text += QStringLiteral(" · %1").arg(pc.symbol);
+            if (pc.offset > 0) {
+                text += QStringLiteral("+0x%1").arg(QString::number(pc.offset, 16));
+            }
+        } else if (m_snapshot.symbols.loaded) {
+            text += QStringLiteral(" · 没有覆盖该地址的函数符号");
+        }
+        if (pc.hasSource) {
+            text += QStringLiteral(" · %1:%2").arg(pc.file).arg(pc.line);
+        } else if (!pc.function.isEmpty()) {
+            text += QStringLiteral(" · %1（无行号）").arg(pc.function);
+        } else if (!pc.error.isEmpty()) {
+            text += QStringLiteral(" · 源码位置不可用：%1").arg(pc.error);
+        } else if (m_snapshot.symbols.loaded) {
+            text += QStringLiteral(" · 源码位置不可用");
+        }
+    }
+    m_pcLabel->setText(text.left(1500));
 }
 
 void DebugPane::setError(const QString &message)
@@ -832,6 +1059,94 @@ void DebugPane::onMonitorSendClicked()
     }
     clearError();
     persistMonitor();
+}
+
+void DebugPane::onLoadElfClicked()
+{
+    if (m_api == nullptr) {
+        return;
+    }
+    const QString path = m_elfPathEdit->text().trimmed();
+    if (path.isEmpty()) {
+        setError(QStringLiteral("ELF 文件路径不能为空"));
+        return;
+    }
+    const DebugRequestResult result =
+        m_api->loadElf(path, m_addr2linePathEdit->text().trimmed());
+    if (!result) {
+        setError(QStringLiteral("加载 ELF 失败：%1").arg(result.message));
+        return;
+    }
+    clearError();
+    persistElf();
+    // A fake facade answers synchronously; the real service publishes a
+    // snapshot, whose symbol revision also refreshes the table.
+    refreshSymbols();
+}
+
+void DebugPane::onClearElfClicked()
+{
+    if (m_api == nullptr) {
+        return;
+    }
+    const DebugRequestResult result = m_api->clearElf();
+    if (!result) {
+        setError(QStringLiteral("清除符号表失败：%1").arg(result.message));
+        return;
+    }
+    clearError();
+    refreshSymbols();
+}
+
+void DebugPane::onSymbolSearchClicked()
+{
+    if (m_api == nullptr) {
+        return;
+    }
+    refreshSymbols();
+}
+
+void DebugPane::onSymbolSelectionChanged()
+{
+    refreshControls();
+}
+
+void DebugPane::onSymbolBreakpointClicked()
+{
+    if (m_api == nullptr) {
+        return;
+    }
+    const int row = m_symbolTable->currentRow();
+    if (row < 0) {
+        setError(QStringLiteral("先在符号表里选择一个符号"));
+        return;
+    }
+    const QTableWidgetItem *nameItem = m_symbolTable->item(row, 0);
+    const QTableWidgetItem *addressItem = m_symbolTable->item(row, 1);
+    if (addressItem == nullptr) {
+        setError(QStringLiteral("选中的符号没有地址"));
+        return;
+    }
+    const quint64 address = normalizeCodeAddress(
+        addressItem->data(Qt::UserRole).toULongLong());
+    const bool hardware = m_breakpointTypeCombo->currentData().toBool();
+    const DebugRequestResult result =
+        m_api->setBreakpoint(address, hardware, DefaultBreakpointSize);
+    if (!result) {
+        setError(QStringLiteral("按符号设置断点失败：%1").arg(result.message));
+        return;
+    }
+    clearError();
+    {
+        const QSignalBlocker blocker(m_breakpointAddressEdit);
+        m_breakpointAddressEdit->setText(formatCodeAddress(address));
+    }
+    persistBreakpoint();
+    const QString symbolName = nameItem != nullptr ? nameItem->text() : QString();
+    showNotice(QStringLiteral("已在 %1（%2）设置%3")
+                   .arg(symbolName.isEmpty() ? QStringLiteral("符号") : symbolName,
+                        formatCodeAddress(address),
+                        hardware ? QStringLiteral("硬件断点") : QStringLiteral("软件断点")));
 }
 
 } // namespace egt::debug

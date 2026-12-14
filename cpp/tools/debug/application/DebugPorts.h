@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/ElfSymbols.h"
 #include "domain/RspCodec.h"
 
 #include <QByteArray>
@@ -60,6 +61,50 @@ public:
     virtual ~DebugSessionFactory() = default;
 
     virtual std::unique_ptr<DebugSessionPort> open(const QString &host, int port) = 0;
+};
+
+// ---- symbols and source locations ---------------------------------------------
+
+/// One ``addr2line`` answer for a code address.
+///
+/// ``lookupOk`` distinguishes "the tool ran" from "the tool was missing or
+/// failed"; ``hasFunction``/``hasSource`` say what the tool actually knew.
+struct SourceLocation {
+    bool lookupOk = false;
+    bool hasFunction = false;
+    bool hasSource = false;
+    quint64 address = 0;
+    QString function;
+    QString file;
+    int line = 0;
+    QString error;
+};
+
+/// Loads an ELF symbol table from a local file. Implementations must bound the
+/// read; a missing or malformed file returns an invalid table with ``error``.
+class SymbolLoaderPort {
+public:
+    virtual ~SymbolLoaderPort() = default;
+
+    virtual ElfSymbolTable load(const QString &path) = 0;
+};
+
+/// Turns a code address into function/file:line. Implementations run a
+/// configurable external tool; they must bound its output and runtime.
+class SourceLocatorPort {
+public:
+    virtual ~SourceLocatorPort() = default;
+
+    virtual SourceLocation locate(quint64 address) = 0;
+};
+
+/// Creates a locator bound to one ELF image and one tool path.
+class SourceLocatorFactoryPort {
+public:
+    virtual ~SourceLocatorFactoryPort() = default;
+
+    virtual std::unique_ptr<SourceLocatorPort> create(const QString &elfPath,
+                                                      const QString &toolPath) = 0;
 };
 
 } // namespace egt::debug

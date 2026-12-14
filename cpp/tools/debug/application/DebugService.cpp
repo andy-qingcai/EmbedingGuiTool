@@ -53,8 +53,12 @@ bool sameBreakpoint(const DebugBreakpoint &breakpoint, quint64 address, bool har
 
 } // namespace
 
-DebugService::DebugService(std::unique_ptr<DebugSessionFactory> factory)
-    : m_factory(std::move(factory))
+DebugService::DebugService(std::unique_ptr<DebugSessionFactory> factory,
+                           std::unique_ptr<SymbolLoaderPort> symbolLoader,
+                           std::unique_ptr<SourceLocatorFactoryPort> locatorFactory)
+    : m_factory(std::move(factory)),
+      m_symbolLoader(std::move(symbolLoader)),
+      m_locatorFactory(std::move(locatorFactory))
 {
     if (!m_factory) {
         throw std::invalid_argument("factory must not be null");
@@ -494,6 +498,100 @@ DebugRequestResult DebugService::monitor(const QString &command)
     return postRequest(std::move(payload));
 }
 
+// ---- facade: ELF symbols / source locations -------------------------------------
+
+DebugRequestResult DebugService::loadElf(const QString &path, const QString &addr2linePath)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_shutDown) {
+            return DebugRequestResult::failure(DebugRequestResult::Status::Shutdown,
+                                               messages::serviceClosed());
+        }
+    }
+    if (!m_symbolLoader) {
+        return DebugRequestResult::failure(
+            DebugRequestResult::Status::Failed,
+            QStringLiteral("当前调试服务没有配置 ELF 符号加载器"));
+    }
+    const QString canonical = path.trimmed();
+    if (canonical.isEmpty()) {
+        return DebugRequestResult::failure(DebugRequestResult::Status::InvalidArgument,
+                                           QStringLiteral("ELF 文件路径不能为空"));
+    }
+    if (canonical.toUtf8().size() > MaxElfPathBytes) {
+        return DebugRequestResult::failure(
+            DebugRequestResult::Status::InvalidArgument,
+            QStringLiteral("ELF 文件路径最多 %1 字节").arg(MaxElfPathBytes));
+    }
+    const QString tool = addr2linePath.trimmed();
+    if (tool.toUtf8().size() > MaxToolPathBytes) {
+        return DebugRequestResult::failure(
+            DebugRequestResult::Status::InvalidArgument,
+            QStringLiteral("addr2line 路径最多 %1 字节").arg(MaxToolPathBytes));
+    }
+    Command command;
+    command.kind = Command::Kind::LoadElf;
+    command.path = canonical;
+    command.tool = tool;
+    return postRequest(std::move(command));
+}
+
+DebugRequestResult DebugService::clearElf()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_shutDown) {
+            return DebugRequestResult::failure(DebugRequestResult::Status::Shutdown,
+                                               messages::serviceClosed());
+        }
+    }
+    Command command;
+    command.kind = Command::Kind::ClearElf;
+    return postRequest(std::move(command));
+}
+
+DebugSymbolInfo DebugService::symbolInfo() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_symbolInfo;
+}
+
+QVector<ElfSymbol> DebugService::symbols(const QString &filter, int limit) const
+{
+    const int wanted = std::clamp(limit, 0, MaxSymbolRows);
+    if (wanted == 0) {
+        return {};
+    }
+    const QString needle = filter.trimmed();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_elf.valid) {
+        return {};
+    }
+    QVector<ElfSymbol> matches;
+    matches.reserve(std::min<qsizetype>(wanted, m_elf.symbols.size()));
+    for (const ElfSymbol &symbol : m_elf.symbols) {
+        if (!needle.isEmpty() && !symbol.name.contains(needle, Qt::CaseInsensitive)) {
+            continue;
+        }
+        matches.append(symbol);
+        if (matches.size() >= wanted) {
+            break;
+        }
+    }
+    return matches;
+}
+
+std::optional<ElfSymbol> DebugService::functionAt(quint64 address) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const ElfSymbol *symbol = m_elf.valid ? m_elf.functionAt(address) : nullptr;
+    if (symbol == nullptr) {
+        return std::nullopt;
+    }
+    return *symbol;
+}
+
 // ---- facade: observation --------------------------------------------------------
 
 DebugSnapshot DebugService::snapshot() const
@@ -658,6 +756,12 @@ void DebugService::execute(const Command &command)
     case Command::Kind::Monitor:
         handleMonitor(command.monitor);
         break;
+    case Command::Kind::LoadElf:
+        handleLoadElf(command.path, command.tool);
+        break;
+    case Command::Kind::ClearElf:
+        handleClearElf();
+        break;
     case Command::Kind::StopWorker:
         break;
     }
@@ -686,6 +790,7 @@ void DebugService::handleConnect(const QString &host, int port)
         m_snapshot.error.clear();
         m_snapshot.commandsSent = 0;
         m_snapshot.repliesReceived = 0;
+        m_snapshot.pc = DebugPcInfo{};
     }
     publish();
     log(QStringLiteral("info"), messages::connecting(host, port));
@@ -775,6 +880,11 @@ void DebugService::handleConnect(const QString &host, int port)
         m_snapshot.error.clear();
         ++m_snapshot.repliesReceived;
     }
+    const DebugPcInfo pc = makePcInfo();
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_snapshot.pc = pc;
+    }
     publish();
     log(QStringLiteral("info"), messages::connected(host, port));
     log(QStringLiteral("info"), describeStopReply(stop));
@@ -804,6 +914,7 @@ void DebugService::handleDisconnect()
         m_snapshot.lastMonitorOutput.clear();
         m_snapshot.hasError = false;
         m_snapshot.error.clear();
+        m_snapshot.pc = DebugPcInfo{};
     }
     closeSession();
     publish();
@@ -847,12 +958,14 @@ void DebugService::handleHalt()
 
     QString warning;
     refreshRegisters(session, &warning);
+    const DebugPcInfo pc = makePcInfo();
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_snapshot.running = false;
         m_snapshot.state = DebugState::Halted;
         m_snapshot.hasStop = true;
         m_snapshot.stop = stop;
+        m_snapshot.pc = pc;
         clearErrorLocked();
         ++m_snapshot.repliesReceived;
     }
@@ -894,12 +1007,14 @@ void DebugService::handleResume()
     if (outcome.stopped) {
         QString warning;
         refreshRegisters(session, &warning);
+        const DebugPcInfo pc = makePcInfo();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_snapshot.running = false;
             m_snapshot.state = DebugState::Halted;
             m_snapshot.hasStop = true;
             m_snapshot.stop = outcome.stop;
+            m_snapshot.pc = pc;
             clearErrorLocked();
             ++m_snapshot.repliesReceived;
         }
@@ -917,6 +1032,7 @@ void DebugService::handleResume()
         m_snapshot.running = true;
         m_snapshot.state = DebugState::Running;
         m_snapshot.registersValid = false;
+        m_snapshot.pc = DebugPcInfo{};
         clearErrorLocked();
         ++m_snapshot.repliesReceived;
     }
@@ -954,12 +1070,14 @@ void DebugService::handleStep()
 
     QString warning;
     refreshRegisters(session, &warning);
+    const DebugPcInfo pc = makePcInfo();
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_snapshot.running = false;
         m_snapshot.state = DebugState::Halted;
         m_snapshot.hasStop = true;
         m_snapshot.stop = stop;
+        m_snapshot.pc = pc;
         clearErrorLocked();
         ++m_snapshot.repliesReceived;
     }
@@ -991,12 +1109,14 @@ void DebugService::handleReset()
 
     QString warning;
     refreshRegisters(session, &warning);
+    const DebugPcInfo pc = makePcInfo();
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_snapshot.running = false;
         m_snapshot.state = DebugState::Halted;
         m_snapshot.hasStop = false;
         m_snapshot.stop = StopReply{};
+        m_snapshot.pc = pc;
         clearErrorLocked();
         ++m_snapshot.repliesReceived;
     }
@@ -1041,6 +1161,11 @@ void DebugService::handleReadRegisters()
         m_snapshot.registersValid = !set.registers.isEmpty();
         clearErrorLocked();
         ++m_snapshot.repliesReceived;
+    }
+    const DebugPcInfo pc = makePcInfo();
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_snapshot.pc = pc;
     }
     publish();
     log(QStringLiteral("info"), messages::registersRead(set.registers.size()));
@@ -1297,6 +1422,116 @@ void DebugService::handleMonitor(const QString &command)
     }
 }
 
+void DebugService::handleLoadElf(const QString &path, const QString &tool)
+{
+    if (!m_symbolLoader) {
+        const QString message = QStringLiteral("当前调试服务没有配置 ELF 符号加载器");
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_symbolInfo.error = message;
+            ++m_symbolInfo.revision;
+            m_snapshot.symbols = m_symbolInfo;
+        }
+        publish();
+        log(QStringLiteral("error"), message);
+        return;
+    }
+
+    ElfSymbolTable table;
+    try {
+        table = m_symbolLoader->load(path);
+    } catch (const std::exception &error) {
+        table.error = QStringLiteral("读取 ELF 失败：%1").arg(exceptionText(error));
+    } catch (...) {
+        table.error = QStringLiteral("读取 ELF 失败：未知错误");
+    }
+    if (!table.valid) {
+        const QString message = messages::elfLoadFailed(path, table.error);
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            // Keep a previously loaded table usable, but report this attempt.
+            m_symbolInfo.error = message;
+            ++m_symbolInfo.revision;
+            m_snapshot.symbols = m_symbolInfo;
+        }
+        publish();
+        log(QStringLiteral("error"), message);
+        return;
+    }
+
+    std::unique_ptr<SourceLocatorPort> locator;
+    QString locatorWarning;
+    if (!m_locatorFactory) {
+        locatorWarning = QStringLiteral("没有配置 addr2line 定位器（符号可用，源码位置不可用）");
+    } else {
+        try {
+            locator = m_locatorFactory->create(path, tool);
+            if (!locator) {
+                locatorWarning = QStringLiteral("addr2line 定位器工厂返回了空对象（源码位置不可用）");
+            }
+        } catch (const std::exception &error) {
+            locatorWarning = QStringLiteral("创建 addr2line 定位器失败：%1")
+                                 .arg(exceptionText(error));
+        } catch (...) {
+            locatorWarning = QStringLiteral("创建 addr2line 定位器失败：未知错误");
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_elf = table;
+        m_symbolInfo.loaded = true;
+        m_symbolInfo.is64Bit = table.is64Bit;
+        m_symbolInfo.truncated = table.truncated;
+        m_symbolInfo.count = static_cast<int>(table.symbols.size());
+        m_symbolInfo.path = path;
+        m_symbolInfo.tableName = table.tableName;
+        m_symbolInfo.error = locatorWarning;
+        ++m_symbolInfo.revision;
+        m_snapshot.symbols = m_symbolInfo;
+        m_locationCacheValid = false;
+    }
+    m_locator = std::move(locator);
+
+    const DebugPcInfo pc = makePcInfo();
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_snapshot.pc = pc;
+    }
+    publish();
+    log(QStringLiteral("info"),
+        messages::elfLoaded(path, static_cast<int>(table.symbols.size()), table.tableName));
+    if (table.truncated) {
+        log(QStringLiteral("warning"), messages::elfTruncated(MaxElfSymbols));
+    }
+    if (!locatorWarning.isEmpty()) {
+        log(QStringLiteral("warning"), locatorWarning);
+    }
+}
+
+void DebugService::handleClearElf()
+{
+    quint64 revision = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        revision = m_symbolInfo.revision + 1;
+        m_elf = ElfSymbolTable{};
+        m_symbolInfo = DebugSymbolInfo{};
+        m_symbolInfo.revision = revision;
+        m_snapshot.symbols = m_symbolInfo;
+        m_locationCacheValid = false;
+    }
+    m_locator.reset();
+
+    const DebugPcInfo pc = makePcInfo();
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_snapshot.pc = pc;
+    }
+    publish();
+    log(QStringLiteral("info"), messages::elfCleared());
+}
+
 // ---- state helpers --------------------------------------------------------------
 
 std::shared_ptr<DebugSessionPort> DebugService::sessionLocked() const
@@ -1339,6 +1574,79 @@ void DebugService::refreshRegisters(const std::shared_ptr<DebugSessionPort> &ses
             *warning = QStringLiteral("刷新寄存器失败：%1").arg(exceptionText(error));
         }
     }
+}
+
+DebugPcInfo DebugService::makePcInfo()
+{
+    DebugPcInfo info;
+    bool havePc = false;
+    quint64 symbolRevision = 0;
+    bool haveSymbol = false;
+    QString symbolName;
+    quint64 symbolAddress = 0;
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_snapshot.registersValid) {
+            return info;
+        }
+        for (const RegisterValue &registerValue : m_snapshot.registers) {
+            if (registerValue.name == QLatin1String("pc")) {
+                info.valid = true;
+                info.address = normalizeCodeAddress(registerValue.value);
+                havePc = true;
+                break;
+            }
+        }
+        if (!havePc) {
+            return info;
+        }
+        if (m_elf.valid) {
+            const ElfSymbol *symbol = m_elf.functionAt(info.address);
+            if (symbol != nullptr) {
+                haveSymbol = true;
+                symbolName = symbol->name;
+                symbolAddress = symbol->address();
+            }
+        }
+        symbolRevision = m_symbolInfo.revision;
+    }
+
+    if (haveSymbol) {
+        info.symbol = symbolName;
+        info.symbolAddress = symbolAddress;
+        info.offset = info.address >= symbolAddress
+            ? static_cast<qint64>(info.address - symbolAddress)
+            : 0;
+    }
+
+    // Worker-only locator: commands are serialized, so no lock is needed and
+    // the external tool must never run while the mutex is held.
+    if (!m_locator) {
+        return info;
+    }
+
+    SourceLocation location;
+    if (m_locationCacheValid && m_locationCacheRevision == symbolRevision
+        && m_locationCacheAddress == info.address) {
+        location = m_locationCache;
+    } else {
+        location = m_locator->locate(info.address);
+        m_locationCache = location;
+        m_locationCacheValid = true;
+        m_locationCacheRevision = symbolRevision;
+        m_locationCacheAddress = info.address;
+    }
+    if (location.hasFunction) {
+        info.function = location.function;
+    }
+    info.file = location.file;
+    info.line = location.line;
+    info.hasSource = location.hasSource;
+    if (!location.error.isEmpty()) {
+        info.error = location.error;
+    }
+    return info;
 }
 
 void DebugService::publish()
@@ -1394,6 +1702,8 @@ void DebugService::fail(const QString &message, bool fatal)
             m_snapshot.running = false;
             m_snapshot.state = DebugState::Error;
             m_snapshot.registersValid = false;
+            // The PC in the registers no longer describes a live session.
+            m_snapshot.pc = DebugPcInfo{};
             // We no longer know which breakpoints the target still has.
             m_snapshot.breakpoints.clear();
         } else if (m_snapshot.connected) {
@@ -1468,6 +1778,7 @@ void DebugService::resetAfterStop()
     m_snapshot.memory = DebugMemoryView{};
     m_snapshot.breakpoints.clear();
     m_snapshot.lastMonitorOutput.clear();
+    m_snapshot.pc = DebugPcInfo{};
     m_snapshot.hasError = false;
     m_snapshot.error.clear();
     ++m_snapshot.revision;

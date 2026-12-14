@@ -4,6 +4,8 @@
 #include "application/DebugService.h"
 #include "core/Settings.h"
 #include "infrastructure/GdbSession.h"
+#include "infrastructure/SourceLocator.h"
+#include "infrastructure/SymbolSource.h"
 #include "platform/ServiceRegistry.h"
 #include "platform/ToolModule.h"
 #include "presentation/DebugBridge.h"
@@ -89,7 +91,10 @@ private:
     void start(IToolHost &host)
     {
         if (!m_api) {
-            m_api = std::make_unique<DebugService>(std::make_unique<GdbDebugSessionFactory>());
+            m_api = std::make_unique<DebugService>(
+                std::make_unique<GdbDebugSessionFactory>(),
+                std::make_unique<SymbolSource>(),
+                std::make_unique<Addr2LineLocatorFactory>());
         }
         if (!m_settings) {
             m_settings = host.services().get<Settings>();

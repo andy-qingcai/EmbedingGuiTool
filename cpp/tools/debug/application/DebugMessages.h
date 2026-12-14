@@ -33,4 +33,9 @@ QString monitorSent(const QString &command);
 QString monitorNoOutput();
 QString resetDone(const QString &note);
 
+QString elfLoaded(const QString &path, int count, const QString &table);
+QString elfLoadFailed(const QString &path, const QString &reason);
+QString elfCleared();
+QString elfTruncated(int limit);
+
 } // namespace egt::debug::messages

@@ -5,12 +5,15 @@
 
 set(EGT_DEBUG_SOURCES
     domain/DebugError.cpp
+    domain/ElfSymbols.cpp
     domain/RspCodec.cpp
     application/DebugMessages.cpp
     application/DebugService.cpp
     infrastructure/GdbSocket.cpp
     infrastructure/RspClient.cpp
     infrastructure/GdbSession.cpp
+    infrastructure/SourceLocator.cpp
+    infrastructure/SymbolSource.cpp
     presentation/DebugBridge.cpp
     presentation/DebugPane.cpp
     module.cpp

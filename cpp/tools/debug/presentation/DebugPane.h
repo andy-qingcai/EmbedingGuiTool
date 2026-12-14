@@ -19,12 +19,14 @@ class QTimer;
 namespace egt::debug {
 
 /// The GDB debug pane: server address, execution controls, registers, memory,
-/// breakpoints and a monitor command log.
+/// breakpoints, an optional ELF symbol/source-location layer and a monitor
+/// command log.
 ///
 /// Everything data-related goes through the injected ``DebugApi``; this widget
-/// never opens a socket and never parses an RSP packet. Every action is
-/// user-triggered. Constructing the pane reads ``debug/*`` settings but writes
-/// nothing, opens nothing and connects nowhere.
+/// never opens a socket, never parses an RSP packet and never reads the ELF
+/// file itself. Every action is user-triggered. Constructing the pane reads
+/// ``debug/*`` settings but writes nothing, opens nothing and connects nowhere;
+/// loading an ELF stays an explicit button action.
 class DebugPane final : public QWidget {
     Q_OBJECT
 public:
@@ -61,6 +63,11 @@ private slots:
     void onRemoveBreakpointClicked();
     void onBreakpointSelectionChanged();
     void onMonitorSendClicked();
+    void onLoadElfClicked();
+    void onClearElfClicked();
+    void onSymbolSearchClicked();
+    void onSymbolSelectionChanged();
+    void onSymbolBreakpointClicked();
 
 private:
     void buildUi();
@@ -68,6 +75,9 @@ private:
     void refreshControls();
     void fillRegisters();
     void fillBreakpoints();
+    void refreshSymbols();
+    void updateSymbolStatus();
+    void updatePcLabel();
     void showStatus();
     void setError(const QString &message);
     void clearError();
@@ -77,6 +87,7 @@ private:
     void persistMemory();
     void persistBreakpoint();
     void persistMonitor();
+    void persistElf();
     bool addressFromEdit(QLineEdit *edit, quint64 *value);
     bool selectedBreakpoint(quint64 *address, bool *hardware) const;
 
@@ -111,6 +122,18 @@ private:
     QPushButton *m_addBreakpointButton = nullptr;
     QPushButton *m_removeBreakpointButton = nullptr;
     QTableWidget *m_breakpointTable = nullptr;
+
+    QLineEdit *m_elfPathEdit = nullptr;
+    QLineEdit *m_addr2linePathEdit = nullptr;
+    QPushButton *m_loadElfButton = nullptr;
+    QPushButton *m_clearElfButton = nullptr;
+    QLabel *m_symbolStatusLabel = nullptr;
+    QLineEdit *m_symbolSearchEdit = nullptr;
+    QPushButton *m_symbolSearchButton = nullptr;
+    QPushButton *m_symbolBreakpointButton = nullptr;
+    QTableWidget *m_symbolTable = nullptr;
+    QLabel *m_pcLabel = nullptr;
+    quint64 m_symbolRevision = 0;
 
     QLineEdit *m_monitorCommandEdit = nullptr;
     QPushButton *m_monitorSendButton = nullptr;

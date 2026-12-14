@@ -137,4 +137,24 @@ QString resetDone(const QString &note)
     return QStringLiteral("复位完成：%1").arg(note);
 }
 
+QString elfLoaded(const QString &path, int count, const QString &table)
+{
+    return QStringLiteral("已加载 ELF %1：%2 个符号（%3）").arg(path).arg(count).arg(table);
+}
+
+QString elfLoadFailed(const QString &path, const QString &reason)
+{
+    return QStringLiteral("加载 ELF %1 失败：%2").arg(path, reason);
+}
+
+QString elfCleared()
+{
+    return QStringLiteral("已清除 ELF 符号表");
+}
+
+QString elfTruncated(int limit)
+{
+    return QStringLiteral("符号表超过 %1 项，只加载了前 %2 项").arg(limit).arg(limit);
+}
+
 } // namespace egt::debug::messages

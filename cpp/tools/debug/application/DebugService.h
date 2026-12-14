@@ -3,6 +3,8 @@
 #include "application/DebugFacade.h"
 #include "application/DebugPorts.h"
 
+#include "domain/ElfSymbols.h"
+
 #include <QByteArray>
 #include <QString>
 #include <QVector>
@@ -11,6 +13,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace egt::debug {
@@ -24,7 +27,12 @@ namespace egt::debug {
 /// is read or a listener runs, so a listener may call ``snapshot()`` freely.
 class DebugService final : public DebugApi {
 public:
-    explicit DebugService(std::unique_ptr<DebugSessionFactory> factory);
+    /// ``symbolLoader`` / ``locatorFactory`` are optional: without them the
+    /// session, registers, memory and breakpoints still work, while the ELF
+    /// layer reports that it is not configured (it never guesses).
+    explicit DebugService(std::unique_ptr<DebugSessionFactory> factory,
+                          std::unique_ptr<SymbolLoaderPort> symbolLoader = nullptr,
+                          std::unique_ptr<SourceLocatorFactoryPort> locatorFactory = nullptr);
     ~DebugService() override;
 
     DebugRequestResult connect(const QString &host, int port) override;
@@ -44,6 +52,14 @@ public:
     DebugRequestResult clearBreakpoint(quint64 address, bool hardware,
                                        int size = DefaultBreakpointSize) override;
     DebugRequestResult monitor(const QString &command) override;
+
+    DebugRequestResult loadElf(const QString &path,
+                               const QString &addr2linePath = QString()) override;
+    DebugRequestResult clearElf() override;
+    DebugSymbolInfo symbolInfo() const override;
+    QVector<ElfSymbol> symbols(const QString &filter = QString(),
+                               int limit = MaxSymbolRows) const override;
+    std::optional<ElfSymbol> functionAt(quint64 address) const override;
 
     DebugSnapshot snapshot() const override;
     DebugUnsubscribe subscribe(DebugListener *listener) override;
@@ -71,6 +87,8 @@ private:
             SetBreakpoint,
             ClearBreakpoint,
             Monitor,
+            LoadElf,
+            ClearElf,
             StopWorker,
         };
 
@@ -83,6 +101,8 @@ private:
         bool hardware = true;
         int size = DefaultBreakpointSize;
         QString monitor;
+        QString path;
+        QString tool;
         std::shared_ptr<DisconnectSignal> disconnectSignal;
     };
 
@@ -110,9 +130,16 @@ private:
     void handleSetBreakpoint(quint64 address, bool hardware, int size);
     void handleClearBreakpoint(quint64 address, bool hardware, int size);
     void handleMonitor(const QString &command);
+    void handleLoadElf(const QString &path, const QString &tool);
+    void handleClearElf();
 
     std::shared_ptr<DebugSessionPort> sessionLocked() const;
     void refreshRegisters(const std::shared_ptr<DebugSessionPort> &session, QString *warning);
+    /// Resolve the PC in the published registers against the loaded ELF and
+    /// the addr2line locator. Worker thread only; no mutex is held while the
+    /// external tool runs.
+    DebugPcInfo makePcInfo();
+    void clearPcInfoLocked();
     void disconnectNow();
 
     void publish();
@@ -127,6 +154,8 @@ private:
 
 
     std::unique_ptr<DebugSessionFactory> m_factory;
+    std::unique_ptr<SymbolLoaderPort> m_symbolLoader;
+    std::unique_ptr<SourceLocatorFactoryPort> m_locatorFactory;
 
     mutable std::mutex m_mutex;
     std::condition_variable m_commandReady;
@@ -142,6 +171,17 @@ private:
     QVector<DebugListener *> m_listeners;
     DebugSnapshot m_snapshot;
     std::shared_ptr<DebugSessionPort> m_session;
+
+    /// Guarded by m_mutex: the loaded table is read by GUI symbol queries.
+    ElfSymbolTable m_elf;
+    DebugSymbolInfo m_symbolInfo;
+    /// Worker-only: the locator built for the loaded ELF.
+    std::unique_ptr<SourceLocatorPort> m_locator;
+    /// Worker-only one-entry cache keyed by symbol revision and PC.
+    bool m_locationCacheValid = false;
+    quint64 m_locationCacheRevision = 0;
+    quint64 m_locationCacheAddress = 0;
+    SourceLocation m_locationCache;
 };
 
 } // namespace egt::debug
