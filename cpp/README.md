@@ -1,8 +1,9 @@
 # EGT-CPP — C++/Qt6 性能工程（实验）
 
 这是 EGT 的 **C++/Qt6 工程**，目标是长期性能优化；Python 版（仓库根目录）继续用于
-快速实现功能和作为行为参照。当前版本已把 Python 版的十个内置工具移植到 C++，并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析、调试探针、总线分析、固件合并九个离线优先插件，
-共用平台契约、静态模块与 `IRawSource`；各工具的实现边界与验证范围见下表。新工具的开发规范见
+快速实现功能和作为行为参照。当前版本已把 Python 版的十个内置工具移植到 C++，并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析、调试探针、总线分析、固件合并、Modbus 主站十个离线优先插件，
+共用平台契约、静态模块与 `IRawSource`；另有 `egt_headless` 无头运行器（CLI + 只读 MCP）。
+各工具的实现边界与验证范围见下表。新工具的开发规范见
 [cpp/docs/plugin-development.md](docs/plugin-development.md)。
 
 ## 现在有什么
@@ -20,15 +21,16 @@
 | 固件分析 | 可用 | ELF32/64 LE/BE、GNU ld map、符号/内存/段表、符号过滤与排序、基线对比；64 MiB 上限；worker + 有界桥 |
 | RTT 终端 | 可用 | GDB Server 连接、SEGGER RTT 控制块扫描、up/down 通道、文本/HEX 终端、发送；fake GDB 服务器集成测试；不接管探针 |
 | 产测自动化 | 可用 | JSON 计划（动作/变量/断言/if/repeat）、可视化流程编辑器、单 worker、逐动作 PASS/FAIL/重试/跳过、自动报告（csv/transcript/plan/summary/error）；经 `IRawSource` 收发，已用真实串口服务 + `sim://echo` 集成验证 |
-| GDB 调试 | 实验 | 连接 GDB Server；halt/resume/step/reset、寄存器、内存读写、软/硬断点、monitor；假 GDB Server 离线测试；真机需 pyOCD/OpenOCD/J-Link |
+| GDB 调试 | 实验 | 连接 GDB Server；halt/resume/step/reset、寄存器、内存读写、软/硬断点、monitor；可选加载 ELF 符号表，按符号下断点，当前 PC 显示函数/偏移，`addr2line` 给出文件:行；假 GDB Server 离线测试；不做 Flash/反汇编/调用栈，真机需 pyOCD/OpenOCD/J-Link |
 | BLE 桥 | 实验 | nRF52840 UART 桥协议：帧编解码、扫描/连接、GATT 读写/订阅、事件；FakeTransport 离线测试；真机需桥固件 |
 | IMU 调试 | 实验 | AMSP 帧、6 轴曲线、姿态、采样率/丢帧、校准；内置模拟器；真机需 460800 UART |
 | SVD 寄存器 | 实验 | CMSIS-SVD 解析、外设/寄存器/位域、值解码、地址反查、diff；合成 SVD 测试 |
 | QuickLog | 实验 | 压缩日志 + ELF 字典解码、CRC/重同步统计；合成帧 + ELF fixture |
 | 时间戳剖析 | 实验 | TSTRP v2 时间轴、span p50/p95、丢包/异常；合成会话测试 |
 | 调试探针 | 实验 | 管理 pyOCD/OpenOCD GDB Server、烧录/校验、日志落盘；假后端离线测试；真探针/烧录未验证 |
-| 总线分析 | 实验 | 逻辑分析 CSV → UART/I2C/SPI 事件、错误与统计；合成波形测试；无实时采集/CAN |
+| 总线分析 | 实验 | 逻辑分析 CSV（含 Saleae 数字 CSV）或 VCD → UART/I2C/SPI 事件、错误与统计；格式自动识别；合成波形测试；无实时采集/CAN |
 | 固件合并 | 实验 | Intel HEX/BIN 稀疏镜像、冲突检测、合并导出、字节差异；合成镜像测试 |
+| Modbus 主站 | 实验 | TCP/RTU 主站：FC01/02/03/04/05/06/0F/10、异常码、事务 ID/CRC、超时与重连；写功能显示从站状态警告；回环假从站/FakeRawSource 测试；真实从站未验证。面板打开真实串口会翻转 DTR/RTS |
 
 ## 性能设计
 
@@ -136,9 +138,11 @@ cpp/
 ├── tools/qlog/          domain（帧/TypeScanner/格式化）/ application（worker）/ infrastructure（ELF 字典/文件）/ presentation（日志表）
 ├── tools/tsprof/        domain（TSTRP/span 统计）/ application（worker/报告）/ infrastructure（文件）/ presentation（概览/区间/异常）
 ├── tools/probe/         domain（pyOCD/OpenOCD 命令）/ application（service）/ infrastructure（QProcess/日志）/ presentation
-├── tools/bus/           domain（CSV/UART/I2C/SPI）/ application（worker）/ infrastructure（文件）/ presentation（事件表）
+├── tools/bus/           domain（CSV/VCD/UART/I2C/SPI）/ application（worker）/ infrastructure（文件）/ presentation（事件表）
 ├── tools/fwmerge/       domain（HEX/BIN/稀疏镜像/合并/diff）/ application（facade）/ infrastructure（文件）/ presentation
-├── tests/               26 个测试目标：core / serial / plot / plot_bridge / plot_parser_registry / series_catalog / sources / heatmap / crc / shell / app / ppk2 / socket / firmware / hci / rtt / autotest / debug / blebridge / imu / svd / qlog / tsprof / probe / bus / fwmerge
+├── tools/modbus/        domain（PDU/CRC/RTU/MBAP）/ application（worker/service）/ infrastructure（TCP/RTU）/ presentation（主站控制台）
+├── headless/            CLI 运行器 + 只读 MCP stdio（复用 autotest 与 serial）
+├── tests/               28 个测试目标：core / serial / plot / plot_bridge / plot_parser_registry / series_catalog / sources / heatmap / crc / shell / app / ppk2 / socket / firmware / hci / rtt / autotest / debug / blebridge / imu / svd / qlog / tsprof / probe / bus / fwmerge / modbus / headless
 └── scripts/build.sh
 ```
 
@@ -179,8 +183,14 @@ Python 版的行为、领域问题和测试是规格来源；不要照搬它的�
   SVD 只跑合成 fixture、QuickLog/时间戳只跑合成流；GDB 本版不做 Flash 算法，
   BLE 本版不做 SUOTA，IMU 姿态是显示用互补滤波。
 * 调试探针只管理外部 pyOCD/OpenOCD 并调用其烧录命令，未在真探针上验证；不自带 USB
-  CMSIS-DAP 栈。总线分析 v1 只吃 CSV、只解 UART/I2C/SPI，没有实时采集/CAN。固件合并
+  CMSIS-DAP 栈。总线分析 v1 只吃 CSV/VCD、只解 UART/I2C/SPI，没有实时采集/CAN。固件合并
   只支持 Intel HEX/BIN，应用层同步处理大文件时可能短暂阻塞 GUI。
+* GDB 的 ELF 层只读 `.symtab`/`.dynsym`，不解析 DWARF 行表；`file:line` 依赖外部
+  `addr2line`（本机默认 PATH 没有，缺失会如实报告），不做反汇编/调用栈/变量/PIE 重定位。
+* Modbus 只在回环假从站与 FakeRawSource 上验证；真实 TCP 从站、真实 RTU 串口与现场时序
+  未验证。写线圈/寄存器会改变从站状态，面板用琥珀色警告提示核对单元 ID/地址/值。
+* `egt_headless` 的 MCP 只接受 `sim://`，CLI 真实端口必须由用户 `--port` 点名；未在
+  Windows/Linux 执行。详见 [docs/headless.md](../docs/headless.md)。
 * 只在 macOS arm64 构建过；Windows/Linux 需要对应 Qt 工具链与 CI 验证。
 * Qt 6 使用 LGPLv3/GPL/商业授权；闭源分发需按 LGPL 动态链接或购买商业授权。
 * 复用本地项目（blebridge/arm-dap/imu/quick_log/timestamp）前先确认许可证；详见

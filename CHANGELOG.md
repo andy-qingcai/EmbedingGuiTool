@@ -88,10 +88,30 @@
   CH32H417 对比）、[docs/plugin-pack.md](docs/plugin-pack.md) 与
   [cpp/docs/plugin-development.md](cpp/docs/plugin-development.md)。
 
+### C++ 插件包（第三波）
+
+- **ELF 符号 / 源码定位**（`debug`）：解析 ELF32/64 小端 `.symtab`（`.dynsym` 兜底）、
+  符号搜索、按符号下断点、Thumb 位归一、当前 PC 显示函数/偏移；外部 `addr2line -f -C -e`
+  给出文件:行，缺失/超时/超量都如实报告。不做 DWARF 行表、反汇编、调用栈、PIE 重定位。
+- **总线导入器**（`bus`）：新增 VCD（1-bit 标量、`$timescale`/`$dumpvars`/`$dumpall`）与
+  Saleae Logic 2 数字 CSV；自动格式识别，面板可选 自动/CSV/VCD 并持久化；向量、x/z、
+  `$dumpoff` 明确拒绝。仍无 sigrok `.sr`、实时采集、CAN。
+- **Modbus 主站**（`modbus`）：TCP/RTU、FC01/02/03/04/05/06/0F/10、异常码、CRC16/MBAP、
+  事务 ID 关联、超时/重连；RTU 可接入已有会话或按端点打开（只关闭自开会话）；写功能码
+  显示琥珀色“会改变从站状态”警告。回环假从站/FakeRawSource 测试，真实从站未验证。
+- **无头运行器**（`egt_headless`）：复用产测解析/执行/报告与串口工具；CLI 支持
+  `--plan/--source/--port/--out/--json/--junit/--timeout-ms`，退出码 0/1/2；
+  `--mcp stdio` 提供 `run_autotest`/`list_plans`/`version` 三个只读工具。`--source` 与 MCP
+  只接受 `sim://`，真实端口必须显式 `--port`。详见 [docs/headless.md](docs/headless.md)。
+- **修复**：`QSerialPort::open()` 失败时会同步发 `errorOccurred`，原实现会在 `start()`
+  仍持有 `m_port` 时 `stop()` 并删除端口，导致 SIGSEGV；新增 `m_opening` 守卫，打开失败的
+  路径改由 `start()` 统一报告。`tst_serial`/`tst_autotest`/`tst_headless` 覆盖。
+- C++ 工具数 **20**、测试目标 **28**（新增 `tst_modbus`、`tst_headless`）。
+
 ### 说明
 
-- C++ 版新增的九个插件均为离线优先：GDB/BLE/IMU/probe 未接真实硬件，SVD/QuickLog/TSPROF/
-  bus/fwmerge 只用合成样本；详见 `cpp/README.md` 的已知边界。
+- C++ 版新增的十个插件均为离线优先：GDB/BLE/IMU/probe/modbus 未接真实硬件，SVD/QuickLog/
+  TSPROF/bus/fwmerge 只用合成样本；详见 `cpp/README.md` 的已知边界。
 - C++ 版只在 macOS arm64 构建过；串口只跑过 `sim://` 端点，未接真实硬件。
 
 ## [0.7.0] - 2026-12-10

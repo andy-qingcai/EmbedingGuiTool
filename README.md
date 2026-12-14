@@ -53,13 +53,13 @@ printf 多格式），每条曲线有独立 slot/颜色/显示开关/增益/偏�
 中位 0.013 ms。
 
 ```bash
-./cpp/scripts/build.sh          # 构建 + 分层检查 + 26 个测试
+./cpp/scripts/build.sh          # 构建 + 分层检查 + 28 个测试
 ./cpp/scripts/smoke.sh          # offscreen：演示源 + 基准
 ./cpp/scripts/package_macos.sh  # macOS .app + zip（macdeployqt）
 ./cpp/build/egt_cpp --demo      # 打开工作台
 ```
 
-C++ 版已完成十个内置工具的首轮移植，并新增 GDB 调试、BLE 桥、IMU、SVD、QuickLog、时间戳剖析、调试探针、总线分析、固件合并九个插件；真实硬件（串口/PPK2/J-Link/探针/BLE 桥）尚未验证；
+C++ 版已完成十个内置工具的首轮移植，并新增 GDB 调试（含 ELF 符号/源码定位）、BLE 桥、IMU、SVD、QuickLog、时间戳剖析、调试探针、总线分析（CSV/VCD）、固件合并、Modbus 主站十个插件，以及 `egt_headless` 无头运行器（CLI + 只读 MCP）；真实硬件（串口/PPK2/J-Link/探针/BLE 桥/Modbus 从站）尚未验证；
 详见 [cpp/README.md](cpp/README.md) 与 [cpp/ARCHITECTURE.md](cpp/ARCHITECTURE.md)。
 Windows/Linux 的 C++ 构建由 `.github/workflows/cpp.yml` 准备（仓库无 remote，尚未在
 Actions 执行）。
@@ -239,6 +239,7 @@ src/egt/
 | [docs/embedded-tool-landscape.md](docs/embedded-tool-landscape.md) | 主流嵌入式工具格局、EGT 差距与优化优先级 |
 | [docs/reuse-inventory.md](docs/reuse-inventory.md) | 本机/Git 可复用资产、插件路线与许可证边界 |
 | [docs/plugin-pack.md](docs/plugin-pack.md) | 第一波 C++ 插件：用途、离线验证与最短上手路径 |
+| [docs/headless.md](docs/headless.md) | 无头运行器：CLI、JSON/JUnit、只读 MCP 与 `sim://` 安全边界 |
 | [docs/diy-debug-board.md](docs/diy-debug-board.md) | 自制调试探针/调试板选项与 EGT 接入 |
 | [docs/platform.md](docs/platform.md) · [docs/plugins.md](docs/plugins.md) | 平台设计 · 插件开发指南 |
 | [docs/serial-tool.md](docs/serial-tool.md) · [serial-core](docs/serial-core.md) · [serial-infrastructure](docs/serial-infrastructure.md) | 串口工具：使用说明 / 领域与应用层 / 适配器与落盘格式 |

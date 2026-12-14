@@ -41,7 +41,7 @@ EGT 的差异化不是“再造一个 Ozone/TRACE32”，而是：
 - **绘图/热图**：多源、每源解析、32 曲线、gap、缩放/跟随、悬停联动串口文本；性能路径
   有索引/缓存/有界桥。
 - **PPK2**：协议、统计、实时曲线、NPZ 与 `ppk2_mcp` 互通。
-- **离线可测**：26 个 C++ 测试目标、FakeTransport/假 GDB Server/合成样本；Python 侧也有
+- **离线可测**：28 个 C++ 测试目标、FakeTransport/假 GDB Server/合成样本；Python 侧也有
   完整分层门禁。大多数商业工具无法这样审计。
 - **可扩展**：静态 `IToolModule` 插件，新增工具不改 shell；本波又加了 GDB/BLE/IMU/SVD/
   QuickLog/TSPROF，以及探针/总线/固件合并。
@@ -80,18 +80,23 @@ Ozone/TRACE32/STM32CubeIDE/Cortex-Debug 的调试是**源码级**的：函数/�
 最小可行增量：ELF 符号表 + 行表（可用 `addr2line`/`llvm-symbolizer` 兜底）、
 `file:line` 断点、调用栈/反汇编、用 GDB 读内存后按 SVD 解码外设寄存器。先假 GDB Server +
 ELF fixture，后真机。工作量 6–10 周，中等风险；不要一上来做完整 DWARF 表达式。
+**第三波已完成最小片**：ELF `.symtab`/`.dynsym`、按符号下断点、当前 PC 函数/偏移、
+`addr2line` 文件:行；仍无行表解析、调用栈、反汇编、PIE 重定位（见 §6）。
 
 ### P0：无头模式与 MCP
 
 Saleae/DapStudio/Renode/pytest-embedded 都是自动化优先；EGT 目前只有 GUI。最小增量：
 `--headless --run-plan plan.json` 输出 JSON/JUnit；MCP 走 stdio 或回环 HTTP，默认只读，
 写/烧录要显式开关与确认。工作量 4–8 周，中等风险（安全/进程生命周期），完全可离线测。
+**第三波已完成**：`egt_headless` CLI（JSON/JUnit/退出码）与只读 MCP stdio；MCP/`--source`
+只接受 `sim://`，真实端口必须显式 `--port`（见 §6）。
 
 ### P1：总线导入器与解码注册表
 
 本波 bus 插件先做通用 CSV + UART/I2C/SPI。Saleae/sigrok/DecodedHub 还支持 Saleae CSV、
 sigrok `.sr`、VCD、I3C/AVSBus/DAG。下一步补**文件导入器 + 解码器注册表**，仍然离线可测，
 不需要先接采集硬件。`sigrok-cli` 如需实时采集应作为外部进程（GPLv3），不要链接进 EGT。
+**第三波已补**：Saleae 数字 CSV 与 VCD 导入、自动格式识别；`.sr`、I3C、DAG 仍未做。
 
 ### P1：RTOS / ITM / SWO
 
@@ -109,6 +114,8 @@ PPK2 已有实时曲线和 NPZ；缺 NPZ 导入/回放、活动段、电池寿�
 DapStudio/Wireshark/MQTT Explorer/Modbus Poll 覆盖 MQTT、Modbus、CAN 等。EGT 只有原始
 TCP/UDP。建议下一步做 **协议客户端插件**（Modbus TCP/RTU、MQTT 3.1.1），用本地假 broker/
 假从站测试；CAN 需要 USB-CAN 硬件，单列。
+**第三波已完成 Modbus TCP/RTU 主站**（FC01/02/03/04/05/06/0F/10、异常码、超时、写警告）；
+MQTT 与 CAN 仍未做。
 
 ### P1：SWO/ITM 与 RTOS trace
 
@@ -149,12 +156,16 @@ pyOCD/OpenOCD/GDB Server；等自制板/探针稳定后再评估 `hidapi`/`libus
 
 | 优化 | 状态 | 说明 |
 |---|---|---|
-| 调试探针（pyOCD/OpenOCD + 烧录） | 本波 | `probe` 插件；假后端离线测试 |
-| 总线分析（CSV → UART/I2C/SPI） | 本波 | `bus` 插件；合成波形测试 |
-| 固件合并/对比（HEX/BIN） | 本波 | `fwmerge` 插件；合成镜像测试 |
+| 调试探针（pyOCD/OpenOCD + 烧录） | 已落地 | `probe` 插件；假后端离线测试 |
+| 总线分析（CSV → UART/I2C/SPI） | 已落地 | `bus` 插件；合成波形测试 |
+| 固件合并/对比（HEX/BIN） | 已落地 | `fwmerge` 插件；合成镜像测试 |
 | 工具菜单/活动栏溢出 | 已完成 | 插件变多后仍能打开所有工具 |
 | GDB/BLE/IMU/SVD/QuickLog/TSPROF | 已完成 | 第一波插件 |
-| 工具数/测试数 | 19 / 26 | 九个插件（六个第一波 + probe/bus/fwmerge） |
+| ELF 符号 / 源码定位 | 第三波 | `debug` 加载 `.symtab`/`.dynsym`、按符号下断点、PC → 函数/偏移、`addr2line` 文件:行 |
+| 总线导入器 | 第三波 | `bus` 增加 VCD 与 Saleae 数字 CSV、自动识别；仍无 `.sr`/实时采集 |
+| Modbus 主站 | 第三波 | `modbus` TCP/RTU、八个功能码、异常码/CRC/超时、写操作警告 |
+| 无头/MCP | 第三波 | `egt_headless` CLI（JSON/JUnit）+ 只读 MCP stdio；只允许 `sim://` |
+| 工具数/测试数 | 20 / 28 | 十个插件（六个第一波 + probe/bus/fwmerge/modbus）+ headless |
 
 ## 7. 参考资料
 

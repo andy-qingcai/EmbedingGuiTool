@@ -125,4 +125,10 @@ P3 RTT/PPK2 → P4 产测（依赖串口与运行时）→ P5 主题/设置/布�
 GDB 调试、BLE 桥、AMSP IMU、CMSIS-SVD、QuickLog、TSTRP 时间戳、调试探针、总线分析、
 固件合并。各自一个 `egt_tool_<id>` 静态库，只经 `IToolModule`/`IToolHost` 与平台交互；
 组合根用 `__has_include` 自动登记，新增目录不需要改 shell。离线测试由各自的 `tst_<id>`
-覆盖；真实探针/BLE/IMU/烧录未验证，bus 仅 CSV，fwmerge 仅 HEX/BIN。
+覆盖；真实探针/BLE/IMU/烧录未验证，bus 仅 CSV/VCD，fwmerge 仅 HEX/BIN。
+
+第三波补充：`debug` 增加 ELF 符号/`addr2line` 源码定位（domain 解析，infrastructure 读文件
+与跑外部工具，application 只认端口）；`bus` 增加 VCD 与 Saleae 数字 CSV 导入；新增
+`modbus` 主站插件（PDU/CRC/RTU/MBAP domain，一条 `modbus-worker`，TCP/RTU transport，
+写功能警告）；新增 `headless/` 组合根：`egt_headless` 复用产测与串口工具，提供 CLI
+（JSON/JUnit 报告）和只读 MCP stdio，只允许 `sim://` 端点，不碰真实硬件。

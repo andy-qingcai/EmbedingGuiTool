@@ -59,12 +59,19 @@ cpp/tools/<id>/
 | `hci` | HCI 日志 | btsnoop |
 | `autotest` | 产测自动化 | JSON/可视化流程 |
 | `crc` | CRC | 示例插件 |
-| `debug` | GDB 调试 | 寄存器/内存/断点/单步 |
+| `debug` | GDB 调试 | 寄存器/内存/断点/单步/ELF 符号 |
 | `blebridge` | BLE 桥 | nRF52840 UART 桥协议 |
 | `imu` | IMU 调试 | AMSP 帧/曲线/姿态 |
 | `svd` | SVD 寄存器 | CMSIS-SVD 解析/解码 |
 | `qlog` | QuickLog | 压缩日志 + ELF 字典 |
 | `tsprof` | 时间戳剖析 | TSTRP v2 |
+| `probe` | 调试探针 | 外部 pyOCD/OpenOCD + 烧录 |
+| `bus` | 总线分析 | CSV/VCD → UART/I2C/SPI |
+| `fwmerge` | 固件合并 | HEX/BIN 稀疏镜像 |
+| `modbus` | Modbus 主站 | TCP/RTU、PDU/CRC/MBAP |
+
+> `cpp/headless/` 不是插件，是复用产测/串口工具的组合根（CLI + 只读 MCP），不提供
+> `IToolModule`，也不应在工具列表里注册。
 
 > 新插件的验收以“全量构建 + 自己的 tst_<id> + 层门禁”为准；没有真机的路径必须在界面/文档
 > 中写明“未接真机”，不得用 mock 通过冒充硬件已验证。

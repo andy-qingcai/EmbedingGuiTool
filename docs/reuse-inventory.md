@@ -15,6 +15,8 @@
   接收机（C++ 移植成本高，先作为 Python/外部工具）。
 - 现有 EGT 已覆盖串口、绘图、热图、PPK2、网络、固件、RTT、HCI、产测、CRC。新插件不重复这些，
   而是补“协议知识、外部设备、离线分析”三类缺口。
+- 第三波按差距报告继续补：GDB 增加 ELF 符号/`addr2line` 源码定位，总线分析增加 VCD/Saleae
+  导入，新增 Modbus 主站，另加 `egt_headless`（CLI + 只读 MCP）把产测带进 CI/脚本。
 - **许可证**：`blebridge`、`arm-dap`、`imu`、`uplink_parser` 等本地项目当前没有 LICENSE；
   本批插件按“用户自有代码、随 EGT 本地使用”处理，公开分发前必须由用户明确许可。
   `suta_test` 的 SUOTA Python 是 Renesas 专有 App 的移植，本次**不复制**其代码。
@@ -56,8 +58,9 @@
 | 调试探针 | `probe` | 起停 pyOCD/OpenOCD GDB Server、烧录/校验、日志 | 假后端脚本 | 探针 + 目标 |
 | 总线分析 | `bus` | CSV 逻辑采集 → UART/I2C/SPI 事件 | 合成波形 | 无（文件） |
 | 固件合并 | `fwmerge` | HEX/BIN 合并、冲突、差异、导出 | 合成镜像 | 无 |
+| Modbus 主站 | `modbus` | TCP/RTU 主站、PDU/CRC/MBAP、写操作警告 | 回环假从站 + FakeRawSource | 真实从站/RTU 串口 |
 
-九个插件均已合入，各自 `tst_<id>` 离线通过（C++ 测试目标总数 26）；真实探针/BLE 桥/IMU
+十个插件均已合入，各自 `tst_<id>` 离线通过（C++ 测试目标总数 28，含 `tst_headless`）；真实探针/BLE 桥/IMU
 未验证，SVD/QuickLog/TSPROF/bus/fwmerge 只用合成样本。GDB 不做 Flash，BLE 不做 SUOTA，
 IMU 姿态是显示用互补滤波，probe 只调外部 pyOCD/OpenOCD。
 
