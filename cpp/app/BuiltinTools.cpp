@@ -63,6 +63,10 @@
 #        include "tools/fwmerge/module.h"
 #        define EGT_HAS_FWMERGE 1
 #    endif
+#    if __has_include("tools/modbus/module.h")
+#        include "tools/modbus/module.h"
+#        define EGT_HAS_MODBUS 1
+#    endif
 #endif
 
 namespace egt {
@@ -114,6 +118,9 @@ ToolRegistry makeBuiltinTools()
 #endif
 #ifdef EGT_HAS_FWMERGE
     registry.add(createFwmergeModule());
+#endif
+#ifdef EGT_HAS_MODBUS
+    registry.add(createModbusModule());
 #endif
     return registry;
 }
