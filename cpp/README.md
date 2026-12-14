@@ -209,6 +209,8 @@ Python 版的行为、领域问题和测试是规格来源；不要照搬它的�
   只支持 Intel HEX/BIN，应用层同步处理大文件时可能短暂阻塞 GUI。
 * GDB 的 ELF 层只读 `.symtab`/`.dynsym`，不解析 DWARF 行表；`file:line` 依赖外部
   `addr2line`（本机默认 PATH 没有，缺失会如实报告），不做反汇编/调用栈/变量/PIE 重定位。
+* Windows 上探针（pyOCD/OpenOCD）与 `addr2line` 以 `CREATE_NO_WINDOW` 启动，不弹命令行
+  窗口；输出仍进面板与 `sessions/` 日志。若仍看到窗口，是旧构建。
 * Modbus 只在回环假从站与 FakeRawSource 上验证；真实 TCP 从站、真实 RTU 串口与现场时序
   未验证。写线圈/寄存器会改变从站状态，面板用琥珀色警告提示核对单元 ID/地址/值。
 * `egt_headless` 的 MCP 只接受 `sim://`，CLI 真实端口必须由用户 `--port` 点名；未在

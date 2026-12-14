@@ -115,6 +115,10 @@
   与 [docs/windows-build.md](docs/windows-build.md)（依赖、命令、测试跳过项、常见问题）；
   生成 `cpp/dist/EGT-CPP-src-windows-20261214.zip` 源码包，供无 macOS 的机器直接构建。
   POSIX-shell 假后端的探针/`addr2line` 测试在 Windows 上 `QSKIP`。
+- **修复（Windows 控制台窗口）**：`egt_cpp.exe` 是 GUI 子系统程序，但 pyOCD/OpenOCD
+  探针与 GDB 的 `addr2line` 是控制台子进程，Windows 会为每次启动新建命令行窗口。
+  新增 `platform/ProcessUtils.h::hideChildConsole()`，以 `CREATE_NO_WINDOW` 启动这些
+  子进程；输出仍经管道进入面板与 `sessions/` 日志。macOS/Linux 上为空操作。
 - C++ 工具数 **20**、测试目标 **28**（新增 `tst_modbus`、`tst_headless`）。
 
 ### 说明

@@ -1,6 +1,7 @@
 #include "infrastructure/SourceLocator.h"
 
 #include "domain/ElfSymbols.h"
+#include "platform/ProcessUtils.h"
 
 #include <QElapsedTimer>
 #include <QProcess>
@@ -115,6 +116,7 @@ SourceLocation SourceLocator::locate(quint64 address)
                           m_elfPath,
                           formatCodeAddress(location.address)});
     process.setProcessChannelMode(QProcess::SeparateChannels);
+    egt::hideChildConsole(&process);
     process.start();
     if (!process.waitForStarted(m_timeoutMs)) {
         location.error = QStringLiteral("无法启动 addr2line（%1）：%2")

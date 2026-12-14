@@ -79,6 +79,19 @@ powershell -ExecutionPolicy Bypass -File cpp\scripts\package_windows.ps1 `
 - 真实串口、探针、BLE 桥、IMU、Modbus 从站未验证；`addr2line` 需要 Windows 版
   （例如 `arm-none-eabi-addr2line.exe`），在 GDB 调试面板里显式填路径。
 
+## 5.1 子进程不弹控制台窗口
+
+`egt_cpp.exe` 是 GUI 子系统程序。Windows 会为每个**控制台子进程**新建一个命令行窗口，
+所以探针（pyOCD/OpenOCD）与 GDB 的 `addr2line` 都通过
+`cpp/platform/ProcessUtils.h::hideChildConsole()` 以 `CREATE_NO_WINDOW` 启动：
+
+- 不出现命令行窗口；
+- 子进程的 stdout/stderr 仍经管道进入探针日志面板、GDB 源码定位结果与 `sessions/` 日志；
+- 只影响 Windows；macOS/Linux 上是空操作。
+
+如果仍看到窗口，说明运行的是旧构建：重新执行 `build_windows.ps1`；不要通过关闭日志/
+改 `PATH` 绕过。
+
 ## 6. 常见问题
 
 | 现象 | 处理 |

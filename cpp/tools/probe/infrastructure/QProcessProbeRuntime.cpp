@@ -1,5 +1,7 @@
 #include "tools/probe/infrastructure/QProcessProbeRuntime.h"
 
+#include "platform/ProcessUtils.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -131,6 +133,7 @@ void QProcessProbeRuntime::startServer(const QString &program, const QStringList
 
     auto *process = new QProcess(this);
     process->setProcessChannelMode(QProcess::MergedChannels);
+    egt::hideChildConsole(process);
     m_server = process;
     connectProcess(process, true);
     process->start(program, arguments);
@@ -189,6 +192,7 @@ void QProcessProbeRuntime::startFlash(const QString &program, const QStringList 
 
     auto *process = new QProcess(this);
     process->setProcessChannelMode(QProcess::MergedChannels);
+    egt::hideChildConsole(process);
     m_flash = process;
     connectProcess(process, false);
     process->start(program, arguments);
