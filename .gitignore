@@ -18,5 +18,8 @@ Testing/
 # Captured serial data lands here by convention (sessions/<tool>_<timestamp>/)
 sessions/
 
+# Local ZCode session artifacts
+.zcode/
+
 # OS
 .DS_Store
